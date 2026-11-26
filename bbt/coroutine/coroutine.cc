@@ -1,6 +1,6 @@
 /**
  * @file coroutine.cc
- * @brief 协程上下文查询与入口检查；真源是 TLS 上的当前 Coroutine，只读解析、不创建 runtime。
+ * @brief 受管协程上下文的查询与入口检查；只读解析 TLS，不启动运行时。
  */
 #include <bbt/coroutine/coroutine.hpp>
 #include <stdexcept>
@@ -34,7 +34,7 @@ void RequireCoroutineContext()
 
 /**
  * 三段解析：TLS 辅助对象 → 本地 Processer → 当前 Coroutine；任一段缺失都返回 0，
- * 不区分「没有 runtime」和「在 runtime 里但不在协程中」。
+ * 无论运行时是否已启动，只要不在受管协程中，查询结果都是 0。
  */
 detail::CoroutineId GetLocalCoroutineId()
 {

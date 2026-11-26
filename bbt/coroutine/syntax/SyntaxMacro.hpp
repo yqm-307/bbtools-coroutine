@@ -33,7 +33,7 @@
  * @endverbatim
  *
  * 共同约定：
- *  - async / bind / await / fire 的调用规则、建议写法与迁移示例见 docs/guides/async-usage.md。
+ *  - async / bind / await / fire 的调用规则、建议写法与迁移示例见 docs/guides/api-reference.md「协程注册与调用语法」。
  *  - 被启动的协程默认栈为 GlobalConfig::m_cfg_stack_size（当前默认 12 KiB）；
  *    协程里要放大对象、深递归或调用栈开销大的库，必须显式指定栈大小，见“已知缺口”。
  *  - 协程可能在任意 worker 线程执行、挂起后可能换线程恢复：不要把线程局部指针、

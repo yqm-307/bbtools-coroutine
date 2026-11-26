@@ -11,7 +11,7 @@
  *  - 声明、绑定和执行可能挂起的操作：`bbt_co_async(T)` / `bbt_co_bind` /
  *    `bbt_co_await` / `bbt_co_fire`，见 `syntax/Async.hpp`。
  *  - 同步原语、协程池的完整签名与返回码：`docs/guides/api-reference.md`；
- *    运行时启动与生命期：`docs/guides/user-guide.md`。
+ *    运行时启动与生命期见同一手册的应用入口与时序图。
  */
 #pragma once
 
@@ -40,22 +40,22 @@ namespace bbt {
 namespace coroutine {
 
 /**
- * @brief 只读查询当前执行协程 id；非协程上下文返回 0，不创建 Processer 或启动 runtime。
+ * @brief 只读查询当前执行协程 id；受管协程外返回 0，不创建 Processer 或启动运行时。
  */
 detail::CoroutineId GetLocalCoroutineId();
 
 /**
- * @brief 返回当前协程可用栈字节数；非协程上下文返回 0，同样不创建 Processer 或启动 runtime。
+ * @brief 返回当前协程可用栈字节数；受管协程外返回 0，同样不创建 Processer 或启动运行时。
  */
 size_t GetLocalCoroutineStackSize();
 
 /**
- * @brief 无副作用查询当前执行流是否在协程上下文。
+ * @brief 无副作用查询当前是否在受管协程中。
  */
 bool IsInCoroutineContext();
 
 /**
- * @brief 要求协程上下文；不在协程内时抛 `std::logic_error`。
+ * @brief 仅限受管协程；在受管协程外调用时抛 `std::logic_error`。
  */
 void RequireCoroutineContext();
 

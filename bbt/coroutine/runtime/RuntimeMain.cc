@@ -218,7 +218,7 @@ RuntimeMain::Completion RuntimeMain::RunWithSetupAndHostHook(
 RuntimeMain::Completion RuntimeMain::RunWithFactory(
     void (*setup_runtime)(),
     int (*main_task)(),
-    int (*native_hook)(),
+    int (*pre_submit_native_callback)(),
     HostHook host_hook,
     const void* factory,
     RuntimeOptions (*evaluate)(const void*)) noexcept
@@ -251,7 +251,7 @@ RuntimeMain::Completion RuntimeMain::RunWithFactory(
             scheduler->Start();
 
             failure = Terminal::HookThrew;
-            const int hook_code = native_hook == nullptr ? 0 : native_hook();
+            const int hook_code = pre_submit_native_callback == nullptr ? 0 : pre_submit_native_callback();
             if (hook_code != 0) {
                 completed->Complete({Terminal::HookRejected, hook_code});
             } else {

@@ -85,3 +85,19 @@ flaky 失败保留证据修复，不用重跑掩盖。
 
 根治按 issue #427 单独推进：统一掩码编号、查明 `length_error` 的来源，属并发/内存安全关键
 改动，需独立审查后单独提交，不在 CI 改动里夹带。
+
+## 真实客户端验收
+
+`NEED_TEST=ON` 和 `NEED_EXAMPLE=ON` 同时启用时，`Test_real_clients_echo` 必须通过；存在 hiredis 目标才注册 `Test_real_clients_hiredis`。本地缺 Redis 可返回 skip 77，发布 Gate 必须实际通过，不把跳过算成成功。
+
+| 场景 | 实际检查与边界 |
+| --- | --- |
+| [TCP Echo](../../examples/echoserver/server.cc) | 固定 seed 的并发客户端反复连接，将二进制消息分片发送，再按长度收满并逐字节比较；另查半关闭、异常断连和重连。使用空闲的本机端口 `10010`。 |
+| [同步 hiredis](../../examples/redis/main.cc) | 每个池任务独占连接，对专用本地 Redis 做混合读写、存在性与删除校验，测试 key 带短期 TTL。要求错误数为零；不覆盖服务重启、故障注入或所有第三方阻塞客户端。 |
+
+从仓库根目录运行（先构建两个目标并准备测试 Redis）：
+
+```bash
+python3 scripts/acceptance_real_clients.py --echo-server ./build/bin/examples/echo_server \
+    --hiredis ./build/bin/examples/co_with_hiredis
+```

@@ -6,7 +6,7 @@
 
 ## 0. 规范与提示词入口
 
-跨仓共用的设计、编码、Review 与用例设计规范固定从 `third-party/bbtools-pub/README.md` 进入，按任务只展开对应职责路径。`AGENTS.md`、本文、`docs/architecture/` 与实际头文件补充 coroutine 的本地契约；发生冲突时以本仓明确约束和实际实现为准，并记录差异。写调用代码还需读取 `.github/skills/bbtools-coroutine/SKILL.md`。
+跨仓共用的设计、编码、Review 与用例设计规范固定从 `third-party/bbtools-pub/README.md` 进入，按任务只展开对应职责路径。`AGENTS.md`、本文、`docs/architecture/` 与实际头文件补充 coroutine 的本地契约；发生冲突时以本仓明确约束和实际实现为准，并记录差异。写调用代码只需[调用手册](api-reference.md)。
 
 干净 clone 后先执行 `git submodule update --init --recursive`，再读取上述入口；submodule 之外的本地 pub 工作树改动不属于本仓规范证据。
 
@@ -240,6 +240,6 @@ python3 scripts/ci/run_soak.py --build-dir build-soak
 ```
 
 - 单元测试覆盖：协程状态机、调度与进程寿命、取消、异常、hook 契约、同步原语、eventloop 契约、profiler 等；注册数以构建目录 `ctest -N` 输出为准，测试分层与执行入口见 `docs/guides/testing.md`，CI 说明见 `docs/guides/ci.md`。
-- 真实客户端验收：`NEED_EXAMPLE=ON` 且 `NEED_TEST=ON` 时注册 `Test_real_clients_echo`（无条件、必须 PASS）；`co_with_hiredis` target 存在（系统装有 hiredis 库）时再注册 `Test_real_clients_hiredis`，运行时本机无 Redis 以 skip 77 跳过，不伪造通过。场景细节见 `docs/guides/real-client-acceptance.md`。
+- 真实客户端验收：`NEED_EXAMPLE=ON` 且 `NEED_TEST=ON` 时注册 `Test_real_clients_echo`（无条件、必须 PASS）；`co_with_hiredis` target 存在（系统装有 hiredis 库）时再注册 `Test_real_clients_hiredis`，运行时本机无 Redis 以 skip 77 跳过，不伪造通过。场景细节见[真实客户端验收](testing.md#真实客户端验收)。
 - 压测：`benchmarks/unified_stress.cc` 提供六模块长时压测入口，由 `run_soak.py` 驱动。
 - 报告输出：`scripts/ci/run_smoke.py` → `tests/reports/smoke/<UTC 时间戳>/`（`summary.json`、`commands.json`、`ctest.xml`）；`scripts/ci/run_soak.py` → `tests/reports/soak/`。`tests/reports/` 与 `tests/ci-reports/` 下的原始日志/采样不入仓（D2：结论级归档已移出 main，perf 基线在 `perf-baseline` 分支）。
