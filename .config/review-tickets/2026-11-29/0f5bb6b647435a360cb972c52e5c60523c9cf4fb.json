@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-29",
+  "commit": "0f5bb6b647435a360cb972c52e5c60523c9cf4fb",
+  "base": "c8dfc8c133d3682774a8b13230180f165d3d608e",
+  "result": "pass",
+  "reviewer": "builtin:reviewer 独立审查子代理（qwen4-max-preview），非本次编写者",
+  "summary": "审查范围 c8dfc8c..0f5bb6b 完整改动（41 文件，docs 整合＋LocalThread 内部改名 m_enable_use_co→m_coroutineSchedulingEnabled，公开 API 不变）。两轮：R1 block（F1 bbtco_wait_for 调用方语义丢失）→修复 F1–F5→R2 pass-with-nits，无新问题。剩余非阻塞 nit（F6 小型迁移提示、未改文件术语残留）留 #449。submodule 指针保持 debd4e40 无回退；check_docs 退出 0、无断链；本地库构建+smoke 8/8+耦合 46/46+format 278/0 通过。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "独立复审两轮：R1 阻塞项 F1（bbtco_wait_for 正常返回不区分就绪/超时、登记失败或取消抛异常的语义丢失）已修复并核实，F2–F5 一致性 nit 已解决，R2 verdict pass-with-nits，增量无新问题。",
+      "evidence": {
+        "reviewer": "builtin:reviewer 子代理（qwen4-max-preview），两轮 deleg_c8ae969b / deleg_4ab4e952，非编写者",
+        "scope": "c8dfc8c..0f5bb6b（BASE..HEAD 完整 41 文件改动，含 docs 整合与 LocalThread 内部改名）"
+      }
+    }
+  ]
+}
