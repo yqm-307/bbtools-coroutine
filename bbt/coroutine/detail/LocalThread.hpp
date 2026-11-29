@@ -4,8 +4,8 @@
 namespace bbt::coroutine::detail {
 
 /**
- * @brief 每线程一份的协程执行域登记，回答「本线程能不能跑协程」；实例由 thread_local 持有到线程退出。
- *  native 线程上的只读查询走 TryGetTLSInst()，否则「查一下是不是协程线程」本身就创建了实例。
+ * @brief 每线程一份的协程调度许可；实例由 thread_local 持有到线程退出。
+ *  线程可以调度协程，不代表此刻正在执行受管协程。
  */
 class LocalThread {
 public:
@@ -18,24 +18,23 @@ public:
     static UPtr& GetTLSInst();
 
     /**
-     * 只读执行域查询不得为 native 线程分配 TLS 辅助对象：没建过实例的线程返回
-     * nullptr，按「不在协程执行域」处理。
+     * 只读查询不得为原生线程分配 TLS 辅助对象；没建过实例就返回 nullptr。
      */
     static LocalThread* TryGetTLSInst() noexcept;
 
     /**
-     * @brief 取当前线程的 Processer；未开启协程执行域时为空。
-     *  开启后转调 Processer::GetLocalProcesser()，本地没有时会惰性建一个未登记到 runtime 的实例。
+     * @brief 取当前线程的 Processer；没有协程调度许可时为空。
+     *  开启后转调 Processer::GetLocalProcesser()，本地没有时会惰性建一个未登记到运行时的实例。
      */
     std::shared_ptr<Processer> GetProcesser();
 
     /**
      * @brief 标记当前线程可以运行协程；只由该线程自己在进入 worker 调度循环前调用（写的是本线程 TLS）。
      */
-    void SetEnableUseCo(bool enable_use_coroutine);
+    void SetEnableUseCo(bool enabled);
 
     /**
-     * @brief 当前线程是否在协程执行域内（读本线程自己写过的标记）。
+     * @brief 当前线程是否有协程调度许可；判断调用点是否在受管协程中应使用 IsInCoroutineContext()。
      */
     bool EnableUseCo();
 
@@ -43,7 +42,7 @@ private:
     /**
      * 同线程读写；volatile 是既有声明，不承担跨线程同步语义
      */
-    volatile bool m_enable_use_co{false};
+    volatile bool m_coroutineSchedulingEnabled{false};
 };
 
 } // namespace bbt::coroutine::detail

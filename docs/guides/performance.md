@@ -6,6 +6,17 @@
 
 > 工具交付边界：本 PR 只交付方法指南、AGENTS 阅读入口和案例结论摘要。下文 `scripts/perf-tools/`、`scripts/perf_check.py` 与 `benchmarks/compare/spotcheck/` 对应本地已有但尚未随本 PR 入库的工具／驱动，命令是该工具版本的参考，不是从本分支新检出即可执行的入口。后续工具交付并验证前，不据本指南声称已完成工具集成。
 
+## 本地疲劳程序与监控
+
+这条路径用于观察单个原语，不替代基准或发布 Gate 的 `unified_stress`。程序放在 `benchmarks/fatigue_<name>.cc`，在同目录 `CMakeLists.txt` 登记同名目标，周期输出进度。只构建要看的模块，例如：
+
+```bash
+cmake -S . -B build -G Ninja -DNEED_BENCHMARK=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+flock /tmp/bbt-build.lock cmake --build build --target fatigue_comutex --parallel 2
+```
+
+监控配置是 [fatigue_config.yaml](../../scripts/fatigue_monitor/fatigue_config.yaml)。`build_dir` 相对仓库根，`binary` 相对该构建树的 `bin/benchmarks/`。复制配置到本地，**只启用准备运行的目标**；启动前检查同机资源、安排退出时间。依赖见同目录 `requirements.txt`。从 `scripts/fatigue_monitor/` 运行 `python3 fatigue_monitor.py --config <本地配置路径> --host 127.0.0.1`，默认端口 `8888`；`--no-launch` 不拉起测试。Dashboard `/`、实时推送 `/ws`、历史 `/history`、导出 `/csv`。用 `Ctrl+C` 停止本次监控；数据输出 `fatigue_results.csv`，不入库。
+
 ## 总体流程
 
 ```mermaid

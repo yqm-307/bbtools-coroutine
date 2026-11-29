@@ -20,9 +20,9 @@
 | 写或改实现 | `third-party/bbtools-pub/README.md`「选择一条阅读路径」；家族 C++ 约定见 `third-party/bbtools-pub/docs/cpp/` | `docs/conventions.md`（命名、目录、所有权、Co-only 入口、示例）；格式以 `.clang-format`、`.editorconfig` 为真源 |
 | 评审 | `third-party/bbtools-pub/README.md`「选择一条阅读路径」 | 本文「审查门禁」 |
 | 设计测试、选择运行范围 | `third-party/bbtools-pub/README.md`「选择一条阅读路径」 | `docs/guides/testing.md`、`docs/conventions.md` §6 |
-| 写**调用本库**的代码 | — | `.github/skills/bbtools-coroutine/SKILL.md`、`docs/guides/api-reference.md`、`docs/guides/user-guide.md` |
+| 写**调用本库**的代码 | — | [调用手册](docs/guides/api-reference.md)；需要运行具体场景时查 [examples/README.md](examples/README.md) |
 | 开发流程、验证、发布 | — | `docs/guides/development.md`、`docs/guides/ci.md` |
-| 性能优化 | — | `docs/guides/performance.md`；本地疲劳/基准路径 `.github/skills/managing-fatigue-tests/SKILL.md` |
+| 性能优化 | — | `docs/guides/performance.md`（含本地疲劳程序与监控入口） |
 
 - 优先级：用户最新明确指令 > 本文与本仓 `docs/` > pub；用户最新明确指令同样优先于历史 Issue/PR。冲突时以本仓为准，并在交付中报告差异；pub 未覆盖的本仓特例写在本仓文档，不改 pub 来迁就本仓。
 - pub 是 Git submodule，固定到已审阅提交；`git submodule update --init --recursive` 后读取。更新指针时先核对提交与变更范围；不读取仓外 pub 工作树的未提交改动。

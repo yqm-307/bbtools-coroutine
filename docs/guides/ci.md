@@ -390,7 +390,7 @@ python3 scripts/record_baseline.py trend
 | `.github/workflows/ci.yml 的 docs-check job` | 文档快速反馈权威定义 |
 | `docs/guides/development.md` | 开发、验证阶梯与发布流程真源 |
 | `docs/guides/performance.md` | 性能分析与测量协议 |
-| `docs/guides/real-client-acceptance.md` | 真实客户端验收场景 |
+| [测试与验收](testing.md#真实客户端验收) | 真实客户端验收场景 |
 | `docs/conventions.md` | §10 CI 骨架约定 |
 | `scripts/run_parallel_stress.sh` | 六模块并行压测 |
 | `scripts/run_fatigue.py` | 串行疲劳测试运行器 |

@@ -1,29 +1,31 @@
 # 可运行示例
 
-从 [启动一个协程并等它完成](coroutine/README.md) 开始。写新代码时先找与你的任务最接近的一行，点进去看完整 `.cc`；需要返回码、挂起条件和寿命规则，再查 [使用指南](../docs/guides/user-guide.md) 和 [API 参考](../docs/guides/api-reference.md)。
-
-在仓库根目录构建和运行：
+接口签名和使用约束见[调用手册](../docs/guides/api-reference.md)。本页只列能运行的程序；从仓库根目录构建，选一行，把目标名换进下面两条命令：
 
 ```bash
 cmake -S . -B build/examples -G Ninja -DNEED_EXAMPLE=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-flock /tmp/bbt-build.lock cmake --build build/examples --parallel 2
+flock /tmp/bbt-build.lock cmake --build build/examples --target coroutine --parallel 2
 ./build/examples/bin/examples/coroutine
 ```
 
-只构建一项时，加 `--target <目标>`。这些例子演示用法，行为断言和回归在 `tests/`，不要把测试里的调度器启动方式复制进应用。
+## 不需要外部服务
 
-| 想做什么 | 示例 / 目标 | 重点 |
+| 任务 | 目标 / 完整源码 | 运行时看什么 |
 | --- | --- | --- |
-| 启动协程并等结果 | [coroutine](coroutine/README.md) | `BBTCO_MAIN`、命名、让出、睡眠、defer、完成通知 |
-| 把异步步骤写成顺序代码 | [async](async/README.md) | 早返回、只移动结果、顺序等待、惰性绑定和 detached 提交 |
-| 在协程之间交接数据 | [chan](chan/README.md) | 缓冲与无缓冲、关闭后收完数据 |
-| 从多个通道等一条消息 | [select](select/README.md) | `CoSelect`、超时、通道保活与关闭约束 |
-| 保护共享状态 | [comutex](comutex/README.md) | RAII 互斥锁、读锁和写锁 |
-| 唤醒已登记的等待者 | [cocond](cocond/README.md) | 单 worker 通知示范；通用完成通知优先用 Chan |
-| 固定任务并发数 | [copool](copool/README.md) | 等结果再释放、按栈规格路由 |
-| 延时或登记一次性回调 | [waitfor](waitfor/README.md) | 当前协程等待和新协程回调的区别 |
-| 接 fd 或外部回调 | [socketpair_adapter](socketpair_adapter/README.md) | 区分就绪与完成；登记后投递、带载荷通知 |
-| 用 Hook 写本机 TCP | [echo_server / echo_client](echoserver/README.md) | 每连接一个协程、短读短写、fd 所有权 |
-| 接第三方客户端 | [co_with_hiredis](redis/README.md)、[co_with_mysql](mysqlpp/README.md) | 独占 Redis context；把阻塞式 MySQL 探针留在原生线程 |
+| 启动子协程并等结果 | [coroutine](coroutine/main.cc) | `worker result: 42`；完成信号来自 Chan，不是 `yield` 或 `sleep`。 |
+| 顺序等待与延迟投递 | [async](async/main.cc) | `published: 42`；两次 `await` 后返回只移动值，`fire` 的完成另发通知。 |
+| 比较缓冲和零缓冲交接 | [chan](chan/main.cc) | `capacity 2: total 60`、`capacity 0: total 60`；生产者关闭后用 `Read()` 排空。 |
+| 等多个缓冲通道 | [select](select/main.cc) | `case 1: 42`；本例让通道保持打开。 |
+| 加锁读写共享状态 | [comutex](comutex/main.cc) | `snapshot: 3`；读锁、写锁在不同作用域释放，不持读锁升级。 |
+| 唤醒已登记的等待者 | [cocond](cocond/main.cc) | `waiter notified`；本例靠单 worker 建立先后，多 worker 不可依赖注册顺序。 |
+| 固定并发、按栈规格路由 | [copool](copool/main.cc) | `sum of squares: 14`、`routed stack: 131072 bytes`；先收结果，再从池外 `Release()`。 |
+| 等待定时器或登记回调 | [waitfor](waitfor/main.cc) | `main coroutine resumed`、`timer callback ran`；前者恢复当前协程，后者另起协程。 |
+| 接入 fd 或第三方回调 | [socketpair_adapter](socketpair_adapter/main.cc) | `fd readable: x`、`callback result: 42`；先登记再投递，允许对方同步完成。 |
 
-Redis / MySQL 目标只在找到相应客户端开发包时构建，运行需要自己的本地测试服务。`stack_budget/` 是 [独立的两阶段栈预算工具](../docs/guides/stack-budget.md)，不是应用示例。
+## 本地网络和可选依赖
+
+- **TCP Echo**：构建 [echo_server](echoserver/server.cc) 和 [echo_client](echoserver/client.cc) 两个目标，在两个终端先后运行。服务端监听 `127.0.0.1:10010`；客户端输出 `echo: hello` 后退出，服务端用 `Ctrl+C` 停止。代码演示短写、按长度收满、每连接一个协程，不是有连接数限制与优雅停机的生产模板。
+- **Redis**：[co_with_hiredis](redis/main.cc) 仅在找到 hiredis 开发包时构建。只对专用本机测试 Redis 运行：端口默认 `6379`，用 `BBT_EXAMPLE_REDIS_PORT` 覆盖。每个池任务独占一个连接，会写带短期 TTL 的测试 key；预期 `Total successful operations: 10000` 和 `Total errors: 0`。
+- **MySQL**：[co_with_mysql](mysqlpp/main.cc) 仅在找到 mysqlclient 开发包时构建。使用专用 `127.0.0.1:3306` 测试服务及低权限用户，通过 `BBT_EXAMPLE_MYSQL_USER`、`BBT_EXAMPLE_MYSQL_PASSWORD` 配置。原生主线程回调先做只读探针 `SELECT 1`；输出 `native setup: SELECT 1 -> 1` 后才提交主协程并输出 `main coroutine started`。
+
+`stack_budget/` 是[两阶段栈预算工具](../docs/guides/stack-budget.md)，不是应用入口示例。

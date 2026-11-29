@@ -1,34 +1,107 @@
-# bbtools-coroutine API 参考
+# bbtools-coroutine 调用手册与 API 参考
 
-当前用户可调用行为。签名以头文件为准，本文补充调用场景、返回码和前置条件；发生冲突时以头文件和测试体现的当前行为为准，并修正文档。
+这是给应用开发者和编码 Agent 的入口。先跑通下面的程序，再按需求查本页：**配置启动 → 提交任务 → 用通道或等待原语收齐结果 → 返回退出码**。本库只提供 Linux 上的有栈协程、调度、同步和 Hook I/O，不提供网络协议、分布式服务或业务停机流程。签名与失败行为以头文件和测试体现的当前行为为准；文档与之冲突时修正文档。
 
-时间单位未另写时为**毫秒**。返回码未另写时：**`0` 成功、`-1` 失败、`1` 超时**。
+## 第一个可执行程序
 
-未列入覆盖范围的 `detail/` 成员不当作用户 API。
+依赖：Linux、C++17、Boost ≥ 1.90（含 `context`）、CMake、Ninja；以下构建命令使用 ccache。无需安装到系统目录。在仓库根目录执行 `mkdir -p build`，把下面代码保存为 `build/app.cc`：
 
-## 覆盖范围
+```cpp
+#include <cstdio>
+#include <bbt/coroutine/coroutine.hpp>
 
-- **运行时**：`g_scheduler`、`Start` / `LoopOnce` / `IsInitialized`、Processer 扩缩容控制与查询、`SchedulerStartOpt`
-- 注册：`bbtco` / `bbtco_desc` / `bbtco_ref` / `bbtco_noexcept`
-- 让出：`bbtco_yield`、`bbtco_sleep`
-- 查询：`GetLocalCoroutineId`、`GetLocalCoroutineStackSize`、`IsInCoroutineContext`
-- 同步：`Chan`、`CoSelect`、`CoMutex`、`CoRWMutex`、`CoLockGuard`、`CoUniqueLock`、`CoReadLock`、`CoWriteLock`、`CoCond`
-- 池：`CoPool`
-- 事件：`bbtco_wait_for`、`bbtco_ev_*`、`bbt::pollevent::Event`（底层等待对象，见 §9）
-- Defer：`bbtco_defer`
-- Hook 拦截列表与 IO 约束
-- 配置：`g_bbt_coroutine_config` 用户字段
-- io：`io::GetExecutor`（共享 context 投递句柄，见 §13）
+int bbtco_main()
+{
+    auto result = bbt::coroutine::Chan<int, 1>();
+    bbtco [result] { (void)result->Write(42); };
+    int value = 0;
+    if (result->Read(value) != 0)
+        return 1;
+    std::printf("result: %d\n", value);
+    return 0;
+}
 
-单次内存故障边界：Hook `close` 准备失败不发布 closing/新代际，且不向 C 调用者抛准备异常；一次分配失败后在 syscall 前再准备一次，再次失败返回 `ENOMEM`。PARKED 等待完成时延迟销毁列表的一次扩容失败由原赢家有界重提交，保持唯一唤醒和驱动线程析构所有权。此处不是任意分配点或持续 OOM 的恢复保证。
+BBTCO_MAIN()
+```
 
-## 本文不覆盖
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+flock /tmp/bbt-build.lock cmake --build build --target bbt_coroutine --parallel 2
+c++ -std=c++17 -Werror=return-type -Werror=unused-result -I. build/app.cc -Lbuild/lib \
+    -Wl,-rpath,"$PWD/build/lib" -lbbt_coroutine -pthread -o build/app
+./build/app
+```
 
-`CoWaiter`、`StdLockWapper`、`DnsResolver`、`Profiler`、`DebugMgr`、`CoPoller`、`Processer`、`IChan` / `ICoLock`、`bbtco_ev_*_with_copool` 逐项说明、Hook 每个 syscall 的 errno 矩阵（见 `tests/coroutine/hook_contract.hpp`）。
+预期输出 `result: 42`，退出码 `0`。接入其他工程时，编译器需要能找到 `<bbt/coroutine/coroutine.hpp>`，链接 `bbt_coroutine`。若使用 `scripts/install/install.sh`，头文件和库分别安装到 `$BBT_INSTALL_PREFIX/include`、`$BBT_INSTALL_PREFIX/lib`（前缀默认 `~/.local`）；下游使用 async 宏时也开启上述两项诊断。
 
----
+## 调用方看到的架构
+
+```mermaid
+flowchart LR
+    App[应用] --> Entry[BBTCO_MAIN / RuntimeMain]
+    Entry -->|启动并提交主任务| Scheduler[Scheduler 调度器]
+    Scheduler --> Workers[Processer 工作线程]
+    Workers -->|运行或恢复| Co[受管协程]
+    Co --> Sync[Chan / 锁 / CoPool]
+    Co --> IO[Hook I/O / 定时等待]
+    IO --> Poller[CoPoller / EventLoop]
+    Poller -->|就绪后唤醒等待者| Scheduler
+```
+
+运行时已启动描述**进程**；能否调用 `bbtco_sleep` 或 `bbt_co_await` 取决于**当前是否在受管协程中**。工作线程一次执行一个协程，挂起后可换工作线程恢复。不要带着线程局部状态或原生线程锁跨挂起点，不要在协程中阻塞等待 `future::get()` 或 `join()`。[术语表](glossary.md)给出中英对照及内部回调的例外。
+
+## 启动与结果交付时序
+
+下面是正常返回的一条可能时序；写者也可以先于读者运行。缓冲通道保存早到的值，不依赖执行先后。
+
+```mermaid
+sequenceDiagram
+    participant N as 原生主线程
+    participant R as 运行时
+    participant M as 主协程 bbtco_main
+    participant T as 子协程
+    participant C as 结果通道
+    N->>R: BBTCO_MAIN 进入，启动调度器
+    opt 使用 WITH_HOOK 入口
+        R->>N: 在原生主线程执行提交前回调，不能挂起
+        N-->>R: 返回 0，允许提交主任务
+    end
+    R->>M: 提交并调度主协程
+    M->>R: bbtco 注册子协程
+    M->>C: Read，空时挂起主协程
+    R->>T: 调度子协程
+    T->>C: Write 交付结果
+    C-->>M: Read 取得结果
+    M-->>R: 返回退出码
+    R-->>N: 原生 main 返回
+```
+
+`bbtco` 创建的任务是 **detached**：注册成功不等于完成，`yield` 和定时睡眠都不是完成通知。像上例一样按值捕获共享句柄，在主任务返回前收齐所有必要结果（包括失败）；运行时没有业务 `Stop()`，不会替应用排空子任务。子任务未捕获的异常也不会沿注册者的调用栈返回。
+
+## 按任务选接口
+
+| 想做什么 | 从哪里开始 | 别踩这个坑 |
+| --- | --- | --- |
+| 启动应用、配置 worker 或栈 | 默认 `BBTCO_MAIN()`；选项用 `BBTCO_MAIN_WITH_OPTIONS(expr)`；完整配置在 `BBTCO_MAIN_WITH_SETUP()` 的 `setup_runtime()` 中设置 | 一个可执行只定义一次入口；不要在 `bbtco_main` 里再 `Start()` |
+| 启动前后接宿主代码 | `BBTCO_MAIN_WITH_HOOK()` 在启动后、提交前调用 `int bbtco_main_thread_hook()`；提交后宿主入口用 `BBTCO_MAIN_WITH_SETUP_AND_HOST_HOOK()` | 提交前回调返回非零不提交；提交后 host hook 与主协程并发，运行时等二者都结束 |
+| 创建任务、等待 async 结果 | [注册与调用语法](#2-协程注册与调用语法)；[让出、睡眠与查询](#3-让出睡眠查询) | 顺序 async 在调用时开始；只有绑定的操作才推迟执行 |
+| 传值、等完成、从多路取一条 | [Chan](#4-chan)、[CoSelect](#5-coselect) | 通道关闭后用 `Read` 排空；select 命中不一定取得了值 |
+| 保护共享状态、通知等待者 | [锁与 RAII](#6-comutex--读写锁--raii)、[CoCond](#7-cocond) | `CoCond` 不保存早到通知，也不代你释放业务锁 |
+| 限制任务并发 | [CoPool](#8-copool) | 用通道收齐结果，再由池外调用 `Release()`；队列中未开始的任务会被丢弃 |
+| 等 fd 或定时器、使用阻塞式客户端 | [事件等待](#9-事件等待)、[Hook / I/O](#11-hook--io) | Hook 不保证第三方库线程安全；同一连接的读写和关闭要有明确的所有者 |
+| 使用特定栈、共享 executor 或对象观测 | [配置](#12-配置)、[共享 executor](#13-io-共享-executor)、[对象身份与观测](#14-对象身份与创建观测) | 协程创建后不扩栈；`Close()` 不等于对象已析构 |
+
+时间未另写时为毫秒。返回码以各接口表为准；尤其不要将 `1`（超时）或 `CoSelect::Run()` 的分支下标当成通用成功码。下文同时列出供框架集成的调度器和 driver 接口，不是常规应用必须走的步骤。想运行完整场景时查[示例目录](../../examples/README.md)。
 
 ## 1. 运行时入口
+
+### 应用入口和配置
+
+每个应用定义 `int bbtco_main()`。`BBTCO_MAIN_WITH_OPTIONS(expr)` 在启动前取一次 `bbt::coroutine::RuntimeOptions` 值：`initial_workers`、`default_stack`（`StackRequest{usable_bytes, protect}`）和 `stacks` 可选；不用的字段保持默认。完整配置在 `void setup_runtime()` 中设置，返回后冻结，不是运行期调参入口。
+
+`BBTCO_MAIN_WITH_SETUP_AND_HOST_HOOK()` 需要 `void setup_runtime()` 和 `int bbtco_main_host_hook(bbt::coroutine::HostHookContext&)`。host hook 在原生主线程运行，可阻塞但不可使用协程等待原语；不能假定主任务已经就绪。需要主任务完成通知时用 `OnMainTaskDone(callback)`；回调可能在登记时同步执行，不能抛异常、阻塞或借用可能失效的栈变量。
+
+以下 `Scheduler` 接口供接入自有运行循环或测试；常规应用不需要手动调用 `Start()` 或 `LoopOnce()`。
 
 ### `g_scheduler`
 
@@ -57,13 +130,9 @@
 ### `Scheduler::IsInitialized`
 
 - 签名：`bool IsInitialized() const noexcept;`
-- 说明：运行时是否已完成必要初始化（runtime/worker/poller）。初始化标志在进入运行循环前发布，完成后恒为 true——没有停机状态，因此不会因业务关闭归零。
+- 说明：运行时是否已完成必要初始化；不表示当前在受管协程中。初始化标志在进入运行循环前发布，完成后恒为 true——没有停机状态，因此不会因业务关闭归零。
 
-### `Scheduler::Stop`（已删除）
-
-- 旧签名 `void Stop();` 与 `void Scheduler::GetRunGeneration()`、`RuntimeGeneration` 一起删除，**不留兼容壳**。运行时是进程寿命对象，不做取消式停机、不排空任务、不 unload（契约 §6）。
-- 旧语义（停止接新任务、join worker、回收未执行与 parked 协程、停机后 `RegistCoroutineTask` 抛 `std::runtime_error`）**superseded**，历史报告保持原文并在迁移说明中标注，不作为当前实现依据。
-- worker 缩容的协作退出和 reaper join 不属于 Stop/teardown；不展开 parked 栈、不停止全局运行时（目标契约 §6.1–§6.3）。
+运行时随进程存活，没有 `Scheduler::Stop()`；worker 缩容不等于关闭运行时。
 
 ### Processer 扩缩容控制与查询
 
@@ -109,11 +178,11 @@
 
 ### Processer driver adapter（B1，契约 §11）
 
-头文件：`bbt/coroutine/detail/interface/IProcesserDriver.hpp`（`bbt::coroutine::detail`）。runtime 内部支撑接口，不暴露第三方类型；语义细节以契约 §11 为准。
+头文件：`bbt/coroutine/detail/interface/IProcesserDriver.hpp`（`bbt::coroutine::detail`）。运行时内部支撑接口，不暴露第三方类型；语义细节以契约 §11 为准。
 
 #### `IProcesserDriver`
 
-- `virtual ProcesserDriverResult OnTick(ProcesserDriverPhase phase) = 0;` — 每调度轮次 `BeforeSchedule`/`AfterSchedule` 各至多一次；只在绑定 P 的 worker 线程、非业务协程上下文调用；须短且不阻塞。返回 `Failed` 或抛异常 → runtime 转 `Failed` 态并记录。
+- `virtual ProcesserDriverResult OnTick(ProcesserDriverPhase phase) = 0;` — 每调度轮次 `BeforeSchedule`/`AfterSchedule` 各至多一次；只在绑定 P 的工作线程上、受管协程外调用；须短且不阻塞。返回 `Failed` 或抛异常 → 运行时转 `Failed` 态并记录。
 - `virtual ProcesserDriverResult Wait(std::chrono::microseconds timeout) = 0;` — 仅在本地/global/steal 均无 runnable 后调用；`timeout` 上限沿用 `m_cfg_processer_proc_interval_us`（3000us）。driver 必须持久记忆早到 Wake。
 - `virtual void Wake() noexcept = 0;` — 线程安全、有界、不等待 worker；允许外线程/并发/嵌套。
 
@@ -129,11 +198,11 @@
 - `std::vector<ProcesserId> GetWorkerProcesserIds()` — 未初始化返回空，不惰性创建 P；调用时快照，不承诺后续绑定/定向投递目标仍有效（动态退役目标契约见 §6.2）。
 - `ProcesserDriverStatus RegisterProcesserDriver(ProcesserId, std::shared_ptr<IProcesserDriver>, ProcesserDriverToken&)` — 目标必须是已登记 worker（`GetLocalProcesser()` 惰性 P 与未知 id 一律 `InvalidTarget`）；空 driver `InvalidDriver`；已有归属 `Occupied`；失败不改 `out_token`。
 - `ProcesserDriverStatus QueryProcesserDriver(ProcesserId, ProcesserDriverSnapshot&)` — 合法空槽返回 `Ok` + `Unbound` 快照；目标非法 `InvalidTarget`；失败不改 `out_snapshot`。
-- `ProcesserDriverStatus UnregisterProcesserDriver(const ProcesserDriverToken&)` — 同代精确校验，旧/伪 token `StaleToken`；目标 worker 线程、受管业务协程、持该代 callback lease 的线程、以及仍处 runtime 通知临界区（`DriverWakeDeferral` 生效）的线程调用一律 `SelfDetach`——否则终止 Wake 会穿透 deferral 在 runtime 锁内执行。返回 `Ok` 前已执行终止 Wake 并等全部在途 Tick/Wait/Wake 退出——这是「runtime 不再调用该代」的确认，不是业务资源已物理关闭的收据。
+- `ProcesserDriverStatus UnregisterProcesserDriver(const ProcesserDriverToken&)` — 同代精确校验，旧/伪 token `StaleToken`；目标 worker 线程、受管业务协程、持该代 callback lease 的线程、以及仍处运行时通知临界区（`DriverWakeDeferral` 生效）的线程调用一律 `SelfDetach`——否则终止 Wake 会穿透 deferral 在运行时锁内执行。返回 `Ok` 前已执行终止 Wake 并等全部在途 Tick/Wait/Wake 退出——这是「运行时不再调用该代」的确认，不是业务资源已物理关闭的收据。
 - `void RegistCoroutineTaskOn(ProcesserId, const CoroutineCallback&, const char* desc = nullptr)` 与带 `stack_size` 重载 — 定向首投：仅入目标 worker 初始队列的偏好，无硬亲和；stealing 与挂起恢复路径不变。未初始化抛 `std::logic_error`，非法目标抛 `std::invalid_argument`。
-- 上述可能分配/持锁的入口均非 `noexcept`；全部 driver 回调在整条调用链的 runtime 锁之外执行。
+- 上述可能分配/持锁的入口均非 `noexcept`；全部 driver 回调在整条调用链的运行时锁之外执行。
 
-> **infra 消费者目标与已实现 API 分开：** 核心契约 [§11.5](../architecture/core-runtime-contract.md#115-infra-消费者责任r2-已确认目标尚未实现联调) 按已确认 R2 区分 owner 短原始回调、可挂起业务协程和受保护共享接收 ring；这些是 infra 待实现的网络职责，不新增本节 runtime 函数。`IsInitialized()` 不证明内部 EventLoop 持续推进；宿主须让 net Run 与唯一 runtime loop 驱动执行流分开。driver `Failed` 可通过现有查询观察，解绑无 deadline，成功只确认 runtime callback 已退出。本文列出的 runtime API 签名与行为不因消费者文档修订改变。
+> **infra 消费者目标与已实现 API 分开：** 核心契约 [§11.5](../architecture/core-runtime-contract.md#115-infra-消费者责任r2-已确认目标尚未实现联调) 按已确认 R2 区分 owner 的短原生回调、可挂起业务协程和受保护共享接收 ring；这些是 infra 待实现的网络职责，不新增本节运行时函数。`IsInitialized()` 不证明内部 EventLoop 持续推进；宿主须让 net Run 与唯一运行时 loop 驱动执行流分开。driver `Failed` 可通过现有查询观察，解绑无 deadline，成功只确认运行时不再执行该代 driver 回调。本文列出的运行时 API 签名与行为不因消费者文档修订改变。
 
 ---
 
@@ -145,12 +214,23 @@
 
 头文件：`bbt/coroutine/syntax/Async.hpp`，也由 `SyntaxMacro.hpp` 和公共伞头 `coroutine.hpp` 引入；需链接 `bbt_coroutine`。
 
-默认用 `bbt_co_async(T)` 声明异步操作、用 `bbt_co_await` 调用。定义方式、适合使用 `bind` 的场景和迁移规则见 [Async 调用指南](async-usage.md)。
+有顺序依赖时用 `await`，不要用 `fire` 后再猜任务何时完成。下面在受管协程中执行 `bbt_co_await Answer()` 会得到 `42`：
+
+```cpp
+bbt_co_async(int) Answer()
+{
+    auto op = bbt_co_bind([] { return 41; });  // 此处只保存函数
+    const int value = bbt_co_await std::move(op);
+    bbt_co_return value + 1;
+}
+```
+
+把惰性操作改写成顺序 async 前，先确认调用方不依赖延迟执行。操作只能消费一次；延迟执行不能借用已经失效的栈变量，`std::string_view` 和 `std::ref` 都不会延长寿命。
 
 - `bbt_co_async(T)` 是带 `[[nodiscard]]` 的 `detail::AsyncOperation<T>` 返回类型，不是原始 `T` 的类型别名；顺序 async 函数体在调用时开始执行，惰性操作由 `bbt_co_bind` 构造；可变参数宏支持类型中的逗号（如 `std::pair<int, int>`）。
 - `bbt_co_return expr;` 按表达式推导值类型，衰减后须与声明的 `T` 一致；例如返回 `std::string` 时写 `bbt_co_return std::string("ok");`。`void` 用 `bbt_co_return_void;`。借用左值用 `bbt_co_return_ref(value);`；不要返回局部变量，所指对象须活到调用方最后一次使用引用。
 - `bbt_co_bind(f, args...)` 在绑定时求值实参并按值保存可调用对象和参数（左值拷贝、右值移动），不调用 `f`。消费时通过 `std::invoke` 语义以右值调用保存的对象与参数，推导值、左值引用或 `void` 结果，不支持右值引用结果。要借用外部参数可传 `std::ref` / `std::cref`；它们以及指针、视图和引用捕获都不延长对象寿命。返回的引用不能指向操作内部，因为操作在 `await` 返回前销毁。
-- `bbt_co_await f()` 展开为 `detail::AwaitHelper{} ->* f()`。C++17 先求值左侧：即使 `f` 是顺序 async 函数，非协程调用也会在求值 `f` 的实参或进入函数体前抛出 `std::logic_error`。若裸写 `auto op = f();`，则没有这层入口检查，函数体立即执行；其中的 `await` 在执行到该处时才检查环境。
+- `bbt_co_await` 仅限受管协程。`bbt_co_await f()` 展开为 `detail::AwaitHelper{} ->* f()`。C++17 先求值左侧：即使 `f` 是顺序 async 函数，在受管协程外调用也会在求值 `f` 的实参或进入函数体前抛出 `std::logic_error`。若裸写 `auto op = f();`，则没有这层入口检查，函数体立即执行；其中的 `await` 在执行到该处时才检查环境。
 - `bbt_co_await` 在当前有栈协程中执行操作，期间可通过已有 API 挂起；返回后解包。`bbt_co_fire` 将操作提交到 detached 协程，不等待最终结果。操作对象保存调用所需的参数和执行体，helper 不保存 worker/TLS 指针，恢复可迁移 worker，异常按 detached 任务契约处理。提交失败会在调用点抛出异常。
 - 普通值按值移出包装（因此类型需支持从右值构造），支持只移动值；`T&` / `const T&` 保留借用，调用方保证被引用对象寿命。操作对象的类型擦除载荷当前使用一次堆分配，业务类型的构造/移动和错误路径也可分配；正常路径仍有环境查询及可能的值移动，不承诺绝对零开销。
 - 优先级沿用 `->*`，并非原生关键字。例如取结果成员应写 `(bbt_co_await ReadPair()).first`，取反写 `!(bbt_co_await Ready())`；需要括号时括住整个 await 表达式。`decltype` 中按普通 C++ 非求值上下文处理。
@@ -163,7 +243,7 @@
 - 映射：`_CoHelper()-` → `RegistCoroutineTask(func, desc=nullptr)`
 - 用法：`bbtco [](){ ... };` 或 `bbtco [&](){ ... };`
 - 执行：detached，任意时刻任意 worker。不保证顺序。
-- 必须在 `Start` 之后。注册仅存在发布前失败（无可用 `Processer` 时抛出），没有停机后拒绝分支；runtime 随进程存在，不做停机。
+- 必须在 `Start` 之后。注册仅存在发布前失败（无可用 `Processer` 时抛出），没有停机后拒绝分支；运行时随进程存在，不做停机。
 
 ### `bbtco_desc(desc)`
 
@@ -196,33 +276,33 @@
 ### `bbtco_sleep(ms)`
 
 - 映射：`detail::Hook_Sleep(ms)`
-- 仅限受管协程；`ms <= 0` 返回 `-1`，不睡眠。原生线程不得调用此宏。
+- 仅限受管协程；`ms <= 0` 返回 `-1`，不睡眠。此宏不回退到原生睡眠。
 
 ### `GetLocalCoroutineId`
 
 - 头文件：`bbt/coroutine/coroutine.hpp`
 - 签名：`detail::CoroutineId GetLocalCoroutineId();`
-- 返回：当前协程 id；非协程上下文为 `0`。
-- 只读查询：不创建 Processer、不启动 runtime；TLS 已许可但尚无当前协程时仍为 `0`。每次读取当前执行环境，不缓存 worker 归属。
+- 返回：当前协程 ID；受管协程外为 `0`。
+- 只读查询：不创建 Processer、不启动运行时；TLS 已许可但尚无当前协程时仍为 `0`。每次读取当前执行环境，不缓存 worker 归属。
 
 ### `GetLocalCoroutineStackSize`
 
 - 签名：`size_t GetLocalCoroutineStackSize();`
-- 返回：当前协程可用的栈字节数（页对齐后的 U，不含保护页）；非协程为 `0`。同一 runtime 内不同协程可返回不同值。
-- 与 ID 查询相同，不创建 Processer、不启动 runtime；TLS 未许可时返回 `0`，yield 后重新读取当前协程。
+- 返回：当前协程可用的栈字节数（页对齐后的 U，不含保护页）；受管协程外为 `0`。同一运行时内不同协程可返回不同值。
+- 与 ID 查询相同，不创建 Processer、不启动运行时；TLS 未许可时返回 `0`，yield 后重新读取当前协程。
 
 ### `IsInCoroutineContext`
 
 - 头文件：`bbt/coroutine/coroutine.hpp`
 - 签名：`bool IsInCoroutineContext();`
-- 返回：当前线程当前是否在受管协程上下文。等价于 `GetLocalCoroutineId() != 0`；native 线程上不分配 `LocalThread` 辅助对象（走 `TryGetTLSInst` 冷查询槽），不创建 Processer、不启动 runtime。
+- 返回：当前调用点是否在受管协程中。等价于 `GetLocalCoroutineId() != 0`；原生线程上不分配 `LocalThread` 辅助对象（走 `TryGetTLSInst` 冷查询槽），不创建 Processer、不启动运行时。
 - 两个查询都不缓存 worker 归属、不读已析构 TLS；线程退出/LocalThread 释放后自动回到 `false`/`0`。
 
 ### `RequireCoroutineContext`
 
 - 头文件：`bbt/coroutine/coroutine.hpp`
 - 签名：`void RequireCoroutineContext();`
-- 非协程上下文抛 `std::logic_error`；协程内正常返回。只在「必须有协程上下文」的副作用前使用；普通 getter、值对象、native callback 短路径不机械调用。
+- 在受管协程外抛 `std::logic_error`，在受管协程中正常返回。仅限受管协程的入口应在产生副作用前检查；普通 getter、值对象、原生回调短路径不机械调用。
 - 使用 `result` 的公共接口应直接读 `IsInCoroutineContext()` 并返回既有上下文错误码，不走 Require→throw→catch。
 
 ### `CoRuntimeOnly`
@@ -244,7 +324,7 @@ public:
 
 - 头文件：`bbt/coroutine/detail/Coroutine.hpp`
 - 签名：`void RequestCancel() noexcept;` / `bool IsCancelRequested() const noexcept;`
-- 当前协程：`g_bbt_tls_coroutine_co`（`Define.hpp`）。非协程为 `nullptr`。
+- 当前协程：`g_bbt_tls_coroutine_co`（`Define.hpp`）。受管协程外为 `nullptr`。
 - `RequestCancel()` 置位并尝试以取消原因触发当前等待；不强杀协程。运行中代码在检查点或等待返回后自行退出，RAII 照常。
 
 ### 诊断
@@ -394,7 +474,7 @@ int idx = sync::CoSelect()
 
 - 头文件：`SyntaxMacro.hpp`；实现 `_WaitForHelper.cc`
 - 前置：必须在协程内，否则 assert。
-- 行为：构造即挂起，直到 fd 事件或超时。失败抛 `std::runtime_error("wait for failed!")`。
+- 行为：构造即挂起，直到 fd 事件或超时。正常返回不区分 fd 就绪与超时；登记失败或等待被取消抛 `std::runtime_error("wait for failed!")`。需要区分就绪、超时或取消时用 `sync::CoWaiter`（见下）。
 - `event`：`bbtco_emev_readable` / `writeable` / `timeout` / `close` / `finalize` / `persist`（`bbt::pollevent::EventOpt`）。
 
 ### `bbtco_ev_*`
@@ -409,6 +489,12 @@ int idx = sync::CoSelect()
 | `bbtco_ev_t(timeout_ms)` | 纯超时，`fd=-1` |
 
 `with_copool` 变体把回调提交到指定 `CoPool`。定义见 `SyntaxMacro.hpp`。
+
+### 外部回调和 fd：`sync::CoWaiter`
+
+包含 `<bbt/coroutine/sync/CoWaiter.hpp>`。`sync::CoWaiter::Create()` 创建一个等待位，不缓存提前到达的通知。若第三方提交操作可能同步完成，在受管协程中用 `WaitWithCallback(options, on_registered, &payload)`：登记成功后才在 `on_registered` 中投递；该回调不可挂起。外部完成回调使用 `Notify(CoEventValue::From(value))`，由恢复后的等待者取值。
+
+`bbt::coroutine::WaitOptions::deadline` 是 `steady_clock` 截止时间。先检查 `WaitStatus`：仅 `Completed` 可能携带完成载荷；区分 `TimedOut`、`Cancelled`、`AlreadyWaiting`、`InvalidContext` 和 `RuntimeUnavailable`。需要区分 fd 就绪、完成或超时时，使用 `Wait(sync::CombinedWaitOptions)`，按 `CombinedWaitStatus` 分支；就绪不是已读到业务数据。可运行的两种写法见[回调和 fd 示例](../../examples/socketpair_adapter/main.cc)。
 
 ### `bbt::pollevent::Event`（底层等待对象）
 
@@ -434,7 +520,7 @@ int idx = sync::CoSelect()
 
 头文件：`bbt/coroutine/detail/Hook.hpp`（随 `coroutine.hpp` 引入）。
 
-协程上下文拦截并转为协程等待；非协程直通原生。拦截：
+在受管协程中，受支持的阻塞调用可转为协程等待；未启用协程调度的原生线程不会转为协程等待。`close` 在两种情况下都跟踪 fd 的关闭。拦截：
 
 - 套接字：`socket` / `connect` / `accept` / `accept4` / `close` / `read` / `write` / `send` / `recv` / `sendto` / `recvfrom` / `sendmsg` / `recvmsg` / `readv` / `writev`
 - 时间：`sleep` / `usleep` / `nanosleep` / `clock_nanosleep`
@@ -497,7 +583,7 @@ int idx = sync::CoSelect()
 - 头文件：`bbt/coroutine/io/IoExecutor.hpp`
 - 签名：`boost::asio::any_io_executor GetExecutor();`
 - 说明：返回 CoPoller 全局 EventLoop 所持同一 io_context 的 executor（`any_io_executor` 投递句柄），供上层适配层把 Asio 异步操作接入既有协程事件循环。投递的 handler 只由 Scheduler 现有 `PollOnce` 在驱动线程兑现：默认后台模式即 Scheduler 调度线程（S）；`NO_LOOP` 模式即调用 `LoopOnce` 的驱动线程（首个调用 `PollOnce` 的线程）；`SCHE_LOOP` 模式即执行调度循环的当前线程。
-- 约束（仅限定共享 executor 的使用方式）：不得为它创建新线程或独立 io_context 驱动；句柄不暴露原始 io_context，无法 stop/restart/run。生命周期由 CoPoller 单例保证，随 runtime 进程寿命存在。
+- 约束（仅限定共享 executor 的使用方式）：不得为它创建新线程或独立 io_context 驱动；句柄不暴露原始 io_context，无法 stop/restart/run。生命周期由 CoPoller 单例保证，与运行时一样随进程存活。
 - 边界：上层网络域使用自有 context，不经本句柄投递；当前已确认的消费者目标通过 Processer driver 在 P 的非业务协程边界推进，不额外创建网络 I/O 线程。详见契约 §11.3–§11.6；目标说明不是消费者实现或联调证据。
 
 ## 14. 对象身份与创建观测
@@ -508,7 +594,7 @@ int idx = sync::CoSelect()
 
 - 头文件：`bbt/coroutine/object/CoObject.hpp`、`bbt/coroutine/object/interface/ICoObject.hpp`
 - `CoObject` 继承 `ICoObject` 与 `MemberBase<CoObjectId, CoObject>`；`GetObjectInfo()` 返回身份快照，`GetMemberId()` 返回登记用的 key（默认即 `id`）。
-- `CoObjectInfo{id, kind, name}`：id 进程内严格递增、不复用；无代际字段。`CreateObjectInfo(kind, name)` 是低层分配入口，runtime 未初始化抛 `std::logic_error`，溢出抛 `std::overflow_error`。
+- `CoObjectInfo{id, kind, name}`：id 进程内严格递增、不复用；无代际字段。`CreateObjectInfo(kind, name)` 是低层分配入口，运行时未初始化抛 `std::logic_error`，溢出抛 `std::overflow_error`。
 - 默认构造的 `CoObject()` 保护给 creator 用：出厂时还没有身份，由 `ManagerBase::Create` 在交付前统一补登，不要在外部直接依赖零身份。
 
 ### `ManagerBase` / `MemberBase`

@@ -21,7 +21,7 @@
 ```text
 bbt/<module>/          源码与头文件按模块组织
  tests/<module>/       单元、集成与 live 测试；文件名 Test_<行为>.cc
-examples/<name>/       每个示例独立目录，附 README
+examples/<name>/       每个示例独立目录，examples/README.md 汇总用法
 benchmarks/            仅在仓库需要基准或性能测试时建立
  docs/                 architecture/、decisions/、guides/、dependencies/
 scripts/ scripts/ci/   构建、CI 与维护脚本
@@ -111,7 +111,7 @@ cmake/                 CMake 模块
 
 ## 7. 示例
 
-- 每个示例放在 `examples/<name>/`，附 `README.md`，说明演示内容、运行方式和期望输出。
+- 代码放在 `examples/<name>/`；在 `examples/README.md` 记录目标名、源码链接、必要环境及预期输出，不为每个示例再建说明页。
 - 示例只展示用法；断言和验收逻辑写进 `tests/`，不在示例中用断言充当测试。
 - 常规用法示例只定义 `int bbtco_main()` 并用 `BBTCO_MAIN*` 生成 native `main`；需要兼容完整 scheduler 配置时，在 `Start` 前由 `setup_runtime()` 一次设置既有 `GlobalConfig`，再用 `BBTCO_MAIN_WITH_SETUP*` 进入 runtime。常规用法示例中禁止直接 `Start` 调度器、自建 runner 线程、对 `future` 调 `wait/get`，也不得在协程内阻塞等待 native 线程或引擎生命周期（会占住 Processer）。`RuntimeOptions` + `BBTCO_MAIN_WITH_OPTIONS` 只覆盖 worker 数、默认栈或多尺寸栈预算三类便捷输入。
 - 模拟第三方回调/事件源的辅助线程不是 runtime runner：只用于演示适配，必须有界并由入口流程显式回收；该限定例外不得在协程内阻塞等待，也不得扩展为应用自建调度或 runner 线程，更不得把它当作 runtime 或引擎生命周期完成的证明。
@@ -126,13 +126,16 @@ cmake/                 CMake 模块
 | `README.md` | 项目是什么、当前状态、最短构建/使用路径、文档地图；不超过 200 行，不放 API 全表或流程正文。 |
 | `docs/architecture/` | 稳定架构设计与契约；记录目标契约，变更随 PR 审查。coroutine 运行时契约迁入此处。 |
 | `docs/decisions/NNNN-<slug>.md` | ADR；编号唯一且递增。合入后不改正文，只追加「已被 NNNN 取代」。稳定引用使用相对路径。 |
-| `docs/guides/` | development、ci、testing、performance、api-reference 等操作指南；一个主题一篇，随代码在同一 PR 更新。CI 指南唯一落点为 `docs/guides/ci.md`，测试规范唯一落点为 `docs/guides/testing.md`。 |
+| `docs/guides/api-reference.md` | **调用方只读这一份**就能接入：安装/链接、最小程序、执行模型、接口签名、前置条件、返回码、所有权和失败行为。架构图与时序图随相关章节内嵌，不另建图册。术语中英对照在同目录 `glossary.md`。 |
+| `examples/README.md` | 可运行示例的唯一说明页；链接 `examples/<name>/` 中的实际源码，不复制接口表。 |
+| `docs/guides/` 的维护者指南 | 开发与发布放 `development.md`，CI 判定放 `ci.md`，测试选择与真实客户端验收放 `testing.md`，性能/疲劳放 `performance.md`，栈预算工具放 `stack-budget.md`。调用方不需要先读这些文件。 |
 | `docs/dependencies/` | 第三方依赖来源与证明材料（infra）。 |
 | 仓库外 / PR / Issue / CI artifact | 运行证据、审查报告、阶段计划和会话记录；不作为长期文档提交。perf 基线仍放 `perf-baseline` 分支。 |
 
-- 一事一处：一个事实只在一篇文档写全，其他文档链接到它。README 只做入口，不复制 API 或流程正文。
+- 新内容先按上表找读者和归属。同一读者、同一任务，补现有章节，不另写 Quick Start、FAQ、单个 API 指南或仓库 skill。确有独立主题且没有合适落点时才新建，并在最近的入口加链接。
+- 一个事实只写全一次。合并前迁移仍有效的用法、限制和运行条件，再更新链接（含源码注释与维护入口）；有稳定契约仍引用的旧路径只留跳转。不借调用文档整理改写 SDD、契约或历史 ADR。
 - 标题和文件名写主题，不写 Issue/PR 号、阶段代号、临时版本代号或日期；ADR 编号是唯一的编号例外。
-- 文档与对应代码在同一 PR 更新；被取代的文档直接删除，历史交给 Git。修改/删除历史链接前确认其替代关系；文档改动运行 `git diff --check` 并核对引用路径和命令。
+- 文档与对应代码在同一 PR 更新；移除重复正文，历史交给 Git；旧路径是否跳转按本节的稳定引用规则处理。修改/删除历史链接前确认其替代关系；文档改动运行 `git diff --check` 并核对引用路径和命令。
 - 长期资产按未来维护/决策需要判断并随相关变更维护；运行证据、原始日志、采样、构建/覆盖率产物、缓存、会话、凭据和私有路径不入仓。不要仅因产物由 AI 生成就另建目录；先更新已有权威文档，检查 `.gitignore`，被忽略文件不能算交付。
 - docs-check 至少检查相对链接有效、文件名无过程编号、README 不超过 200 行。
 

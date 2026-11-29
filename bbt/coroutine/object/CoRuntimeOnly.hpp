@@ -7,19 +7,19 @@
 namespace bbt::coroutine {
 
 /**
- * @brief 无副作用查询当前执行流是否在协程上下文；不创建 Processer、不启动 runtime。
+ * @brief 无副作用查询当前是否在受管协程中；不创建 Processer、不启动运行时。
  */
 bool IsInCoroutineContext();
 
 /**
- * @brief 要求协程上下文；不在协程内时抛 `std::logic_error`。
+ * @brief 仅限受管协程；在受管协程外调用时抛 `std::logic_error`。
  */
 void RequireCoroutineContext();
 
 /**
- * @brief Co-only 能力标记基类：派生类型只在显式入口要求协程上下文。
+ * @brief Co-only 能力标记基类：派生类型只在显式入口要求受管协程上下文。
  *
- * 构造、析构与句柄移动都不检查执行域——标记只影响入口处的 `RequireCoroutineContext()`。
+ * 构造、析构与句柄移动都不检查受管协程上下文——标记只影响入口处的 `RequireCoroutineContext()`。
  */
 class CoRuntimeOnly {
 public:

@@ -52,7 +52,7 @@ using HostHook = int (*)(HostHookContext&);
  *
  * 运行时是进程寿命对象；本入口不停止 scheduler、不排空 detached 任务。
  * setup_runtime 是 Start 前配置全局 GlobalConfig 的唯一生命周期阶段；
- * 业务资源收口必须在主任务返回前完成。重复或在受管执行域中调用返回
+ * 业务资源收口必须在主任务返回前完成。重复或在受管协程中调用返回
  * StartFailed，不再启动或等待。
  */
 class RuntimeMain {
@@ -126,7 +126,7 @@ private:
     static Completion RunWithFactory(
         void (*setup_runtime)(),
         int (*main_task)(),
-        int (*native_hook)(),
+        int (*pre_submit_native_callback)(),
         HostHook host_hook,
         const void* factory,
         RuntimeOptions (*evaluate)(const void*)) noexcept;

@@ -26,8 +26,8 @@ LocalThread::UPtr& LocalThread::GetTLSInst()
 {
 
     /**
-     * 首次调用为当前线程建实例，并把裸指针发布到 g_local_thread；此后
-     * TryGetTLSInst() 才能零分配地回答「本线程是不是协程执行域」。
+     * 将新建实例发布到 g_local_thread，供 TryGetTLSInst() 只读查询。
+     * 有实例并不代表已取得协程调度许可。
      */
     static thread_local UPtr _tls;
     if (_tls == nullptr)
@@ -44,20 +44,20 @@ LocalThread* LocalThread::TryGetTLSInst() noexcept
 
 std::shared_ptr<Processer> LocalThread::GetProcesser()
 {
-    if (m_enable_use_co)
+    if (m_coroutineSchedulingEnabled)
         return Processer::GetLocalProcesser();
 
     return nullptr;
 }
 
-void LocalThread::SetEnableUseCo(bool enable_use_coroutine)
+void LocalThread::SetEnableUseCo(bool enabled)
 {
-    m_enable_use_co = enable_use_coroutine;
+    m_coroutineSchedulingEnabled = enabled;
 }
 
 bool LocalThread::EnableUseCo()
 {
-    return m_enable_use_co;
+    return m_coroutineSchedulingEnabled;
 }
 
 } // namespace bbt::coroutine::detail
