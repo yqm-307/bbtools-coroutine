@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-29",
+  "commit": "e9f752ec0ba772eb37df97219d25469283a3b2f1",
+  "base": "cb2894218827325516a6080d5a7c940aab14ff3d",
+  "result": "pass",
+  "reviewer": "独立审查子代理 GPT-6.2 Astra",
+  "summary": "运行时实现与契约文档经首审及阻断复核，确认广播完成回调的异常在底层收口，直接 Wait 不存在共享等待位冲突。最终测试补审确认单/双 worker 测试接线、登记/完成屏障与首胜覆盖，无阻断发现。性能不在本票据放行范围。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "首审与复核覆盖 bbt/ 和 docs/，最终提交补审覆盖 tests/。登记屏障不等于确认已挂起，双 worker 测试也不保证实际跨 worker 恢复。",
+      "evidence": {
+        "reviewer": "GPT-6.2 Astra（首审 deleg_a33b3a8b，阻断复核 deleg_ac32657f，最终测试补审 deleg_e4b8f280）",
+        "scope": "cb2894218827325516a6080d5a7c940aab14ff3d..e9f752ec0ba772eb37df97219d25469283a3b2f1"
+      }
+    }
+  ]
+}
