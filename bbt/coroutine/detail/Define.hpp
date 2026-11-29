@@ -407,6 +407,7 @@ enum PollEventType {
      * close 后已复用的同号新对象上重试 syscall。
      */
     POLL_EVENT_CLOSED = 1 << 9,
+    POLL_EVENT_SIGNAL = 1 << 10,
 };
 
 /**

@@ -36,7 +36,7 @@ int NormalizeTriggerEvent(short trigger_events)
     if (trigger_events & EventOpt::TIMEOUT)
         ret |= POLL_EVENT_TIMEOUT;
 
-    ret |= trigger_events & (POLL_EVENT_CUSTOM | POLL_EVENT_CANCELLED | POLL_EVENT_CLOSED);
+    ret |= trigger_events & (POLL_EVENT_CUSTOM | POLL_EVENT_CANCELLED | POLL_EVENT_CLOSED | POLL_EVENT_SIGNAL);
     return ret;
 }
 

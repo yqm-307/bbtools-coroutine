@@ -104,6 +104,10 @@ enum class CombinedWaitStatus {
      * 事件创建/登记失败（未真正挂起）
      */
     RuntimeUnavailable,
+    /**
+     * 本轮登记的广播信号首胜
+     */
+    Signaled,
 };
 
 /**

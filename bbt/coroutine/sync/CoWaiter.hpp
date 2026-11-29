@@ -14,6 +14,8 @@ class WaitNode;
 
 namespace bbt::coroutine::sync {
 
+class CoSignal;
+
 /**
  * @brief 单个等待位上的协程等待/唤醒原语：同时只容纳一个等待者，Notify 是尝试唤醒而非计数信号。
  * Wait 族必须在协程内调用；Notify/Cancel 可在非协程上下文调用。
@@ -137,6 +139,18 @@ public:
         const CombinedWaitOptions& options, const detail::CoroutineOnYieldCallback& on_registered, CoEventValue* value);
 
     /**
+     * @brief 在组合等待中加入一个广播信号；信号胜出返回 Signaled，不交付 Notify 载荷。
+     * 信号须活到本次调用返回。若入口已就绪，或登记时发现已置位，不执行 on_registered。
+     * 登记完成后，on_registered 可与 Set 竞争；业务接纳仍由调用方自行仲裁。
+     * 回调不得挂起；若抛出异常，清理本轮登记后向调用者重抛。
+     */
+    CombinedWaitStatus WaitWithSignal(
+        CoSignal& signal,
+        const CombinedWaitOptions& options = {},
+        const detail::CoroutineOnYieldCallback& on_registered = {},
+        CoEventValue* value = nullptr);
+
+    /**
      * @brief 尝试唤醒当前等待者；没有有效等待者时不保存通知状态。
      *
      * fresh、已取消或已决议的 Waiter 返回 -1。先通知后等待的丢唤醒窗口
@@ -181,6 +195,14 @@ protected:
      * 载荷不放在本共享槽：首胜 Notify 的载荷落在本轮 CoPollEvent 上
      * （CoPollEvent::SetNotifyValue / GetNotifyValue），各轮等待互不覆写。
      */
+
+private:
+    template <bool WithSignal>
+    CombinedWaitStatus _WaitCombined(
+        const CombinedWaitOptions& options,
+        const detail::CoroutineOnYieldCallback& on_registered,
+        CoEventValue* value,
+        CoSignal* signal);
 };
 
 } // namespace bbt::coroutine::sync

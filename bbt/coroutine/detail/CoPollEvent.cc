@@ -98,10 +98,15 @@ int TransformToPollEventType(short pollevent_type, bool has_custom)
 
 CoPollEvent::SPtr CoPollEvent::Create(CoroutineId id, const CoPollEventCallback& cb)
 {
-    return std::make_shared<CoPollEvent>(id, cb);
+    return std::make_shared<CoPollEvent>(ConstructionKey{}, id, cb);
 }
 
 CoPollEvent::CoPollEvent(CoroutineId id, const CoPollEventCallback& cb)
+    : CoPollEvent(ConstructionKey{}, id, cb)
+{
+}
+
+CoPollEvent::CoPollEvent(ConstructionKey, CoroutineId id, const CoPollEventCallback& cb)
     : m_co_id(id)
     , m_event_id(_GenerateId())
     , m_onevent_callback(cb)
