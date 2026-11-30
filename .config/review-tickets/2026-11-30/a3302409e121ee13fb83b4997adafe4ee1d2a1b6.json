@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-30",
+  "commit": "a3302409e121ee13fb83b4997adafe4ee1d2a1b6",
+  "base": "cb2894218827325516a6080d5a7c940aab14ff3d",
+  "result": "pass",
+  "reviewer": "独立审查子代理 GPT-6.2 Astra",
+  "summary": "独立审查未发现阻断项。核对了广播首胜、节点寿命、统一等待入口与嵌套通知的唤醒边界；不据此验收广播尾延迟。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "普通节点调用符号保留；锁内完成仍延迟。双目标合并、Wake 回调重入和安装窗口内取消以代码审查为据，不声称已逐项定向复现。",
+      "evidence": {
+        "reviewer": "独立审查子代理 GPT-6.2 Astra",
+        "scope": "cb2894218827325516a6080d5a7c940aab14ff3d..a3302409e121ee13fb83b4997adafe4ee1d2a1b6；完整候选树 b58315fdaf2934b99a991c256045012f32a2744a"
+      }
+    }
+  ]
+}
