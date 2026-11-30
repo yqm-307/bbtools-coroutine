@@ -16,6 +16,7 @@
 
 namespace bbt::coroutine::sync {
 class CoWaiter;
+class CoSignal;
 class CoMutex;
 class CoSelect;
 template <class TItem, int Max> class ChannelCore;
@@ -61,6 +62,7 @@ public:
      * 仅开放给工具层等待原语，不扩大为公共 API。
      */
     friend class bbt::coroutine::sync::CoWaiter;
+    friend class bbt::coroutine::sync::CoSignal;
     friend class bbt::coroutine::sync::CoMutex;
     friend class bbt::coroutine::sync::CoSelect;
     template <class TItem, int Max> friend class bbt::coroutine::sync::ChannelCore;
@@ -265,6 +267,11 @@ private:
     bool _WaitForOperation(
         std::chrono::steady_clock::time_point deadline,
         std::function<bool(short)> on_interrupt,
+        const std::function<bool(const std::shared_ptr<WaitNode>&)>& publish);
+
+    bool _WaitOnInstalledNode(
+        const std::shared_ptr<WaitNode>& node,
+        std::chrono::steady_clock::time_point deadline,
         const std::function<bool(const std::shared_ptr<WaitNode>&)>& publish);
 
     std::shared_ptr<WaitNode> _AwaitWaitNode() const;

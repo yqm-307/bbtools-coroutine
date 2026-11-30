@@ -1,21 +1,30 @@
 #include <bbt/coroutine/sync/CoSignal.hpp>
+#include <limits>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
-#include <bbt/coroutine/sync/CoWaiter.hpp>
+#include <bbt/coroutine/detail/LocalThread.hpp>
+#include <bbt/coroutine/detail/Processer.hpp>
+#include <bbt/coroutine/detail/WaitNode.hpp>
 
 namespace bbt::coroutine::sync {
 
-void CoSignal::Set() noexcept
+struct CoSignal::Registration final : detail::WaitNode {
+    using WaitNode::WaitNode;
+    std::shared_ptr<Registration>* prev{nullptr};
+    std::shared_ptr<Registration> next;
+};
+
+void CoSignal::Notify() noexcept
 {
-    if (IsSet())
+    if (m_notified.load(std::memory_order_acquire))
         return;
 
     std::shared_ptr<Registration> entries;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_isSet.load(std::memory_order_relaxed))
+        if (m_notified.load(std::memory_order_relaxed))
             return;
         entries = std::move(m_first);
-        m_isSet.store(true, std::memory_order_release);
+        m_notified.store(true, std::memory_order_release);
     }
 
     /**
@@ -26,40 +35,59 @@ void CoSignal::Set() noexcept
     while (entries) {
         auto entry = std::move(entries);
         entries = std::move(entry->next);
-        entry->trigger(*entry);
+        entry->TriggerSignal();
     }
-}
-
-bool CoSignal::IsSet() const noexcept
-{
-    return m_isSet.load(std::memory_order_acquire);
 }
 
 WaitStatus CoSignal::Wait(const WaitOptions& options)
 {
-    CoWaiter waiter;
-    CombinedWaitOptions wait;
-    wait.deadline = options.deadline;
-    switch (waiter.WaitWithSignal(*this, wait)) {
-    case CombinedWaitStatus::Signaled:
-        return WaitStatus::Completed;
-    case CombinedWaitStatus::Cancelled:
-        return WaitStatus::Cancelled;
-    case CombinedWaitStatus::TimedOut:
-        return WaitStatus::TimedOut;
-    case CombinedWaitStatus::InvalidContext:
+    auto* local = detail::LocalThread::TryGetTLSInst();
+    if (!local || !local->EnableUseCo())
         return WaitStatus::InvalidContext;
-    default:
+    const auto worker = detail::Processer::TryGetLocalProcesser();
+    auto* co = worker ? worker->GetCurrentCoroutine() : nullptr;
+    if (!co)
+        return WaitStatus::InvalidContext;
+    if (co->IsCancelRequested())
+        return WaitStatus::Cancelled;
+    const auto now = std::chrono::steady_clock::now();
+    if (options.deadline <= now)
+        return WaitStatus::TimedOut;
+    if (m_notified.load(std::memory_order_acquire))
+        return WaitStatus::Completed;
+    if (co->_HasAwait())
         return WaitStatus::RuntimeUnavailable;
+
+    const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(options.deadline - now).count();
+    const auto deadline = remaining < std::numeric_limits<int>::max() ? options.deadline : Deadline::max();
+    const auto entry = std::make_shared<Registration>(co->GetId(), [co](short event) { co->OnWaitNode(event); });
+    const std::function<bool(const detail::WaitNode::SPtr&)> publish = [&](const auto&) {
+        // 通知早于入链时，仍由同一个节点与已经到达的超时或取消仲裁。
+        if (!_Subscribe(entry))
+            entry->TriggerSignal();
+        return true;
+    };
+    co->_SetWaitNode(entry);
+    try {
+        if (!co->_WaitOnInstalledNode(entry, deadline, publish))
+            return WaitStatus::RuntimeUnavailable;
+    } catch (...) {
+        _Unsubscribe(*entry);
+        throw;
     }
+    _Unsubscribe(*entry);
+    const auto event = co->GetLastResumeEvent();
+    if (event & detail::POLL_EVENT_CANCELLED)
+        return WaitStatus::Cancelled;
+    if (event & detail::POLL_EVENT_TIMEOUT)
+        return WaitStatus::TimedOut;
+    return WaitStatus::Completed;
 }
 
 bool CoSignal::_Subscribe(const std::shared_ptr<Registration>& entry) noexcept
 {
-    if (IsSet())
-        return false;
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_isSet.load(std::memory_order_relaxed))
+    if (m_notified.load(std::memory_order_relaxed))
         return false;
     entry->prev = &m_first;
     entry->next = std::move(m_first);
@@ -71,10 +99,10 @@ bool CoSignal::_Subscribe(const std::shared_ptr<Registration>& entry) noexcept
 
 void CoSignal::_Unsubscribe(Registration& entry) noexcept
 {
-    if (IsSet())
+    if (m_notified.load(std::memory_order_acquire))
         return;
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_isSet.load(std::memory_order_relaxed))
+    if (m_notified.load(std::memory_order_relaxed) || !entry.prev)
         return;
 
     /**

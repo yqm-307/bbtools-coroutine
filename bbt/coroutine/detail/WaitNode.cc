@@ -76,7 +76,7 @@ int WaitNode::Trigger(short trigger_events)
 
 int WaitNode::TriggerSignal()
 {
-    return _Trigger<false>(POLL_EVENT_SIGNAL);
+    return _Trigger<false>(POLL_EVENT_CUSTOM);
 }
 
 template <bool DeferCompletion> int WaitNode::_Trigger(short trigger_events)

@@ -1,11 +1,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <chrono>
-#include <exception>
 #include <limits>
-#include <new>
-#include <type_traits>
-#include <bbt/coroutine/sync/CoSignal.hpp>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 #include <bbt/pollevent/Event.hpp>
 
@@ -19,24 +15,6 @@
 namespace bbt::coroutine::sync {
 
 using namespace bbt::coroutine::detail;
-
-template <class Event> struct CoSignal::WaitEntry : Event, Registration {
-    template <class... Args>
-    explicit WaitEntry(Args&&... args)
-        : Event(std::forward<Args>(args)...)
-        , Registration{&Trigger, nullptr, {}}
-    {
-    }
-
-    static void Trigger(Registration& registration)
-    {
-        auto& entry = static_cast<WaitEntry&>(registration);
-        if constexpr (std::is_same_v<Event, WaitNode>)
-            entry.TriggerSignal();
-        else
-            entry.Event::Trigger(POLL_EVENT_SIGNAL);
-    }
-};
 
 CoWaiter::SPtr CoWaiter::Create()
 {
@@ -510,39 +488,24 @@ CoWaiter::Wait(const CombinedWaitOptions& options, const detail::CoroutineOnYiel
     return Wait(options, on_registered, nullptr);
 }
 
-CombinedWaitStatus CoWaiter::WaitWithSignal(
-    CoSignal& signal,
-    const CombinedWaitOptions& options,
-    const detail::CoroutineOnYieldCallback& on_registered,
-    CoEventValue* value)
+CombinedWaitStatus CoWaiter::Wait(
+    const CombinedWaitOptions& options, const detail::CoroutineOnYieldCallback& on_registered, CoEventValue* value)
 {
-    return _WaitCombined<true>(options, on_registered, value, &signal);
-}
-
-template <bool WithSignal>
-CombinedWaitStatus CoWaiter::_WaitCombined(
-    const CombinedWaitOptions& options,
-    const detail::CoroutineOnYieldCallback& on_registered,
-    CoEventValue* value,
-    CoSignal* signal)
-{
-    const bool pure_custom = !options.want_readable && !options.want_writeable && options.deadline == Deadline::max();
-    if constexpr (!WithSignal) {
-        if (pure_custom) {
-            switch (_WaitCustom(WaitOptions{}, on_registered, value)) {
-            case WaitStatus::Completed:
-                return CombinedWaitStatus::Completed;
-            case WaitStatus::Cancelled:
-                return CombinedWaitStatus::Cancelled;
-            case WaitStatus::AlreadyWaiting:
-                return CombinedWaitStatus::AlreadyWaiting;
-            case WaitStatus::InvalidContext:
-                return CombinedWaitStatus::InvalidContext;
-            case WaitStatus::RuntimeUnavailable:
-                return CombinedWaitStatus::RuntimeUnavailable;
-            case WaitStatus::TimedOut:
-                return CombinedWaitStatus::TimedOut;
-            }
+    if (!options.want_readable && !options.want_writeable && options.deadline == Deadline::max()) {
+        const auto status = _WaitCustom(WaitOptions{}, on_registered, value);
+        switch (status) {
+        case WaitStatus::Completed:
+            return CombinedWaitStatus::Completed;
+        case WaitStatus::Cancelled:
+            return CombinedWaitStatus::Cancelled;
+        case WaitStatus::AlreadyWaiting:
+            return CombinedWaitStatus::AlreadyWaiting;
+        case WaitStatus::InvalidContext:
+            return CombinedWaitStatus::InvalidContext;
+        case WaitStatus::RuntimeUnavailable:
+            return CombinedWaitStatus::RuntimeUnavailable;
+        case WaitStatus::TimedOut:
+            return CombinedWaitStatus::TimedOut;
         }
     }
 
@@ -572,17 +535,6 @@ CombinedWaitStatus CoWaiter::_WaitCombined(
 
     int timeout_ms = -1;
     std::shared_ptr<detail::CoPollEvent> wait_event;
-
-    struct SignalState {
-        std::shared_ptr<CoSignal::Registration> entry;
-        std::shared_ptr<detail::WaitNode> node;
-        std::exception_ptr callback_error;
-        bool subscribed{false};
-    };
-
-    struct NoSignal {};
-
-    std::conditional_t<WithSignal, SignalState, NoSignal> signal_state;
     {
         std::lock_guard<std::mutex> lock(m_notify_mutex);
 
@@ -615,129 +567,59 @@ CombinedWaitStatus CoWaiter::_WaitCombined(
             m_run_status = COND_FREE;
         }
 
-        if constexpr (WithSignal) {
-            if (signal->IsSet()) {
-                if (value)
-                    *value = {};
-                return CombinedWaitStatus::Signaled;
-            }
-            if (coroutine->_HasAwait())
-                return CombinedWaitStatus::RuntimeUnavailable;
-        }
-
         const auto remain_ms =
             std::chrono::ceil<std::chrono::milliseconds>(options.deadline - std::chrono::steady_clock::now()).count();
 
         /**
-         * 上方过期检查与 remain 计算之间可能刚好耗尽期限；0ms 不挂定时器。
+         * 上方过期检查与 remain 计算之间可能刚好耗尽剩余期限：remain<=0
+         * 时定时器口径为 0ms 不挂定时器，fd 等待会永久悬挂，按已过期拒绝
          */
         if (remain_ms <= 0)
             return CombinedWaitStatus::TimedOut;
         const bool has_timer = remain_ms < std::numeric_limits<int>::max();
         if (has_timer)
             timeout_ms = static_cast<int>(remain_ms);
-        const short listen_events = fd_listen_events | (has_timer ? pollevent::EventOpt::TIMEOUT : 0);
 
-        if constexpr (WithSignal) {
+        /**
+         * 单事件同时承载 fd interest、custom 通知与定时器（Event 的 fd 与
+         * timer 可共存）：RegistCustom 只建 custom 骨架，fd interest 与
+         * 定时器经一次 InitFdEvent 挂上——同一事件 m_event 仅能建立一次，
+         * 不能先 RegistCustom(timeout) 再补 fd。真正注册在挂起成功后的
+         * _RegistAwaitEvent 中完成。
+         */
+        wait_event = coroutine->RegistCustom(detail::CoPollEventCustom::POLL_EVENT_CUSTOM_COND);
+        if (wait_event == nullptr)
+            return CombinedWaitStatus::RuntimeUnavailable;
+
+        const short listen_events = fd_listen_events | (has_timer ? pollevent::EventOpt::TIMEOUT : 0);
+        if (listen_events != 0 && wait_event->InitFdEvent(options.fd, listen_events, has_timer ? timeout_ms : 0) != 0) {
+
             /**
-             * 只给订阅广播的轮次分配带链接的事件；裸等待对象布局不变。
+             * 事件建立失败：事件未注册，清掉 await 登记防协程悬挂
              */
-            try {
-                if (listen_events == 0) {
-                    auto entry = std::make_shared<CoSignal::WaitEntry<detail::WaitNode>>(
-                        coroutine->GetId(), [coroutine](short reason) { coroutine->OnWaitNode(reason); });
-                    signal_state.entry = entry;
-                    signal_state.node = std::move(entry);
-                    coroutine->_SetWaitNode(signal_state.node);
-                    m_wait_node = signal_state.node;
-                } else {
-                    auto entry = std::make_shared<CoSignal::WaitEntry<detail::CoPollEvent>>(
-                        detail::CoPollEvent::ConstructionKey{},
-                        coroutine->GetId(),
-                        [coroutine](auto, int reason, int key) { coroutine->OnCoPollEvent(reason, key); });
-                    if (entry->InitCustomEvent(detail::CoPollEventCustom::POLL_EVENT_CUSTOM_COND, nullptr) != 0
-                        || entry->InitFdEvent(want_fd ? options.fd : -1, listen_events, has_timer ? timeout_ms : 0)
-                               != 0)
-                        return CombinedWaitStatus::RuntimeUnavailable;
-                    signal_state.entry = entry;
-                    wait_event = std::move(entry);
-                    coroutine->_SetAwaitEvent(wait_event);
-                    m_co_event = wait_event;
-                }
-            } catch (const std::bad_alloc&) {
-                return CombinedWaitStatus::RuntimeUnavailable;
-            }
-        } else {
-            /**
-             * fd interest 和 timer 必须共享同一个底层 Event，不能各自初始化一次。
-             */
-            wait_event = coroutine->RegistCustom(detail::CoPollEventCustom::POLL_EVENT_CUSTOM_COND);
-            if (wait_event == nullptr)
-                return CombinedWaitStatus::RuntimeUnavailable;
-            if (listen_events != 0
-                && wait_event->InitFdEvent(options.fd, listen_events, has_timer ? timeout_ms : 0) != 0) {
-                coroutine->_SetAwaitEvent(nullptr);
-                m_co_event = nullptr;
-                m_run_status = COND_FREE;
-                return CombinedWaitStatus::RuntimeUnavailable;
-            }
-            m_co_event = wait_event;
+            coroutine->_SetAwaitEvent(nullptr);
+            m_co_event = nullptr;
+            m_run_status = COND_FREE;
+            return CombinedWaitStatus::RuntimeUnavailable;
         }
+
+        m_co_event = wait_event;
         m_run_status = COND_WAIT;
     }
 
+    /**
+     * 同一回滚约定。
+     */
     int yield_ret = 0;
     try {
-        if constexpr (WithSignal) {
-            const auto register_signal = [&]() {
-                if (!coroutine->_RegistAwaitEvent())
-                    return false;
-                signal_state.subscribed = signal->_Subscribe(signal_state.entry);
-                if (!signal_state.subscribed) {
-                    signal_state.entry->trigger(*signal_state.entry);
-                    return true;
-                }
-                try {
-                    if (on_registered)
-                        on_registered();
-                } catch (...) {
-                    /**
-                     * 回调运行在 worker 栈。先让本轮经 CommitPark 收口，再在协程中重抛。
-                     */
-                    signal_state.callback_error = std::current_exception();
-                    if (wait_event)
-                        wait_event->Trigger(POLL_EVENT_CANCELLED);
-                    else
-                        signal_state.node->Trigger(POLL_EVENT_CANCELLED);
-                }
-                return true;
-            };
-            /**
-             * 单个指针捕获，使挂起回调能内联存放在 std::function 中。
-             */
-            yield_ret = coroutine->YieldWithCallback([&register_signal]() { return register_signal(); });
-        } else {
-            yield_ret = coroutine->YieldWithCallback([coroutine, on_registered]() {
-                if (!coroutine->_RegistAwaitEvent())
-                    return false;
-                if (on_registered)
-                    on_registered();
-                return true;
-            });
-        }
+        yield_ret = coroutine->YieldWithCallback([coroutine, on_registered]() {
+            if (!coroutine->_RegistAwaitEvent())
+                return false;
+            if (on_registered)
+                on_registered();
+            return true;
+        });
     } catch (...) {
-        if constexpr (WithSignal) {
-            if (signal_state.node) {
-                coroutine->_SetWaitNode(nullptr);
-                signal_state.node->UnRegist();
-                std::lock_guard<std::mutex> lock(m_notify_mutex);
-                if (m_wait_node == signal_state.node) {
-                    m_wait_node = nullptr;
-                    m_run_status = COND_FREE;
-                }
-                throw;
-            }
-        }
         coroutine->_SetAwaitEvent(nullptr);
         {
             std::lock_guard<std::mutex> lock(m_notify_mutex);
@@ -749,48 +631,34 @@ CombinedWaitStatus CoWaiter::_WaitCombined(
         throw;
     }
 
-    if constexpr (WithSignal) {
-        if (signal_state.subscribed)
-            signal->_Unsubscribe(*signal_state.entry);
-    }
     const int resume_event = (yield_ret == 0) ? coroutine->GetLastResumeEvent() : 0;
+
     {
         std::lock_guard<std::mutex> lock(m_notify_mutex);
-        if constexpr (WithSignal) {
-            if (signal_state.node && m_wait_node == signal_state.node) {
-                m_wait_node = nullptr;
-                m_run_status = COND_FREE;
-            }
-        }
-        if (wait_event && m_co_event == wait_event) {
+        if (m_co_event == wait_event) {
             m_co_event = nullptr;
             m_run_status = COND_FREE;
         }
+
+        /**
+         * 载荷从本轮事件取出（不是共享槽）：上一轮等待的载荷留在上一轮
+         * 事件对象上，不会被本轮等待覆写。
+         */
         if (value) {
-            if (resume_event & POLL_EVENT_CUSTOM) {
-                if constexpr (WithSignal)
-                    *value = wait_event ? wait_event->GetNotifyValue() : signal_state.node->GetNotifyValue();
-                else
-                    *value = wait_event->GetNotifyValue();
-            } else {
+            if (yield_ret == 0 && (resume_event & POLL_EVENT_CUSTOM))
+                *value = wait_event->GetNotifyValue();
+            else
                 *value = CoEventValue{};
-            }
         }
     }
-    if constexpr (WithSignal) {
-        if (signal_state.callback_error)
-            std::rethrow_exception(signal_state.callback_error);
-    }
+
     if (yield_ret != 0)
         return CombinedWaitStatus::RuntimeUnavailable;
 
     /**
-     * 返回归一化的首胜原因；不以信号当前电平覆盖已经完成的操作。
+     * 决议只读已归一化的 PollEventType 唤醒原因掩码；底层 EventOpt
+     * 与运行时 PollEventType 的 READABLE/WRITEABLE 位值不同，不能混比。
      */
-    if constexpr (WithSignal) {
-        if (resume_event & detail::POLL_EVENT_SIGNAL)
-            return CombinedWaitStatus::Signaled;
-    }
     if (resume_event & detail::POLL_EVENT_CANCELLED)
         return CombinedWaitStatus::Cancelled;
     if (resume_event & detail::POLL_EVENT_TIMEOUT)
@@ -801,13 +669,11 @@ CombinedWaitStatus CoWaiter::_WaitCombined(
         return CombinedWaitStatus::FdReadable;
     if (resume_event & detail::POLL_EVENT_WRITEABLE)
         return CombinedWaitStatus::FdWriteable;
-    return CombinedWaitStatus::Cancelled;
-}
 
-CombinedWaitStatus CoWaiter::Wait(
-    const CombinedWaitOptions& options, const detail::CoroutineOnYieldCallback& on_registered, CoEventValue* value)
-{
-    return _WaitCombined<false>(options, on_registered, value, nullptr);
+    /**
+     * 无明确决议位的异常唤醒按取消处理（同窄接口口径）
+     */
+    return CombinedWaitStatus::Cancelled;
 }
 
 int CoWaiter::Notify()

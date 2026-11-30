@@ -498,9 +498,9 @@ int idx = sync::CoSelect()
 
 ### 一次性广播：`sync::CoSignal`
 
-包含 `<bbt/coroutine/sync/CoSignal.hpp>`。`Set()` 可从原生线程或协程调用；信号一旦置位便保持就绪，唤醒所有仍在等它的协程。晚到协程调用 `Wait(WaitOptions)` 直接得到 `Completed`，不消耗信号。`IsSet()` 只查询信号，不证明等待者已恢复。信号必须活到所有相关调用返回。
+通知方从原生线程或协程调用 `signal.Notify()`；等待方在受管协程内调用 `signal.Wait()`，也可传 `WaitOptions{deadline}`。所有等待者共享同一个通知，早到不丢，晚到也不消耗。调用方须保持信号存活到相关调用返回；`Notify()` 返回不代表等待者已执行或资源已排空。
 
-同时等操作完成和广播时，用 `waiter.WaitWithSignal(signal, options, on_registered, &payload)`。`Signaled` 表示广播胜出，`Completed` 才表示操作的 `Notify()` 胜出；其他状态按 `CombinedWaitStatus` 处理。已置位而跳过登记时不执行 `on_registered`；登记成功后它仍可能与 `Set()` 竞争，调用方须用自己的接纳门禁保护业务投递。信号不取消已投递操作，也不证明业务资源已排空。
+例如轮询协程用 `closing.Wait(WaitOptions{next_tick})`：`Completed` 表示收到关闭通知，应退出；`TimedOut` 表示轮询间隔已到，可以继续。`Cancelled` 表示本协程被取消，其他失败按 `WaitStatus` 处理。单个异步操作的结果交付仍用 `CoWaiter`，不是一次广播。
 
 ### `bbt::pollevent::Event`（底层等待对象）
 

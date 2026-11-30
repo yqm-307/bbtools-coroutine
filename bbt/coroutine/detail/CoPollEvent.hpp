@@ -37,17 +37,6 @@ public:
      */
     static SPtr Create(CoroutineId id, const CoPollEventCallback& cb);
 
-    /**
-     * 允许 WaitWithSignal 把登记链接与事件合并分配，普通事件不为此增加字段。
-     */
-    class ConstructionKey {
-        friend class CoPollEvent;
-        friend class bbt::coroutine::sync::CoWaiter;
-
-        ConstructionKey() {}
-    };
-
-    CoPollEvent(ConstructionKey, CoroutineId id, const CoPollEventCallback& cb);
     BBTATTR_FUNC_CTOR_HIDDEN CoPollEvent(CoroutineId id, const CoPollEventCallback& cb);
     ~CoPollEvent();
 

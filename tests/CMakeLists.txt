@@ -410,9 +410,7 @@ bbt_unit_test(Test_cowaiter_outcome TIMEOUT 30 LABELS "unit")
 # CoWaiter 组合等待最小稳定入口（单 FD interest + deadline + Notify + 取消首胜）
 bbt_unit_test(Test_combined_wait TIMEOUT 30 LABELS "unit")
 
-# CoSignal 持久广播信号（#460）：每模式独立进程，worker 数经环境变量传入
-# （MODES 默认把 mode 作位置参数，会撞 Boost.Test 过滤器，故以空 MODE_ARGS 覆盖）；
-# 1=单 Processer 确定性交错，2=跨 Processer。
+# 两个独立进程分别固定一个和两个 worker；空 MODE_ARGS 避免 worker 模式名被 Boost.Test 当成过滤器。
 bbt_unit_test(Test_co_signal
     MODES w1 w2
     MODE_ARGS "w1:" "w2:"

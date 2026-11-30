@@ -36,7 +36,7 @@ int NormalizeTriggerEvent(short trigger_events)
     if (trigger_events & EventOpt::TIMEOUT)
         ret |= POLL_EVENT_TIMEOUT;
 
-    ret |= trigger_events & (POLL_EVENT_CUSTOM | POLL_EVENT_CANCELLED | POLL_EVENT_CLOSED | POLL_EVENT_SIGNAL);
+    ret |= trigger_events & (POLL_EVENT_CUSTOM | POLL_EVENT_CANCELLED | POLL_EVENT_CLOSED);
     return ret;
 }
 
@@ -434,9 +434,17 @@ bool Coroutine::_WaitForOperation(
     std::function<bool(short)> on_interrupt,
     const std::function<bool(const std::shared_ptr<WaitNode>&)>& publish)
 {
-    using Clock = std::chrono::steady_clock;
     auto node = RegistWaitNode(std::move(on_interrupt));
-    if (!node || !_RegistAwaitEvent())
+    return node && _WaitOnInstalledNode(node, deadline, publish);
+}
+
+bool Coroutine::_WaitOnInstalledNode(
+    const std::shared_ptr<WaitNode>& node,
+    std::chrono::steady_clock::time_point deadline,
+    const std::function<bool(const std::shared_ptr<WaitNode>&)>& publish)
+{
+    using Clock = std::chrono::steady_clock;
+    if (!_RegistAwaitEvent())
         return false;
 
     // The timer is an interrupt source, not a second await slot or resumption path.
