@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-30",
+  "commit": "48ffa0e27e871c34d013851e309477d963b866a2",
+  "base": "c7124dd5db68b3287e71099bb10b501cc92fa09b",
+  "result": "pass",
+  "reviewer": "Hermes delegated independent reviewer (swe-2.1)",
+  "summary": "Independent review covered the complete base..commit change. The WaitNode state-machine removal, unified CoPollEvent await path, sync consumer migration, fd generation behavior, focused and smoke regression results, Release build, and format gate are evidenced as passing. The pure-wait performance comparison is complete and remains HOLD because several bootstrap intervals overlap and the repository has no pure-wait-v1 gate. That performance limitation is recorded for PR acceptance and is not relabeled as pass.",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "Independent review and final verification completed. Code and regression criteria pass. The performance-gate HOLD is explicitly retained as the only unmet acceptance criterion.",
+      "evidence": {
+        "reviewer": "Hermes delegated independent reviewer (swe-2.1)",
+        "scope": "Issue #464 base..48ffa0e27e871c34d013851e309477d963b866a2, including bbt/coroutine/detail, bbt/coroutine/sync, tests, benchmarks, Release build, focused/smoke tests, format check, and final performance evidence"
+      }
+    }
+  ]
+}

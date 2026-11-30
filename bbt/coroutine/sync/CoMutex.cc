@@ -6,7 +6,6 @@
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/detail/Profiler.hpp>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
-#include <bbt/coroutine/detail/WaitNode.hpp>
 
 namespace bbt::coroutine::sync {
 
@@ -211,8 +210,8 @@ int CoMutex::_WaitUnLockUnitlTimeout(int timeout, const detail::CoroutineOnYield
          */
         if (!cb_ran) {
             coroutine->_SetAwaitEvent(nullptr);
-            if (event != nullptr && !m_wait_event_queue.empty() && m_wait_event_queue.back() == WaitEntry{event})
-                m_wait_event_queue.back() = WaitEntry{};
+            if (event != nullptr && !m_wait_event_queue.empty() && m_wait_event_queue.back() == event)
+                m_wait_event_queue.back().reset();
             _SysUnLock();
         }
         throw;
@@ -244,12 +243,12 @@ int CoMutex::_WaitUnLock(const detail::CoroutineOnYieldCallback& cb)
      * 分配失败抛出时回调未执行、锁仍在手，释放后重抛并清 await 登记。
      */
     bool cb_ran = false;
-    std::shared_ptr<detail::WaitNode> node;
+    std::shared_ptr<detail::CoPollEvent> event;
     try {
-        node = coroutine->RegistWaitNode();
-        if (node == nullptr)
+        event = coroutine->RegistCustom(detail::POLL_EVENT_CUSTOM_COMUTEX);
+        if (event == nullptr)
             return -1;
-        m_wait_event_queue.push(node);
+        m_wait_event_queue.push(event);
         return coroutine->YieldWithCallback([coroutine, cb, &cb_ran]() {
             if (!coroutine->_RegistAwaitEvent())
                 return false;
@@ -267,9 +266,9 @@ int CoMutex::_WaitUnLock(const detail::CoroutineOnYieldCallback& cb)
          * 置 tombstone 由 _NotifyOne 跳过；pop() 会误删队首健康节点。
          */
         if (!cb_ran) {
-            coroutine->_SetWaitNode(nullptr);
-            if (node != nullptr && !m_wait_event_queue.empty() && m_wait_event_queue.back() == WaitEntry{node})
-                m_wait_event_queue.back() = WaitEntry{};
+            coroutine->_SetAwaitEvent(nullptr);
+            if (event != nullptr && !m_wait_event_queue.empty() && m_wait_event_queue.back() == event)
+                m_wait_event_queue.back().reset();
             _SysUnLock();
         }
         throw;
@@ -285,14 +284,8 @@ void CoMutex::_NotifyOne()
         /**
          * 空槽和已结束的等待不占唤醒名额；两种等待按同一入队顺序竞争。
          */
-        if (const auto* node = std::get_if<std::shared_ptr<detail::WaitNode>>(&waiter)) {
-            if (*node && (*node)->Trigger(detail::POLL_EVENT_CUSTOM) == 0)
-                break;
-        } else if (
-            const auto& event = std::get<std::shared_ptr<detail::CoPollEvent>>(waiter);
-            event && event->TriggerCustom() == 0) {
+        if (waiter && waiter->TriggerCustom() == 0)
             break;
-        }
     }
 }
 

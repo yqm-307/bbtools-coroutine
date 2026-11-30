@@ -21,8 +21,6 @@ class CoMutex;
 
 namespace bbt::coroutine::detail {
 
-class WaitNode;
-
 enum FollowEventStatus {
     DEFAULT = 0,
     TIMEOUT = 1,
@@ -44,8 +42,8 @@ enum class CoroutineYieldDisposition {
  *
  * 所有权：Create 返回裸指针（Ptr 即 Coroutine*），没有 shared_ptr。Scheduler 入队后所有权交给
  * Processer：CommitYield 报 FINAL 由 Processer delete，报 READY 重新入队，
- * EVENT_WAIT 交给 CommitPark 完成 park。同一时刻只有一个 Processer 线程操作它；事件槽与
- * WaitNode 槽均由 m_await_mu 保护，
+ * EVENT_WAIT 交给 CommitPark 完成 park。同一时刻只有一个 Processer 线程操作它；等待槽由
+ * m_await_mu 保护，
  * 所以 poller 派发和其他 worker 的 Notify 能在别的线程取到事件引用并 Trigger，运行状态只有持有者能改。
  * 状态机见 Define.hpp 的 CoroutineStatus 图。
  */
@@ -207,19 +205,11 @@ public:
 
     /**
      * @brief 在本协程登记一次 custom 等待。节点就绪后才调用 publish；返回 false 表示无需挂起。
-     * Node 可附带等待源的登记信息；节点创建、取消检查、挂起和失败回滚均归协程。
+     * Event 可附带等待源的登记信息；节点创建、取消检查、挂起和失败回滚均归协程。
      */
-    template <class Node, class Publish>
+    template <class Event, class Publish>
     bool _WaitForOperation(
         std::chrono::steady_clock::time_point deadline, std::function<bool(short)> on_interrupt, Publish&& publish);
-
-    /**
-     * @brief 普通等待节点的入口；公开 Chan/CoSelect 模板依赖此非模板符号。
-     */
-    bool _WaitForOperation(
-        std::chrono::steady_clock::time_point deadline,
-        std::function<bool(short)> on_interrupt,
-        const std::function<bool(const std::shared_ptr<WaitNode>&)>& publish);
 
     /**
      * @brief 登记一个 custom 事件，由外部 Trigger 唤醒；已有 await_event 或初始化失败返回 nullptr。
@@ -253,8 +243,7 @@ protected:
      * 唤醒入口：归一化掩码、清 await、按 MLFQ/超时规则定优先级后交给 Scheduler 入队。执行线程不固定——
      * PENDING 由 CommitPark 所在 Processer 完成，PARKED 由 Trigger 调用线程同步完成。
      */
-    void OnCoPollEvent(int event, int custom_key);
-    void OnWaitNode(short event);
+    void OnCoPollEvent(const CoPollEvent& ev, int event, int custom_key);
 
 protected:
     /**
@@ -268,19 +257,16 @@ private:
      * 先做取消预检与单测注入，注册失败则清 await、回滚 disposition。
      */
     bool _RegistAwaitEvent();
-    void _YieldArmedWaitNode();
+    void _YieldArmedEvent();
 
     CoroutinePriority _WaitResumePriority(int event) noexcept;
-    template <class Node> std::shared_ptr<Node> _CreateWaitNode(std::function<bool(short)> on_interrupt);
-    std::shared_ptr<WaitNode> RegistWaitNode(std::function<bool(short)> on_interrupt = {});
+    template <class Event> std::shared_ptr<Event> _CreateCustomWait(std::function<bool(short)> on_interrupt);
 
-    bool _ParkWaitNode(
-        const std::shared_ptr<WaitNode>& node,
+    bool _ParkOperation(
+        const std::shared_ptr<CoPollEvent>& event,
         std::chrono::steady_clock::time_point deadline,
         const std::function<bool()>& publish);
 
-    std::shared_ptr<WaitNode> _AwaitWaitNode() const;
-    void _SetWaitNode(std::shared_ptr<WaitNode> node);
     /**
      * 仅当前运行中的协程在让出前检查；外部取消只读槽，不能在此时完成等待。
      */
@@ -315,14 +301,10 @@ private:
     volatile CoroutineStatus m_run_status{CoroutineStatus::CO_DEFAULT};
 
     /**
-     * 当前 fd/timer 事件：挂起前建好、挂起后注册，唤醒时被消费清空。
+     * 当前等待：CommitPark 前完成登记，唤醒时被消费清空。
      * 写入及外部取引用由 m_await_mu 保护；CommitPark 前只有协程所属 worker 能写。
      */
     std::shared_ptr<CoPollEvent> m_await_event{nullptr};
-    /**
-     * 当前纯 custom 等待节点，与 m_await_event 互斥，遵循相同的保护规则。
-     */
-    std::shared_ptr<WaitNode> m_wait_node{nullptr};
     mutable std::mutex m_await_mu;
     std::atomic_bool m_cancel_requested{false};
     std::exception_ptr m_exception;

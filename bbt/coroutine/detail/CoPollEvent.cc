@@ -23,7 +23,7 @@
 /**
  * CoPollEvent 实现：CAS 状态机 + fd 代际注册表。
  *
- *   INITED → ARMING → ARMED → PARKED → TRIGGERING → FINAL
+ *   INITED → [ARMING →] ARMED → PARKED → TRIGGERING → FINAL
  *   INITED/ARMING/ARMED ──Trigger──→ PENDING ──CommitPark──→ TRIGGERING → FINAL
  *   INITED/ARMING/ARMED/PARKED ──UnRegist──→ CANCELLED
  * 首胜：只有 CAS 胜者执行 _Complete。PARKED 的触发由 Trigger 就地完成，PENDING 的留给
@@ -101,10 +101,11 @@ CoPollEvent::SPtr CoPollEvent::Create(CoroutineId id, const CoPollEventCallback&
     return std::make_shared<CoPollEvent>(id, cb);
 }
 
-CoPollEvent::CoPollEvent(CoroutineId id, const CoPollEventCallback& cb)
+CoPollEvent::CoPollEvent(CoroutineId id, CoPollEventCallback cb, OnInterrupt on_interrupt)
     : m_co_id(id)
     , m_event_id(_GenerateId())
-    , m_onevent_callback(cb)
+    , m_onevent_callback(std::move(cb))
+    , m_on_interrupt(std::move(on_interrupt))
 {
     Assert(m_onevent_callback != nullptr);
 }
@@ -112,14 +113,16 @@ CoPollEvent::CoPollEvent(CoroutineId id, const CoPollEventCallback& cb)
 CoPollEvent::~CoPollEvent()
 {
 #ifdef BBT_COROUTINE_STRINGENT_DEBUG
-    g_bbt_dbgmgr->OnEvent_DestroyEvent(m_event_id);
+    if (HasPollerSource())
+        g_bbt_dbgmgr->OnEvent_DestroyEvent(m_event_id);
 #endif
 
     /**
      * 已 arm 的底层 Event 交 g_bbt_poller->DeferDestroyEvent 转给 PollOnce 线程回收，
      * 避免与 event loop 竞态；本对象自身可在任意线程析构。
      */
-    _CannelAllFdEvent();
+    if (HasPollerSource())
+        _CannelAllFdEvent();
 }
 
 int CoPollEvent::Trigger(short trigger_events)
@@ -130,6 +133,12 @@ int CoPollEvent::Trigger(short trigger_events)
 int CoPollEvent::TriggerCustom()
 {
     return _Trigger(POLL_EVENT_CUSTOM, true);
+}
+
+void CoPollEvent::Interrupt(short events)
+{
+    if (!m_on_interrupt || m_on_interrupt(events))
+        Trigger(events);
 }
 
 int CoPollEvent::_Trigger(short trigger_events, bool defer_completion)
@@ -156,7 +165,7 @@ int CoPollEvent::_Trigger(short trigger_events, bool defer_completion)
 
         const uint64_t triggering = PackCoPollEventState(CoPollEventPhase::TRIGGERING, trigger_events);
         if (m_state.compare_exchange_weak(state, triggering, std::memory_order_acq_rel, std::memory_order_acquire)) {
-            if (!defer_completion || !DriverWakeDeferral::DeferCompletion(*this))
+            if (!(defer_completion || !HasPollerSource()) || !DriverWakeDeferral::DeferCompletion(*this))
                 _FinishTrigger(trigger_events);
             return 0;
         }
@@ -166,7 +175,7 @@ int CoPollEvent::_Trigger(short trigger_events, bool defer_completion)
 CoPollEventId CoPollEvent::_GenerateId()
 {
     static std::atomic_uint64_t _id{0};
-    return ++_id;
+    return _id.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 
 /**
@@ -476,6 +485,17 @@ int CoPollEvent::InitCustomEvent(int key, void* args)
 
 int CoPollEvent::Regist()
 {
+    if (!HasPollerSource()) {
+        /** 纯 custom 不需要 ARMING、fd 表或诊断表分配。 */
+        auto expected = PackCoPollEventState(CoPollEventPhase::INITED);
+        if (m_state.compare_exchange_strong(
+                expected,
+                PackCoPollEventState(CoPollEventPhase::ARMED),
+                std::memory_order_acq_rel,
+                std::memory_order_acquire))
+            return 0;
+        return GetCoPollEventPhase(expected) == CoPollEventPhase::PENDING ? 0 : -1;
+    }
 
     /**
      * INITED→ARMING（CAS 胜者 StartListen）→ARMED→登记 waiter；StartListen 失败则收敛成
@@ -608,7 +628,7 @@ int CoPollEvent::Regist()
      * _TrackWaiter 拒绝登记。此处以 POLL_EVENT_CLOSED 自触使协程恢复后走
      * EBADF，而不是等一个永远不会到达的就绪事件。
      */
-    if (!_TrackWaiter()) {
+    if (m_fd >= 0 && !_TrackWaiter()) {
         Trigger(POLL_EVENT_CLOSED);
 
         /**
@@ -704,7 +724,7 @@ int CoPollEvent::UnRegist()
         /**
          * ARMING 的 Regist() 仍可能在 StartListen() 内部，资源清理由它完成。
          */
-        if (phase != CoPollEventPhase::ARMING)
+        if (HasPollerSource() && phase != CoPollEventPhase::ARMING)
             _CannelAllFdEvent();
         return 0;
     }
@@ -791,17 +811,19 @@ int CoPollEvent::_Complete(short trigger_events)
     /**
      * 顺序固定：摘 waiter → 移交底层 Event → 发布 FINAL → 回调；CAS 保证只有这一个执行者。
      */
-    _CannelAllFdEvent();
+    if (HasPollerSource())
+        _CannelAllFdEvent();
     m_state.store(PackCoPollEventState(CoPollEventPhase::FINAL, trigger_events), std::memory_order_release);
 
 #ifdef BBT_COROUTINE_PROFILE
-    g_bbt_profiler->OnEvent_TriggerCoPollEvent();
+    if (HasPollerSource())
+        g_bbt_profiler->OnEvent_TriggerCoPollEvent();
 #endif
 #ifdef BBT_COROUTINE_STRINGENT_DEBUG
-    g_bbt_dbgmgr->OnEvent_TriggerEvent(keep_alive);
+    if (HasPollerSource())
+        g_bbt_dbgmgr->OnEvent_TriggerEvent(keep_alive);
 #endif
 
-    const auto callback = m_onevent_callback;
     const int custom_key = m_custom_key;
     std::exception_ptr pending_exception{nullptr};
     try {
@@ -813,7 +835,7 @@ int CoPollEvent::_Complete(short trigger_events)
          * 口径的消费者（协程恢复路径）在各自入口自行归一化，不在此替
          * 所有回调消费者改写口径。
          */
-        callback(keep_alive, trigger_events, custom_key);
+        m_onevent_callback(keep_alive, trigger_events, custom_key);
     } catch (const std::exception& e) {
         if (g_bbt_coroutine_config->RuntimeSnapshot().coevent_exception_callback != nullptr)
             g_bbt_coroutine_config->RuntimeSnapshot().coevent_exception_callback(core::errcode::Errcode(e.what()));

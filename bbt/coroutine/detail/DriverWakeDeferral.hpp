@@ -5,7 +5,6 @@
 namespace bbt::coroutine::detail {
 
 class CoPollEvent;
-class WaitNode;
 
 /**
  * @brief 合并当前线程的 driver Wake，不推迟等待节点的首胜或完成。作用域不得跨 Yield。
@@ -49,7 +48,6 @@ public:
      * @brief 将已取得完成权的事件交给最外层 guard；无 guard 则由调用方完成。
      */
     static bool DeferCompletion(CoPollEvent& event) noexcept;
-    static bool DeferCompletion(WaitNode& node) noexcept;
 
     /**
      * 当前线程是否仍在某级 runtime 通知临界区内。
@@ -62,8 +60,6 @@ private:
 
     std::shared_ptr<CoPollEvent> m_first_event;
     std::shared_ptr<CoPollEvent>* m_event_tail{&m_first_event};
-    std::shared_ptr<WaitNode> m_first_wait_node;
-    std::shared_ptr<WaitNode>* m_wait_node_tail{&m_first_wait_node};
 };
 
 } // namespace bbt::coroutine::detail

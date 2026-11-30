@@ -6,7 +6,6 @@
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/detail/CoPollEvent.hpp>
-#include <bbt/coroutine/detail/WaitNode.hpp>
 #include <bbt/coroutine/detail/CoPoller.hpp>
 #include <bbt/pollevent/Event.hpp>
 #include <bbt/coroutine/detail/Profiler.hpp>
@@ -164,11 +163,11 @@ void Coroutine::Yield()
     m_context.Yield();
 }
 
-void Coroutine::_YieldArmedWaitNode()
+void Coroutine::_YieldArmedEvent()
 {
-    Assert(m_run_status == CoroutineStatus::CO_RUNNING && m_wait_node != nullptr);
+    Assert(m_run_status == CoroutineStatus::CO_RUNNING && m_await_event != nullptr);
     /**
-     * 已登记的 WaitNode 仍只能锁存通知；只有切回 worker 后 CommitPark 才允许发布恢复。
+     * 已登记的事件仍只能锁存通知；只有切回 worker 后 CommitPark 才允许发布恢复。
      */
     m_yield_disposition = CoroutineYieldDisposition::EVENT_WAIT;
     m_run_status = CoroutineStatus::CO_SUSPEND;
@@ -300,11 +299,6 @@ void Coroutine::OnException(std::exception_ptr eptr) noexcept
     if (auto ev = _AwaitEvent()) {
         ev->UnRegist();
         _SetAwaitEvent(nullptr);
-        return;
-    }
-    if (auto node = _AwaitWaitNode()) {
-        node->UnRegist();
-        _SetWaitNode(nullptr);
     }
 }
 
@@ -316,12 +310,8 @@ void Coroutine::RequestCancel() noexcept
      * 取消唤醒使用独立取消位，不再借用超时位——恢复侧可凭
      * 唤醒掩码直接区分「被取消」与「真超时」。
      */
-    if (auto ev = _AwaitEvent()) {
-        ev->Trigger(POLL_EVENT_CANCELLED);
-        return;
-    }
-    if (auto node = _AwaitWaitNode())
-        node->Interrupt(POLL_EVENT_CANCELLED);
+    if (auto ev = _AwaitEvent())
+        ev->Interrupt(POLL_EVENT_CANCELLED);
 }
 
 bool Coroutine::IsCancelRequested() const noexcept
@@ -341,21 +331,9 @@ void Coroutine::_SetAwaitEvent(std::shared_ptr<CoPollEvent> ev)
     m_await_event = std::move(ev);
 }
 
-std::shared_ptr<WaitNode> Coroutine::_AwaitWaitNode() const
-{
-    std::lock_guard<std::mutex> lk(m_await_mu);
-    return m_wait_node;
-}
-
-void Coroutine::_SetWaitNode(std::shared_ptr<WaitNode> node)
-{
-    std::lock_guard<std::mutex> lk(m_await_mu);
-    m_wait_node = std::move(node);
-}
-
 bool Coroutine::_HasAwait() const
 {
-    return m_await_event != nullptr || m_wait_node != nullptr;
+    return m_await_event != nullptr;
 }
 
 std::exception_ptr Coroutine::GetException() const noexcept
@@ -369,8 +347,9 @@ int Coroutine::YieldUntilTimeout(int ms)
         return 1;
 
     Assert(!_HasAwait());
-    _SetAwaitEvent(
-        CoPollEvent::Create(GetId(), [this](auto, int event, int custom_key) { OnCoPollEvent(event, custom_key); }));
+    _SetAwaitEvent(CoPollEvent::Create(GetId(), [this](const auto& ev, int event, int custom_key) {
+        OnCoPollEvent(*ev, event, custom_key);
+    }));
 
     if (_AwaitEvent()->InitFdEvent(-1, EventOpt::TIMEOUT, ms) != 0) {
         _SetAwaitEvent(nullptr);
@@ -385,8 +364,8 @@ std::shared_ptr<CoPollEvent> Coroutine::RegistCustom(int key)
     if (_HasAwait())
         return nullptr;
 
-    auto ev =
-        CoPollEvent::Create(GetId(), [this](auto, int event, int custom_key) { OnCoPollEvent(event, custom_key); });
+    auto ev = CoPollEvent::Create(
+        GetId(), [this](const auto& ev, int event, int custom_key) { OnCoPollEvent(*ev, event, custom_key); });
     _SetAwaitEvent(ev);
 
     if (ev->InitCustomEvent(key, nullptr) != 0) {
@@ -402,8 +381,8 @@ std::shared_ptr<CoPollEvent> Coroutine::RegistCustom(int key, int timeout_ms)
     if (_HasAwait())
         return nullptr;
 
-    auto ev =
-        CoPollEvent::Create(GetId(), [this](auto, int event, int custom_key) { OnCoPollEvent(event, custom_key); });
+    auto ev = CoPollEvent::Create(
+        GetId(), [this](const auto& ev, int event, int custom_key) { OnCoPollEvent(*ev, event, custom_key); });
     _SetAwaitEvent(ev);
 
     if (ev->InitCustomEvent(key, nullptr) != 0) {
@@ -419,37 +398,21 @@ std::shared_ptr<CoPollEvent> Coroutine::RegistCustom(int key, int timeout_ms)
     return ev;
 }
 
-std::shared_ptr<WaitNode> Coroutine::RegistWaitNode(std::function<bool(short)> on_interrupt)
-{
-    auto node = _CreateWaitNode<WaitNode>(std::move(on_interrupt));
-    if (node)
-        _SetWaitNode(node);
-    return node;
-}
-
-bool Coroutine::_WaitForOperation(
-    std::chrono::steady_clock::time_point deadline,
-    std::function<bool(short)> on_interrupt,
-    const std::function<bool(const std::shared_ptr<WaitNode>&)>& publish)
-{
-    return _WaitForOperation<WaitNode>(deadline, std::move(on_interrupt), publish);
-}
-
-bool Coroutine::_ParkWaitNode(
-    const std::shared_ptr<WaitNode>& node,
+bool Coroutine::_ParkOperation(
+    const std::shared_ptr<CoPollEvent>& event,
     std::chrono::steady_clock::time_point deadline,
     const std::function<bool()>& publish)
 {
     using Clock = std::chrono::steady_clock;
-    _SetWaitNode(node);
+    _SetAwaitEvent(event);
     if (!_RegistAwaitEvent())
         return false;
 
     // The timer is an interrupt source, not a second await slot or resumption path.
     std::shared_ptr<bbt::pollevent::Event> timer;
     auto disarm = [&]() {
-        node->UnRegist();
-        _SetWaitNode(nullptr);
+        event->UnRegist();
+        _SetAwaitEvent(nullptr);
         m_parked_us = 0;
     };
     bool ready = true;
@@ -458,10 +421,12 @@ bool Coroutine::_ParkWaitNode(
         if (deadline != Clock::time_point::max()) {
             const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now()).count();
             if (remaining <= 0) {
-                node->Interrupt(POLL_EVENT_TIMEOUT);
+                event->Interrupt(POLL_EVENT_TIMEOUT);
             } else {
                 timer = g_bbt_poller->CreateEvent(
-                    -1, EventOpt::TIMEOUT, [weak = std::weak_ptr<WaitNode>(node)](int, short, bbt::pollevent::EventId) {
+                    -1,
+                    EventOpt::TIMEOUT,
+                    [weak = std::weak_ptr<CoPollEvent>(event)](int, short, bbt::pollevent::EventId) {
                         if (auto wait = weak.lock())
                             wait->Interrupt(POLL_EVENT_TIMEOUT);
                     });
@@ -478,7 +443,7 @@ bool Coroutine::_ParkWaitNode(
     }
 
     if (park)
-        _YieldArmedWaitNode();
+        _YieldArmedEvent();
     else
         disarm();
     if (timer)
@@ -491,8 +456,8 @@ int Coroutine::YieldUntilFdReadable(int fd)
     if (IsCancelRequested())
         return 1;
     Assert(!_HasAwait());
-    auto ev =
-        CoPollEvent::Create(GetId(), [this](auto, int event, int custom_key) { OnCoPollEvent(event, custom_key); });
+    auto ev = CoPollEvent::Create(
+        GetId(), [this](const auto& ev, int event, int custom_key) { OnCoPollEvent(*ev, event, custom_key); });
     _SetAwaitEvent(ev);
 
     if (ev->InitFdEvent(fd, EventOpt::READABLE | EventOpt::FINALIZE, 0) != 0) {
@@ -509,8 +474,8 @@ int Coroutine::YieldUntilFdReadable(int fd, int timeout_ms)
         return 1;
     Assert(!_HasAwait());
 
-    auto ev =
-        CoPollEvent::Create(GetId(), [this](auto, int event, int custom_key) { OnCoPollEvent(event, custom_key); });
+    auto ev = CoPollEvent::Create(
+        GetId(), [this](const auto& ev, int event, int custom_key) { OnCoPollEvent(*ev, event, custom_key); });
     _SetAwaitEvent(ev);
 
     if (ev->InitFdEvent(fd, EventOpt::READABLE | EventOpt::TIMEOUT | EventOpt::FINALIZE, timeout_ms) != 0) {
@@ -526,8 +491,8 @@ int Coroutine::YieldUntilFdWriteable(int fd)
     if (IsCancelRequested())
         return 1;
     Assert(!_HasAwait());
-    auto ev =
-        CoPollEvent::Create(GetId(), [this](auto, int event, int custom_key) { OnCoPollEvent(event, custom_key); });
+    auto ev = CoPollEvent::Create(
+        GetId(), [this](const auto& ev, int event, int custom_key) { OnCoPollEvent(*ev, event, custom_key); });
     _SetAwaitEvent(ev);
 
     if (ev->InitFdEvent(fd, EventOpt::WRITEABLE | EventOpt::FINALIZE, 0) != 0) {
@@ -543,8 +508,8 @@ int Coroutine::YieldUntilFdWriteable(int fd, int timeout_ms)
     if (IsCancelRequested())
         return 1;
     Assert(!_HasAwait());
-    auto ev =
-        CoPollEvent::Create(GetId(), [this](auto, int event, int custom_key) { OnCoPollEvent(event, custom_key); });
+    auto ev = CoPollEvent::Create(
+        GetId(), [this](const auto& ev, int event, int custom_key) { OnCoPollEvent(*ev, event, custom_key); });
     _SetAwaitEvent(ev);
 
     if (ev->InitFdEvent(fd, EventOpt::WRITEABLE | EventOpt::TIMEOUT | EventOpt::FINALIZE, timeout_ms) != 0) {
@@ -560,8 +525,8 @@ int Coroutine::YieldUntilFdEx(int fd, short events, int timeout_ms)
     if (IsCancelRequested())
         return 1;
     Assert(!_HasAwait());
-    auto ev =
-        CoPollEvent::Create(GetId(), [this](auto, int event, int custom_key) { OnCoPollEvent(event, custom_key); });
+    auto ev = CoPollEvent::Create(
+        GetId(), [this](const auto& ev, int event, int custom_key) { OnCoPollEvent(*ev, event, custom_key); });
     _SetAwaitEvent(ev);
 
     /**
@@ -582,25 +547,8 @@ void Coroutine::_TestFailNextAwaitRegist() noexcept
 
 bool Coroutine::_RegistAwaitEvent()
 {
-    auto* await_node = m_wait_node.get();
-    if (await_node != nullptr) {
-        if (s_test_fail_await_regist.exchange(false, std::memory_order_acq_rel))
-            await_node->UnRegist();
-
-        if (IsCancelRequested())
-            await_node->Interrupt(POLL_EVENT_CANCELLED);
-
-        if (await_node->Regist() == 0) {
-            m_parked_us = bbt::core::clock::gettime_mono<bbt::core::clock::microseconds>();
-            return true;
-        }
-
-        _SetWaitNode(nullptr);
-        m_yield_disposition = CoroutineYieldDisposition::MANUAL;
-        return false;
-    }
-
-    auto await_event = _AwaitEvent();
+    // CommitPark 前，取消或通知只能锁存结果，不能清空等待槽。
+    auto* await_event = m_await_event.get();
 
     /**
      * 单测故障注入：置位时先取消本次 await 事件，让下方 Regist() 走
@@ -613,10 +561,10 @@ bool Coroutine::_RegistAwaitEvent()
 
     /**
      * RequestCancel 可能发生在入口检查之后、事件挂上之前。
-     * 注册前再看一眼：已置位则以取消位 Trigger，CommitPark 走 PENDING 立即完成。
+     * 注册前再看一眼：经原语仲裁后锁存取消位，由 CommitPark 消费。
      */
     if (await_event != nullptr && IsCancelRequested())
-        await_event->Trigger(POLL_EVENT_CANCELLED);
+        await_event->Interrupt(POLL_EVENT_CANCELLED);
 
     if (await_event != nullptr && await_event->Regist() == 0) {
 
@@ -639,20 +587,14 @@ int Coroutine::GetWaitInfo(CoroutineWaitInfo& out) const noexcept
      * 仅协程自身线程调用安全（同 Processer，无并发写者）；见头文件注释。
      * m_parked_us == 0 表示不在等待（唤醒时清零），此时没有可导出的现场。
      */
-    if (m_parked_us == 0 || (m_await_event == nullptr && m_wait_node == nullptr))
+    if (m_parked_us == 0 || m_await_event == nullptr)
         return -1;
 
-    if (m_await_event != nullptr) {
-        out.m_wait_event = m_await_event->GetEvent();
-        out.m_fd = (out.m_wait_event & (PollEventType::POLL_EVENT_READABLE | PollEventType::POLL_EVENT_WRITEABLE))
-                       ? m_await_event->GetFd()
-                       : -1;
-        out.m_timeout_ms = m_await_event->GetTimeout() > 0 ? m_await_event->GetTimeout() : 0;
-    } else {
-        out.m_wait_event = POLL_EVENT_CUSTOM;
-        out.m_fd = -1;
-        out.m_timeout_ms = 0;
-    }
+    out.m_wait_event = m_await_event->GetEvent();
+    out.m_fd = (out.m_wait_event & (PollEventType::POLL_EVENT_READABLE | PollEventType::POLL_EVENT_WRITEABLE))
+                   ? m_await_event->GetFd()
+                   : -1;
+    out.m_timeout_ms = m_await_event->GetTimeout() > 0 ? m_await_event->GetTimeout() : 0;
     out.m_waited_us = bbt::core::clock::gettime_mono<bbt::core::clock::microseconds>() - m_parked_us;
     return 0;
 }
@@ -682,13 +624,9 @@ CoroutineYieldDisposition Coroutine::CommitYield(ProcesserId processer_id)
          * 所以必须先在本地持有事件，且提交后不再读槽。
          */
         m_wait_processer_id = processer_id;
-        if (auto await_event = m_await_event) {
-            await_event->CommitPark();
-        } else if (auto await_node = m_wait_node) {
-            await_node->CommitPark();
-        } else {
-            Assert(false);
-        }
+        const auto event = m_await_event;
+        Assert(event != nullptr);
+        event->CommitPark();
     }
 
     return disposition;
@@ -724,10 +662,8 @@ CoroutinePriority Coroutine::_WaitResumePriority(int event) noexcept
     return priority;
 }
 
-void Coroutine::OnCoPollEvent(int event, int custom_key)
+void Coroutine::OnCoPollEvent(const CoPollEvent& ev, int event, int custom_key)
 {
-    auto ev = _AwaitEvent();
-    Assert(ev != nullptr);
 
     /**
      * 唤醒原因掩码统一归一化为 PollEventType 保存：fd 位从回调交付的
@@ -745,8 +681,8 @@ void Coroutine::OnCoPollEvent(int event, int custom_key)
      * 覆盖「正常事件已就绪但尚未恢复」的调度间隙（此时 waiter 已被摘除，
      * 仅 epoch 仍能证明 fd 是否已换代）。
      */
-    m_last_wait_fd = ev->GetFd();
-    m_last_wait_epoch = ev->GetWaitEpoch();
+    m_last_wait_fd = ev.GetFd();
+    m_last_wait_epoch = ev.GetWaitEpoch();
 
     /**
      * 唤醒即清等待现场
@@ -766,7 +702,7 @@ void Coroutine::OnCoPollEvent(int event, int custom_key)
         "[CoEvent:Trigger] co=%llu trigger_event=%d id=%llu customkey=%d",
         static_cast<unsigned long long>(GetId()),
         static_cast<int>(event),
-        static_cast<unsigned long long>(ev->GetId()),
+        static_cast<unsigned long long>(ev.GetId()),
         custom_key);
     g_bbt_dbgp_full(trigger_log);
 #endif
@@ -776,23 +712,8 @@ void Coroutine::OnCoPollEvent(int event, int custom_key)
     /**
      * 底层 Event 必须先析构，否则同一 FD 的下一次等待会在 ASIO 重复注册。
      */
-    g_bbt_poller->FlushDeferredEvents();
-    g_scheduler->OnActiveCoroutine(priority, this, m_wait_processer_id);
-}
-
-void Coroutine::OnWaitNode(short event)
-{
-    const auto priority = _WaitResumePriority(event);
-    m_last_resume_event = event;
-    m_last_wait_fd = -1;
-    m_last_wait_epoch = 0;
-    m_parked_us = 0;
-    {
-        std::lock_guard<std::mutex> lk(m_await_mu);
-        Assert(m_wait_node != nullptr);
-        m_wait_node.reset();
-    }
-    m_yield_disposition = CoroutineYieldDisposition::MANUAL;
+    if (ev.HasPollerSource())
+        g_bbt_poller->FlushDeferredEvents();
     g_scheduler->OnActiveCoroutine(priority, this, m_wait_processer_id);
 }
 

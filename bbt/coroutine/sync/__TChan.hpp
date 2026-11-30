@@ -20,7 +20,7 @@
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/detail/LocalThread.hpp>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
-#include <bbt/coroutine/detail/WaitNode.hpp>
+#include <bbt/coroutine/detail/CoPollEvent.hpp>
 
 namespace bbt::coroutine::sync {
 
@@ -141,7 +141,7 @@ template <class TItem, int Max> class ChannelCore : public std::enable_shared_fr
 
     using Buffer = std::conditional_t<(Max > 0), std::array<Value, Max>, EmptyBuffer>;
     using Watchers = std::vector<CoWaiter::SPtr>;
-    using Wait = std::shared_ptr<detail::WaitNode>;
+    using Wait = std::shared_ptr<detail::CoPollEvent>;
     struct Operation;
     using Op = std::shared_ptr<Operation>;
     using Queue = std::list<Op>;
@@ -381,7 +381,7 @@ private:
             return;
 
         if (!co
-            || !co->_WaitForOperation(
+            || !co->_WaitForOperation<detail::CoPollEvent>(
                 op->deadline,
                 [core = this->weak_from_this(), weak_op = std::weak_ptr<Operation>(op)](short events) {
                     auto owner = core.lock();

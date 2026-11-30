@@ -102,7 +102,7 @@ struct ProbeWaiter : sync::CoWaiter {
     bool Ready()
     {
         std::lock_guard<std::mutex> lock(m_notify_mutex);
-        return m_co_event != nullptr || m_wait_node != nullptr;
+        return m_co_event != nullptr;
     }
 };
 

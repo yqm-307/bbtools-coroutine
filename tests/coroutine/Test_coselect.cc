@@ -579,6 +579,45 @@ BOOST_AUTO_TEST_CASE(t_select_zero_timeout_first_win_late_writer_fails)
     CheckFirstWin(RunFirstWinRace(false, 60));
 }
 
+/**
+ * 配对先行、取消后到：见证写者与挂起的读 select 在零缓冲通道上配对成功并返回，
+ * 之后才请求取消读协程——Interrupt 对已落定首胜只改 Pending 失败，不得撤回分支
+ * 或绕过回执，读方按正常交付恢复。抓错：取消在配对后仍改判 -1、回执丢失导致
+ * 写者 -1、或配对被撤回留下可配对残留。FIFO 见证（EnqueuePeer）在单 worker
+ * 串行线上运行，写返回先于取消请求成立，无需 sleep。
+ */
+BOOST_AUTO_TEST_CASE(t_select_zero_pair_first_then_cancel_cannot_retract)
+{
+    EnsureRuntime();
+
+    auto ch = std::make_shared<sync::Chan<int, 0>>();
+    bbt::core::thread::CountDownLatch latch{2};
+    detail::Coroutine* r_co = nullptr;
+    int write_ret = -999, read_idx = -999, delivered = 0;
+
+    bbtco [&]() {
+        r_co = g_bbt_tls_coroutine_co;
+
+        EnqueuePeer([&]() {
+            write_ret = ch->Write(42);
+            r_co->RequestCancel();
+            latch.Down();
+        });
+
+        int out = 0;
+        read_idx = sync::CoSelect().CaseRead(*ch, out).Run();
+        delivered = out;
+        latch.Down();
+    };
+
+    latch.Wait();
+    BOOST_CHECK_EQUAL(write_ret, 0);
+    BOOST_CHECK_EQUAL(read_idx, 0);
+    BOOST_CHECK_EQUAL(delivered, 42);
+    int v = 0;
+    BOOST_CHECK_EQUAL(ch->TryRead(v), -2);
+}
+
 BOOST_AUTO_TEST_CASE(t_end) {}
 
 BOOST_AUTO_TEST_SUITE_END()

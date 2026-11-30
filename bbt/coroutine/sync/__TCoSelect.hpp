@@ -163,7 +163,7 @@ inline int CoSelect::Run()
              * 不先配对再登记回执：登记失败时接收方必须还未取得值。
              * 初次尝试不计入等待超时；一旦配对，只由回执结束本次等待。
              */
-            if (!co->_WaitForOperation(Clock::time_point::max(), interrupt, [&](const Wait& wait) {
+            if (!co->_WaitForOperation<detail::CoPollEvent>(Clock::time_point::max(), interrupt, [&](const Wait& wait) {
                     return branch->PairWithReceipt(co, wait);
                 }))
                 return -1;
@@ -183,7 +183,7 @@ inline int CoSelect::Run()
             m_timeout_ms < 0 ? Clock::time_point::max() : Clock::now() + std::chrono::milliseconds(m_timeout_ms);
         choice->SetDeadline(deadline);
         try {
-            if (!co->_WaitForOperation(deadline, interrupt, [&](const Wait& wait) {
+            if (!co->_WaitForOperation<detail::CoPollEvent>(deadline, interrupt, [&](const Wait& wait) {
                     for (const auto index : order) {
                         if (choice->Winner() != SelectChoice::Pending)
                             break;

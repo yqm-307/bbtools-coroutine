@@ -42,7 +42,6 @@
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/detail/CoPollEvent.hpp>
-#include <bbt/coroutine/detail/WaitNode.hpp>
 #include <bbt/coroutine/detail/interface/IProcesserDriver.hpp>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 #include <bbt/coroutine/sync/Chan.hpp>
@@ -816,19 +815,19 @@ struct WorkerFence {
 };
 
 /**
- * 只读 probe：纯 custom 等待登记在 m_wait_node，锁下确认非终态节点仍在槽中，
- * 与旧事件探针判断同一“登记存活”点。不修改生产状态。
+ * 只读 probe：纯 custom 等待登记在统一的 m_co_event 槽，锁下确认非终态事件仍在
+ * 槽中——与登记存活同一观察点。不修改生产状态。
  */
 struct CoWaiterProbe : sync::CoWaiter {
-    bool SnapshotWaitNodeRegistered()
+    bool SnapshotWaitEventRegistered()
     {
         std::lock_guard<std::mutex> l(m_notify_mutex);
-        return m_wait_node != nullptr && !m_wait_node->IsFinal();
+        return m_co_event != nullptr && !m_co_event->IsFinal();
     }
 };
 
 /**
- * 统一核心的 Chan 读等待直接登记为读者 Coroutine 的 WaitNode，Chan 不再持有
+ * 统一核心的 Chan 读等待直接登记为读者 Coroutine 的 CoPollEvent，Chan 不再持有
  * 可观察的 CoWaiter 槽。读者在进入 Read 前发布自身 Coroutine 指针；driver
  * AfterSchedule 与读者同 P 执行，此时读者已 park，经公开诊断接口
  * Coroutine::GetWaitInfo 可观察到 CUSTOM 等待。观察只成立一次。
