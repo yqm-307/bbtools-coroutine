@@ -31,13 +31,15 @@ class CoPollEvent : public std::enable_shared_from_this<CoPollEvent> {
 public:
     friend class CoPoller;
     typedef std::shared_ptr<CoPollEvent> SPtr;
+    using OnInterrupt = std::function<bool(short)>;
 
     /**
      * @brief 建立一次等待的事件对象；cb 不能为空（构造期断言），仅在事件完成时调用（含 Trigger(POLL_EVENT_CANCELLED)），UnRegist 不回调。
      */
     static SPtr Create(CoroutineId id, const CoPollEventCallback& cb);
 
-    BBTATTR_FUNC_CTOR_HIDDEN CoPollEvent(CoroutineId id, const CoPollEventCallback& cb);
+    /** 由 Create 或带登记信息的派生事件以 shared_ptr 构造。 */
+    CoPollEvent(CoroutineId id, CoPollEventCallback cb, OnInterrupt on_interrupt = {});
     ~CoPollEvent();
 
     /**
@@ -50,6 +52,9 @@ public:
     CoPollEventId GetId() const;
     int GetFd() const;
     int64_t GetTimeout() const;
+
+    /** 已配置 fd/timer 源；即使 close 先胜而未创建 Event，也保留此标记。 */
+    bool HasPollerSource() const noexcept { return m_timeout >= 0; }
 
     /**
      * 登记时采样的 fd 代际；非 fd 事件时为 0。
@@ -84,8 +89,8 @@ public:
      * 注册、触发、反注册都是线程安全的，可在任意线程执行。
      * Trigger：INITED/ARMING/ARMED 把触发掩码写进 PENDING（首胜，返回 0）；PARKED 由调用线程
      * 就地推进到 TRIGGERING 并执行 _Complete；终态或竞争失败返回 -1。
-     * Regist：INITED→ARMING→ARMED，失败时把 ARMING 收敛为 CANCELLED 并返回 -1；已 PENDING
-     * 返回 0；发现 fd 已换代则拒绝登记，以 POLL_EVENT_CLOSED 自触后仍返回 0。
+     * Regist：纯 custom 直接 INITED→ARMED；有底层事件时经 ARMING，失败返回 -1；已 PENDING
+     * 返回 0。发现 fd 已换代则拒绝登记，以 POLL_EVENT_CLOSED 自触后仍返回 0。
      * UnRegist：INITED/ARMING/ARMED/PARKED → CANCELLED 返回 0，已是终态返回 -1。
      * CommitPark：Context 已切回 Processer 的提交边界；ARMED→PARKED 返回 false（等触发方
      * 完成），PENDING（触发已先胜）→TRIGGERING 就地完成并返回 true。
@@ -96,6 +101,10 @@ public:
      * @brief 同步原语锁内竞争 CUSTOM 首胜，已挂起的胜者由通知 guard 在锁外完成。
      */
     int TriggerCustom();
+
+    /** 超时或取消须先通过操作所属原语的仲裁，才可竞争事件首胜。 */
+    void Interrupt(short events);
+
     int Regist();
     int UnRegist();
     bool CommitPark();
@@ -183,7 +192,8 @@ private:
     int m_custom_key{-1};
     CoPollEventId m_event_id{BBT_COROUTINE_INVALID_COPOLLEVENT_ID};
 
-    CoPollEventCallback m_onevent_callback{nullptr};
+    CoPollEventCallback m_onevent_callback;
+    const OnInterrupt m_on_interrupt;
     std::atomic<uint64_t> m_state{PackCoPollEventState(CoPollEventPhase::INITED)};
 
     /**

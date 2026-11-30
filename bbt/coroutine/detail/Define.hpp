@@ -324,8 +324,8 @@ enum CoPollEventStatus : int32_t {
 
 /**
  * CoPollEvent 内部阶段；flags 与阶段必须保存在同一个状态字中。
- * 正常：INITED -> ARMING -> ARMED -> PARKED -> TRIGGERING -> FINAL。
- * 提前触发：ARMING/ARMED -> PENDING -> TRIGGERING -> FINAL；取消进入 CANCELLED。
+ * 正常：INITED -> [ARMING ->] ARMED -> PARKED -> TRIGGERING -> FINAL。
+ * 纯 custom 跳过底层注册阶段 ARMING；提前触发由 INITED/ARMING/ARMED 进入 PENDING。
  */
 enum class CoPollEventPhase : uint8_t {
     /**

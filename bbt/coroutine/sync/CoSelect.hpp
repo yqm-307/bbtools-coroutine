@@ -78,7 +78,7 @@ public:
     int Run();
 
 private:
-    using Wait = std::shared_ptr<detail::WaitNode>;
+    using Wait = std::shared_ptr<detail::CoPollEvent>;
 
     struct Branch {
         virtual ~Branch() = default;

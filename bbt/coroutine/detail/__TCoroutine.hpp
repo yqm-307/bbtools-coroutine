@@ -1,5 +1,5 @@
 /**
- * Coroutine.hpp 的模板实现。节点类型由实际创建它的编译单元提供。
+ * Coroutine.hpp 的模板实现；Event 由实例化方提供完整定义，调度头不引入 poller 后端。
  */
 #pragma once
 #include <utility>
@@ -7,19 +7,24 @@
 
 namespace bbt::coroutine::detail {
 
-template <class Node> std::shared_ptr<Node> Coroutine::_CreateWaitNode(std::function<bool(short)> on_interrupt)
+template <class Event> std::shared_ptr<Event> Coroutine::_CreateCustomWait(std::function<bool(short)> on_interrupt)
 {
     if (_HasAwait())
         return nullptr;
-    return std::make_shared<Node>(GetId(), [this](short event) { OnWaitNode(event); }, std::move(on_interrupt));
+    auto event = std::make_shared<Event>(
+        GetId(),
+        [this](const auto& ev, int flags, int key) { OnCoPollEvent(*ev, flags, key); },
+        std::move(on_interrupt));
+    event->InitCustomEvent(0, nullptr);
+    return event;
 }
 
-template <class Node, class Publish>
+template <class Event, class Publish>
 bool Coroutine::_WaitForOperation(
     std::chrono::steady_clock::time_point deadline, std::function<bool(short)> on_interrupt, Publish&& publish)
 {
-    const auto node = _CreateWaitNode<Node>(std::move(on_interrupt));
-    return node && _ParkWaitNode(node, deadline, [&] { return publish(node); });
+    const auto event = _CreateCustomWait<Event>(std::move(on_interrupt));
+    return event && _ParkOperation(event, deadline, [&] { return publish(event); });
 }
 
 } // namespace bbt::coroutine::detail

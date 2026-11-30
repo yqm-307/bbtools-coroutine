@@ -6,7 +6,6 @@
 #include <bbt/pollevent/Event.hpp>
 
 #include <bbt/coroutine/detail/CoPollEvent.hpp>
-#include <bbt/coroutine/detail/WaitNode.hpp>
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/detail/Coroutine.hpp>
 #include <bbt/coroutine/detail/LocalThread.hpp>
@@ -34,16 +33,16 @@ int CoWaiter::_WaitCustom(const detail::CoroutineOnYieldCallback& cb)
     auto* coroutine = g_bbt_tls_coroutine_co;
     AssertWithInfo(coroutine != nullptr, "current coroutine is nullptr!");
 
-    std::shared_ptr<detail::WaitNode> wait_node;
+    std::shared_ptr<detail::CoPollEvent> wait_event;
     {
         std::lock_guard<std::mutex> lock(m_notify_mutex);
-        if (m_co_event != nullptr || m_wait_node != nullptr)
+        if (m_co_event != nullptr)
             return -1;
 
-        wait_node = coroutine->RegistWaitNode();
-        if (wait_node == nullptr)
+        wait_event = coroutine->RegistCustom(POLL_EVENT_CUSTOM_COND);
+        if (wait_event == nullptr)
             return -1;
-        m_wait_node = wait_node;
+        m_co_event = wait_event;
         m_run_status = COND_WAIT;
     }
 
@@ -64,17 +63,17 @@ int CoWaiter::_WaitCustom(const detail::CoroutineOnYieldCallback& cb)
         }
 
         std::lock_guard<std::mutex> lock(m_notify_mutex);
-        if (m_wait_node == wait_node) {
-            m_wait_node = nullptr;
+        if (m_co_event == wait_event) {
+            m_co_event = nullptr;
             m_run_status = COND_FREE;
         }
         return ret;
     } catch (...) {
-        coroutine->_SetWaitNode(nullptr);
-        wait_node->UnRegist();
+        coroutine->_SetAwaitEvent(nullptr);
+        wait_event->UnRegist();
         std::lock_guard<std::mutex> lock(m_notify_mutex);
-        if (m_wait_node == wait_node) {
-            m_wait_node = nullptr;
+        if (m_co_event == wait_event) {
+            m_co_event = nullptr;
             m_run_status = COND_FREE;
         }
         throw;
@@ -94,7 +93,7 @@ CoWaiter::_WaitCustom(const WaitOptions& options, const detail::CoroutineOnYield
     if (options.deadline != Deadline::max())
         return WaitStatus::TimedOut;
 
-    std::shared_ptr<detail::WaitNode> wait_node;
+    std::shared_ptr<detail::CoPollEvent> wait_event;
     {
         std::lock_guard<std::mutex> lock(m_notify_mutex);
         if (m_co_event != nullptr) {
@@ -103,17 +102,10 @@ CoWaiter::_WaitCustom(const WaitOptions& options, const detail::CoroutineOnYield
             m_co_event = nullptr;
             m_run_status = COND_FREE;
         }
-        if (m_wait_node != nullptr) {
-            if (!m_wait_node->IsFinal())
-                return WaitStatus::AlreadyWaiting;
-            m_wait_node = nullptr;
-            m_run_status = COND_FREE;
-        }
-
-        wait_node = coroutine->RegistWaitNode();
-        if (wait_node == nullptr)
+        wait_event = coroutine->RegistCustom(POLL_EVENT_CUSTOM_COND);
+        if (wait_event == nullptr)
             return WaitStatus::RuntimeUnavailable;
-        m_wait_node = wait_node;
+        m_co_event = wait_event;
         m_run_status = COND_WAIT;
     }
 
@@ -128,11 +120,11 @@ CoWaiter::_WaitCustom(const WaitOptions& options, const detail::CoroutineOnYield
             return true;
         });
     } catch (...) {
-        coroutine->_SetWaitNode(nullptr);
-        wait_node->UnRegist();
+        coroutine->_SetAwaitEvent(nullptr);
+        wait_event->UnRegist();
         std::lock_guard<std::mutex> lock(m_notify_mutex);
-        if (m_wait_node == wait_node) {
-            m_wait_node = nullptr;
+        if (m_co_event == wait_event) {
+            m_co_event = nullptr;
             m_run_status = COND_FREE;
         }
         throw;
@@ -141,13 +133,13 @@ CoWaiter::_WaitCustom(const WaitOptions& options, const detail::CoroutineOnYield
     const int resume_event = yield_ret == 0 ? coroutine->GetLastResumeEvent() : 0;
     {
         std::lock_guard<std::mutex> lock(m_notify_mutex);
-        if (m_wait_node == wait_node) {
-            m_wait_node = nullptr;
+        if (m_co_event == wait_event) {
+            m_co_event = nullptr;
             m_run_status = COND_FREE;
         }
         if (value) {
             if (yield_ret == 0 && (resume_event & POLL_EVENT_CUSTOM))
-                *value = wait_node->GetNotifyValue();
+                *value = wait_event->GetNotifyValue();
             else
                 *value = CoEventValue{};
         }
@@ -183,7 +175,7 @@ int CoWaiter::WaitWithTimeout(int ms)
 
     {
         std::lock_guard<std::mutex> lock(m_notify_mutex);
-        if (m_co_event != nullptr || m_wait_node != nullptr) {
+        if (m_co_event != nullptr) {
             return -1;
         }
 
@@ -247,7 +239,7 @@ int CoWaiter::WaitWithTimeoutAndCallback(int ms, const detail::CoroutineOnYieldC
 
     {
         std::lock_guard<std::mutex> lock(m_notify_mutex);
-        if (m_co_event != nullptr || m_wait_node != nullptr) {
+        if (m_co_event != nullptr) {
             return -1;
         }
 
@@ -354,13 +346,6 @@ WaitStatus CoWaiter::WaitWithCallback(
             if (!m_co_event->IsFinal())
                 return WaitStatus::AlreadyWaiting;
             m_co_event = nullptr;
-            m_run_status = COND_FREE;
-        }
-
-        if (m_wait_node != nullptr) {
-            if (!m_wait_node->IsFinal())
-                return WaitStatus::AlreadyWaiting;
-            m_wait_node = nullptr;
             m_run_status = COND_FREE;
         }
 
@@ -560,13 +545,6 @@ CombinedWaitStatus CoWaiter::Wait(
             m_run_status = COND_FREE;
         }
 
-        if (m_wait_node != nullptr) {
-            if (!m_wait_node->IsFinal())
-                return CombinedWaitStatus::AlreadyWaiting;
-            m_wait_node = nullptr;
-            m_run_status = COND_FREE;
-        }
-
         const auto remain_ms =
             std::chrono::ceil<std::chrono::milliseconds>(options.deadline - std::chrono::steady_clock::now()).count();
 
@@ -690,23 +668,12 @@ int CoWaiter::Notify()
      * 在锁内锁存本轮首胜；已挂起事件的调度投递等最外层通知锁释放。
      */
     detail::DriverWakeDeferral _defer;
-    std::shared_ptr<detail::WaitNode> wait_node;
-    {
-        std::lock_guard<std::mutex> lock(m_notify_mutex);
+    std::lock_guard<std::mutex> lock(m_notify_mutex);
+    if (m_run_status != COND_WAIT || m_co_event == nullptr)
+        return -1;
 
-        if (m_run_status != COND_WAIT)
-            return -1;
-        if (m_co_event != nullptr) {
-            m_run_status = COND_ACTIVE;
-            return m_co_event->TriggerCustom();
-        }
-        if (m_wait_node == nullptr)
-            return -1;
-
-        m_run_status = COND_ACTIVE;
-        wait_node = m_wait_node;
-    }
-    return wait_node->Trigger(POLL_EVENT_CUSTOM);
+    m_run_status = COND_ACTIVE;
+    return m_co_event->TriggerCustom();
 }
 
 int CoWaiter::Notify(const CoEventValue& value)
@@ -722,25 +689,13 @@ int CoWaiter::Notify(const CoEventValue& value)
      * 同无参 Notify：外调推迟到锁外
      */
     detail::DriverWakeDeferral _defer;
-    std::shared_ptr<detail::WaitNode> wait_node;
-    {
-        std::lock_guard<std::mutex> lock(m_notify_mutex);
+    std::lock_guard<std::mutex> lock(m_notify_mutex);
+    if (m_run_status != COND_WAIT || m_co_event == nullptr)
+        return -1;
 
-        if (m_run_status != COND_WAIT)
-            return -1;
-        if (m_co_event != nullptr) {
-            m_co_event->SetNotifyValue(value);
-            m_run_status = COND_ACTIVE;
-            return m_co_event->TriggerCustom();
-        }
-        if (m_wait_node == nullptr)
-            return -1;
-
-        m_wait_node->SetNotifyValue(value);
-        m_run_status = COND_ACTIVE;
-        wait_node = m_wait_node;
-    }
-    return wait_node->Trigger(POLL_EVENT_CUSTOM);
+    m_co_event->SetNotifyValue(value);
+    m_run_status = COND_ACTIVE;
+    return m_co_event->TriggerCustom();
 }
 
 } // namespace bbt::coroutine::sync

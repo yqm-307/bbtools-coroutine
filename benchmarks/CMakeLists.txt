@@ -21,6 +21,9 @@ endif()
 add_executable(benchmark_coroutine benchmark_coroutine.cc)
 target_link_libraries(benchmark_coroutine ${MY_LIBS})
 
+add_executable(benchmark_pure_wait benchmark_pure_wait.cc)
+target_link_libraries(benchmark_pure_wait ${MY_LIBS})
+
 add_executable(benchmark_copool benchmark_copool.cc)
 target_link_libraries(benchmark_copool ${MY_LIBS})
 

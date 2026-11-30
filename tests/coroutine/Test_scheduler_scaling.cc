@@ -368,8 +368,8 @@ void RetireAndReap(bool manual_reaper)
 }
 
 /**
- * 挂起协程后迁移/退役原 worker：定时版走 CoPollEvent，纯等待版走
- * Deadline::max() 的 WaitNode，两版都必须由 survivor 精确恢复一次。
+ * 挂起协程后迁移/退役原 worker：定时版与纯等待版（Deadline::max()）都落在统一
+ * 的 CoPollEvent 等待路径，两版都必须由 survivor 精确恢复一次。
  */
 void DriverAndParked(bool pure_wait)
 {
@@ -1121,7 +1121,7 @@ BOOST_AUTO_TEST_CASE(scaling)
         RetireAndReap(true);
     else if (mode == "driver_parked")
         DriverAndParked(false);
-    else if (mode == "driver_parked_waitnode")
+    else if (mode == "driver_parked_purewait")
         DriverAndParked(true);
     else if (mode == "auto_busy")
         AutoScale(false);

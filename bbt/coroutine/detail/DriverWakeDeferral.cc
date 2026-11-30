@@ -2,7 +2,6 @@
 #include <utility>
 
 #include <bbt/coroutine/detail/CoPollEvent.hpp>
-#include <bbt/coroutine/detail/WaitNode.hpp>
 #include <bbt/coroutine/detail/Scheduler.hpp>
 
 namespace bbt::coroutine::detail {
@@ -70,17 +69,6 @@ bool DriverWakeDeferral::DeferCompletion(CoPollEvent& event) noexcept
     return true;
 }
 
-bool DriverWakeDeferral::DeferCompletion(WaitNode& node) noexcept
-{
-    auto* outermost = _TlsOutermost();
-    if (outermost == nullptr)
-        return false;
-
-    *outermost->m_wait_node_tail = node.shared_from_this();
-    outermost->m_wait_node_tail = &node.m_next_completion;
-    return true;
-}
-
 DriverWakeDeferral::~DriverWakeDeferral() noexcept
 {
     auto& outermost = _TlsOutermost();
@@ -97,11 +85,6 @@ DriverWakeDeferral::~DriverWakeDeferral() noexcept
         auto event = std::move(m_first_event);
         m_first_event = std::move(event->m_next_completion);
         event->_FinishTrigger(GetCoPollEventFlags(event->m_state.load(std::memory_order_relaxed)));
-    }
-    while (m_first_wait_node != nullptr) {
-        auto node = std::move(m_first_wait_node);
-        m_first_wait_node = std::move(node->m_next_completion);
-        node->_Complete(GetCoPollEventFlags(node->m_state.load(std::memory_order_relaxed)));
     }
 
     if (wake.pending)

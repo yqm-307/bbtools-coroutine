@@ -26,7 +26,6 @@
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
 #include <bbt/coroutine/detail/GlobalConfig.hpp>
 #include <bbt/coroutine/detail/Scheduler.hpp>
-#include <bbt/coroutine/detail/WaitNode.hpp>
 #include <bbt/coroutine/detail/interface/IProcesserDriver.hpp>
 
 /**
@@ -190,16 +189,16 @@ BOOST_AUTO_TEST_CASE(t_parked_callback_exception_does_not_escape_trigger)
 }
 
 /**
- * WaitNode 的白盒同级覆盖：早到 PENDING 由 CommitPark 消费，回调异常不得
+ * 纯 custom 等待的白盒同级覆盖：早到 PENDING 由 CommitPark 消费，回调异常不得
  * 逃逸到 Processer 原生栈；终态先发布，后续 Trigger 不再二次完成。
  */
-BOOST_AUTO_TEST_CASE(t_waitnode_pending_callback_exception_does_not_escape_commit_park)
+BOOST_AUTO_TEST_CASE(t_pure_wait_pending_callback_exception_does_not_escape_commit_park)
 {
     const auto before = g_bbt_coroutine_config->m_unhandled_exception_count.load();
     std::atomic_int callback_count{0};
-    auto node = WaitNode::Create(1, [&](short) {
+    auto node = CoPollEvent::Create(1, [&](const auto&, int, int) {
         callback_count.fetch_add(1);
-        throw std::runtime_error("waitnode pending callback failure");
+        throw std::runtime_error("pure wait pending callback failure");
     });
 
     BOOST_REQUIRE_EQUAL(node->Regist(), 0);
@@ -220,16 +219,16 @@ BOOST_AUTO_TEST_CASE(t_waitnode_pending_callback_exception_does_not_escape_commi
  * 锁外 defer drain：首个节点回调抛出后，后续节点仍须完成；异常不得
  * 从 noexcept 的 guard 析构逃逸（逃逸即 terminate）。
  */
-BOOST_AUTO_TEST_CASE(t_waitnode_deferred_callback_exception_does_not_escape_drain)
+BOOST_AUTO_TEST_CASE(t_pure_wait_deferred_callback_exception_does_not_escape_drain)
 {
     const auto before = g_bbt_coroutine_config->m_unhandled_exception_count.load();
     std::atomic_int first_count{0};
     std::atomic_int second_count{0};
-    auto first = WaitNode::Create(1, [&](short) {
+    auto first = CoPollEvent::Create(1, [&](const auto&, int, int) {
         first_count.fetch_add(1);
-        throw std::runtime_error("waitnode deferred callback failure");
+        throw std::runtime_error("pure wait deferred callback failure");
     });
-    auto second = WaitNode::Create(2, [&](short) { second_count.fetch_add(1); });
+    auto second = CoPollEvent::Create(2, [&](const auto&, int, int) { second_count.fetch_add(1); });
 
     BOOST_REQUIRE_EQUAL(first->Regist(), 0);
     BOOST_REQUIRE_EQUAL(second->Regist(), 0);
@@ -256,7 +255,7 @@ BOOST_AUTO_TEST_CASE(t_waitnode_deferred_callback_exception_does_not_escape_drai
  * 该配置只在 runtime 冻结前生效，冻结后写公共字段不会进入 RuntimeSnapshot，
  * 故此处显式要求尚未冻结；后续用例 Start 后不再重复本场景。
  */
-BOOST_AUTO_TEST_CASE(t_waitnode_configured_exception_callback_reports_without_default_count)
+BOOST_AUTO_TEST_CASE(t_pure_wait_configured_exception_callback_reports_without_default_count)
 {
     BOOST_REQUIRE(!g_bbt_coroutine_config->IsRuntimeSetupFrozen());
     ExceptionCallbackRestore callback_restore(*g_bbt_coroutine_config);
@@ -270,7 +269,8 @@ BOOST_AUTO_TEST_CASE(t_waitnode_configured_exception_callback_reports_without_de
         report_text = err.What();
     };
 
-    auto node = WaitNode::Create(1, [](short) { throw std::runtime_error("waitnode configured failure"); });
+    auto node =
+        CoPollEvent::Create(1, [](const auto&, int, int) { throw std::runtime_error("pure wait configured failure"); });
     BOOST_REQUIRE_EQUAL(node->Regist(), 0);
     BOOST_REQUIRE_EQUAL(node->Trigger(POLL_EVENT_CUSTOM), 0);
     bool completed_pending_node = false;
@@ -279,7 +279,7 @@ BOOST_AUTO_TEST_CASE(t_waitnode_configured_exception_callback_reports_without_de
     BOOST_CHECK_EQUAL(reports.load(), 1);
     {
         std::lock_guard<std::mutex> lock(report_mutex);
-        BOOST_CHECK(report_text.find("waitnode configured failure") != std::string::npos);
+        BOOST_CHECK(report_text.find("pure wait configured failure") != std::string::npos);
     }
     BOOST_CHECK(node->IsFinal());
     BOOST_CHECK_EQUAL(g_bbt_coroutine_config->m_unhandled_exception_count.load(), before);
@@ -1258,7 +1258,7 @@ BOOST_AUTO_TEST_CASE(t_guard_queue_extends_queued_event_lifetime)
 namespace {
 
 /**
- * 唯一受控 driver Wake 观察面：本文件 WaitNode/CoPollEvent 用例的回调都不发布
+ * 唯一受控 driver Wake 观察面：本文件 CoPollEvent 用例的回调都不发布
  * 协程，唯一产生 driver Wake 的途径是显式 DriverWakeBatch::Defer 与绑定/解绑
  * 动作本身，故两个用例点之间的 Wake 增量恰好等于被测作用域的 flush 次数。
  * Wait 用 latch 响应终止 Wake（解绑会打断在飞 Wait），Tick 什么都不做。
@@ -1320,9 +1320,9 @@ private:
     ProcesserId m_target{BBT_COROUTINE_INVALID_PROCESSER_ID};
 };
 
-WaitNode::SPtr MakeParkedWaitNode(std::atomic_int& callback_count)
+CoPollEvent::SPtr MakeParkedWaitEvent(std::atomic_int& callback_count)
 {
-    auto node = WaitNode::Create(1, [&](short) { callback_count.fetch_add(1); });
+    auto node = CoPollEvent::Create(1, [&](const auto&, int, int) { callback_count.fetch_add(1); });
     BOOST_REQUIRE_EQUAL(node->Regist(), 0);
     BOOST_CHECK_EQUAL(node->CommitPark(), false);
     return node;
@@ -1339,7 +1339,7 @@ BOOST_AUTO_TEST_CASE(t_batch_merges_defer_requests_and_completes_inline)
 {
     ScopedWakeCountDriver counting;
     std::atomic_int callback_count{0};
-    auto node = MakeParkedWaitNode(callback_count);
+    auto node = MakeParkedWaitEvent(callback_count);
 
     const int baseline = counting.WakeCount();
     {
@@ -1378,7 +1378,7 @@ BOOST_AUTO_TEST_CASE(t_guard_inside_batch_completes_at_guard_exit_wakes_merge_at
 {
     ScopedWakeCountDriver counting;
     std::atomic_int callback_count{0};
-    auto node = MakeParkedWaitNode(callback_count);
+    auto node = MakeParkedWaitEvent(callback_count);
 
     const int baseline = counting.WakeCount();
     {
@@ -1417,7 +1417,7 @@ BOOST_AUTO_TEST_CASE(t_batch_inside_guard_is_noop_and_flushes_once_at_guard_exit
 {
     ScopedWakeCountDriver counting;
     std::atomic_int callback_count{0};
-    auto node = MakeParkedWaitNode(callback_count);
+    auto node = MakeParkedWaitEvent(callback_count);
 
     const int baseline = counting.WakeCount();
     {
@@ -1447,8 +1447,8 @@ BOOST_AUTO_TEST_CASE(t_tls_cleared_after_outermost_exit)
 {
     ScopedWakeCountDriver counting;
     std::atomic_int callback_count{0};
-    auto first = MakeParkedWaitNode(callback_count);
-    auto second = MakeParkedWaitNode(callback_count);
+    auto first = MakeParkedWaitEvent(callback_count);
+    auto second = MakeParkedWaitEvent(callback_count);
 
     const int baseline = counting.WakeCount();
     {

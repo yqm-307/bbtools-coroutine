@@ -1,14 +1,14 @@
 #include <bbt/coroutine/sync/CoSignal.hpp>
 #include <limits>
+#include <bbt/coroutine/detail/CoPollEvent.hpp>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
 #include <bbt/coroutine/detail/LocalThread.hpp>
 #include <bbt/coroutine/detail/Processer.hpp>
-#include <bbt/coroutine/detail/WaitNode.hpp>
 
 namespace bbt::coroutine::sync {
 
-struct CoSignal::Registration final : detail::WaitNode {
-    using WaitNode::WaitNode;
+struct CoSignal::Registration final : detail::CoPollEvent {
+    using CoPollEvent::CoPollEvent;
     std::shared_ptr<Registration>* prev{nullptr};
     std::shared_ptr<Registration> next;
 };
