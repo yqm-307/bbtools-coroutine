@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-30",
+  "commit": "5fd700fd39171e1415de55639cf21fafd5d4ea74",
+  "base": "48ffa0e27e871c34d013851e309477d963b866a2",
+  "result": "pass",
+  "reviewer": "Hermes delegated QA review (swe-2.1)",
+  "summary": "Independent QA review of the sole benchmark formatting commit. The diff is limited to clang-format output in benchmarks/benchmark_pure_wait.cc, with no token or behavior changes. The repository formatter and diff checks pass.",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "The formatting-only commit was reviewed independently and introduces no logic, API, test, or benchmark workload change.",
+      "evidence": {
+        "reviewer": "Hermes delegated QA reviewer (swe-2.1)",
+        "scope": "base 48ffa0e27e871c34d013851e309477d963b866a2 to commit 5fd700fd39171e1415de55639cf21fafd5d4ea74, benchmarks/benchmark_pure_wait.cc only"
+      }
+    }
+  ]
+}
