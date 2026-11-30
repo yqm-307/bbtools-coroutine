@@ -76,8 +76,8 @@ void WaitFor(const std::atomic<int>& value, int expected)
 
 RoundResult RunRound(int waiters)
 {
-    using bbt::coroutine::sync::CoSignal;
     using bbt::coroutine::WaitStatus;
+    using bbt::coroutine::sync::CoSignal;
 
     auto signal = std::make_shared<CoSignal>();
     std::atomic<int> entered{0};
@@ -156,8 +156,8 @@ int main(int argc, char** argv)
     }
 
     const double total_seconds = static_cast<double>(total_wake_ns) / 1e9;
-    const double cpu_us = static_cast<double>((usage_end.user_us - usage_begin.user_us)
-                                              + (usage_end.system_us - usage_begin.system_us));
+    const double cpu_us =
+        static_cast<double>((usage_end.user_us - usage_begin.user_us) + (usage_end.system_us - usage_begin.system_us));
     const double operations_per_second = total_seconds == 0.0 ? 0.0 : completed / total_seconds;
     const double cpu_us_per_operation = completed == 0 ? 0.0 : cpu_us / completed;
 
