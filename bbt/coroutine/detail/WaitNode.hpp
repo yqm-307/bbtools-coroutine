@@ -21,7 +21,7 @@ class DriverWakeDeferral;
  * 把首胜原因交回拥有该节点的 Coroutine。节点不拥有 Coroutine，避免等待
  * 完成与协程终态之间形成引用环。
  */
-class WaitNode final : public std::enable_shared_from_this<WaitNode> {
+class WaitNode : public std::enable_shared_from_this<WaitNode> {
 public:
     using SPtr = std::shared_ptr<WaitNode>;
     using OnTrigger = std::function<void(short)>;
@@ -41,6 +41,7 @@ public:
      * 首胜触发。早到触发只锁存 PENDING，由 CommitPark 消费。
      */
     int Trigger(short trigger_events);
+
     void Interrupt(short events);
 
     /**

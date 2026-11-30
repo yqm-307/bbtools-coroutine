@@ -25,7 +25,9 @@
 #include <bbt/coroutine/detail/CoPoller.hpp>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
 #include <bbt/coroutine/detail/GlobalConfig.hpp>
+#include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/detail/WaitNode.hpp>
+#include <bbt/coroutine/detail/interface/IProcesserDriver.hpp>
 
 /**
  * 进程寿命模型：runtime 只初始化一次，重复 Start 抛 std::logic_error。
@@ -1243,6 +1245,236 @@ BOOST_AUTO_TEST_CASE(t_guard_queue_extends_queued_event_lifetime)
 
     BOOST_CHECK_EQUAL(counter->load(), 1);
     BOOST_CHECK(observed.expired());
+}
+
+/**
+ * =================== DriverWakeBatch 与 DriverWakeDeferral 嵌套语义 ===================
+ * batch 只合并 driver Wake，不构成通知临界区（IsActive 为 false），也不推迟
+ * 完成；guard 仍是锁内完成 deferral。两个方向嵌套互不穿透：batch 嵌进 guard
+ * 变成 no-op，guard 嵌进 batch 仍把完成收口在自己的作用域，Wake 合并一律
+ * 归最外层 batch 作用域。
+ */
+
+namespace {
+
+/**
+ * 唯一受控 driver Wake 观察面：本文件 WaitNode/CoPollEvent 用例的回调都不发布
+ * 协程，唯一产生 driver Wake 的途径是显式 DriverWakeBatch::Defer 与绑定/解绑
+ * 动作本身，故两个用例点之间的 Wake 增量恰好等于被测作用域的 flush 次数。
+ * Wait 用 latch 响应终止 Wake（解绑会打断在飞 Wait），Tick 什么都不做。
+ */
+class CountingWakeDriver final : public IProcesserDriver {
+public:
+    ProcesserDriverResult OnTick(ProcesserDriverPhase) override { return ProcesserDriverResult::Ok; }
+
+    ProcesserDriverResult Wait(std::chrono::microseconds timeout) override
+    {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        m_cv.wait_for(lock, timeout, [this] { return m_notified; });
+        m_notified = false;
+        return ProcesserDriverResult::Ok;
+    }
+
+    void Wake() noexcept override
+    {
+        m_wake_count.fetch_add(1, std::memory_order_relaxed);
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_notified = true;
+        }
+        m_cv.notify_all();
+    }
+
+    std::atomic_int m_wake_count{0};
+
+private:
+    std::mutex m_mutex;
+    std::condition_variable m_cv;
+    bool m_notified{false};
+};
+
+/**
+ * 用例级 driver 归属：构造即绑定到首个 active worker，析构同步解绑。
+ * BOOST_REQUIRE 提前展开时解绑仍由 RAII 收口，不把绑定泄漏给后续用例。
+ */
+class ScopedWakeCountDriver {
+public:
+    ScopedWakeCountDriver()
+    {
+        EnsureRuntime();
+        auto& scheduler = *Scheduler::GetInstance();
+        const auto ids = scheduler.GetWorkerProcesserIds();
+        BOOST_REQUIRE(!ids.empty());
+        m_target = ids.front();
+        const auto status = scheduler.RegisterProcesserDriver(m_target, m_driver, m_token);
+        BOOST_REQUIRE(status == ProcesserDriverStatus::Ok);
+    }
+
+    ~ScopedWakeCountDriver() { Scheduler::GetInstance()->UnregisterProcesserDriver(m_token); }
+
+    int WakeCount() const { return m_driver->m_wake_count.load(std::memory_order_acquire); }
+
+private:
+    std::shared_ptr<CountingWakeDriver> m_driver{std::make_shared<CountingWakeDriver>()};
+    ProcesserDriverToken m_token{};
+    ProcesserId m_target{BBT_COROUTINE_INVALID_PROCESSER_ID};
+};
+
+WaitNode::SPtr MakeParkedWaitNode(std::atomic_int& callback_count)
+{
+    auto node = WaitNode::Create(1, [&](short) { callback_count.fetch_add(1); });
+    BOOST_REQUIRE_EQUAL(node->Regist(), 0);
+    BOOST_CHECK_EQUAL(node->CommitPark(), false);
+    return node;
+}
+
+} // namespace
+
+/**
+ * 纯 batch：N 次 Wake 请求合并为最外层 batch 退出时的一次 flush，完成不延迟。
+ * 抓错：逐条立即 Wake（合并缺失，窗口内增量 >0）、batch 构成通知临界区
+ * （IsActive 为真或完成被推迟到 batch 退出）、嵌套 batch 提前 flush。
+ */
+BOOST_AUTO_TEST_CASE(t_batch_merges_defer_requests_and_completes_inline)
+{
+    ScopedWakeCountDriver counting;
+    std::atomic_int callback_count{0};
+    auto node = MakeParkedWaitNode(callback_count);
+
+    const int baseline = counting.WakeCount();
+    {
+        DriverWakeBatch outer;
+        BOOST_CHECK(!DriverWakeDeferral::IsActive());
+
+        BOOST_CHECK_EQUAL(node->Trigger(POLL_EVENT_CUSTOM), 0);
+        BOOST_CHECK_EQUAL(callback_count.load(), 1);
+        BOOST_CHECK(node->IsFinal());
+
+        BOOST_CHECK(DriverWakeBatch::Defer());
+        {
+            DriverWakeBatch inner;
+            BOOST_CHECK(DriverWakeBatch::Defer());
+        }
+
+        /**
+         * 内层 batch 退出不 flush；合并缺失时 Defer 落空会立即 Wake
+         */
+        BOOST_CHECK_EQUAL(counting.WakeCount(), baseline);
+
+        BOOST_CHECK(DriverWakeBatch::Defer());
+        BOOST_CHECK_EQUAL(counting.WakeCount(), baseline);
+    }
+
+    BOOST_CHECK_EQUAL(counting.WakeCount(), baseline + 1);
+}
+
+/**
+ * guard 嵌进 batch：完成只归 guard 作用域（batch 不吸收 deferral 语义），
+ * 而 Wake 合并穿透 guard 归最外层 batch——含 guard 退出后仍在 batch 内的请求。
+ * 抓错：完成延迟到 batch 退出（0==1 提前断言失败）、guard 退出即 flush
+ * （合并未穿透，退出后增量 >0）、guard 内外的 Wake 未合并为一次。
+ */
+BOOST_AUTO_TEST_CASE(t_guard_inside_batch_completes_at_guard_exit_wakes_merge_at_batch)
+{
+    ScopedWakeCountDriver counting;
+    std::atomic_int callback_count{0};
+    auto node = MakeParkedWaitNode(callback_count);
+
+    const int baseline = counting.WakeCount();
+    {
+        DriverWakeBatch batch;
+        {
+            DriverWakeDeferral guard;
+            BOOST_CHECK(DriverWakeDeferral::IsActive());
+            BOOST_CHECK_EQUAL(node->Trigger(POLL_EVENT_CUSTOM), 0);
+            BOOST_CHECK(DriverWakeBatch::Defer());
+        }
+
+        BOOST_CHECK_EQUAL(callback_count.load(), 1);
+        BOOST_CHECK(node->IsFinal());
+
+        /**
+         * guard 内登记的 Wake 没有在 guard 退出时 flush——合并归 batch
+         */
+        BOOST_CHECK_EQUAL(counting.WakeCount(), baseline);
+
+        /**
+         * guard 退出后仍在 batch 内的 Wake 与前者合并为同一笔
+         */
+        BOOST_CHECK(DriverWakeBatch::Defer());
+    }
+
+    BOOST_CHECK_EQUAL(counting.WakeCount(), baseline + 1);
+}
+
+/**
+ * batch 嵌进 guard：内层 batch 变 no-op，完成与 Wake 合并在 guard 退出时
+ * 一起收口。
+ * 抓错：内层 batch 提前 flush（guard 退出前增量 >0）、guard 成员 batch
+ * 不承接合并（flush 次数多于一次）。
+ */
+BOOST_AUTO_TEST_CASE(t_batch_inside_guard_is_noop_and_flushes_once_at_guard_exit)
+{
+    ScopedWakeCountDriver counting;
+    std::atomic_int callback_count{0};
+    auto node = MakeParkedWaitNode(callback_count);
+
+    const int baseline = counting.WakeCount();
+    {
+        DriverWakeDeferral guard;
+        {
+            DriverWakeBatch inner;
+            BOOST_CHECK_EQUAL(node->Trigger(POLL_EVENT_CUSTOM), 0);
+            BOOST_CHECK(DriverWakeBatch::Defer());
+        }
+
+        BOOST_CHECK_EQUAL(callback_count.load(), 0);
+        BOOST_CHECK_EQUAL(counting.WakeCount(), baseline);
+    }
+
+    BOOST_CHECK_EQUAL(callback_count.load(), 1);
+    BOOST_CHECK(node->IsFinal());
+    BOOST_CHECK_EQUAL(counting.WakeCount(), baseline + 1);
+}
+
+/**
+ * 最外层嵌套作用域退出后无 TLS 残留：Defer 不再被记录、触发就地完成、
+ * 新 batch 是最外层并在自己的退出点恰好 flush 一次。
+ * 抓错：guard/batch 退出没清 TLS（Defer 返回 true 或完成被错误延迟）、
+ * 新 batch 被当成嵌套 no-op（退出零 flush）。
+ */
+BOOST_AUTO_TEST_CASE(t_tls_cleared_after_outermost_exit)
+{
+    ScopedWakeCountDriver counting;
+    std::atomic_int callback_count{0};
+    auto first = MakeParkedWaitNode(callback_count);
+    auto second = MakeParkedWaitNode(callback_count);
+
+    const int baseline = counting.WakeCount();
+    {
+        DriverWakeBatch batch;
+        {
+            DriverWakeDeferral guard;
+            BOOST_CHECK_EQUAL(first->Trigger(POLL_EVENT_CUSTOM), 0);
+            BOOST_CHECK(DriverWakeBatch::Defer());
+        }
+        BOOST_CHECK_EQUAL(callback_count.load(), 1);
+    }
+
+    BOOST_REQUIRE_EQUAL(counting.WakeCount(), baseline + 1);
+    BOOST_CHECK(!DriverWakeDeferral::IsActive());
+
+    BOOST_CHECK(!DriverWakeBatch::Defer());
+
+    BOOST_CHECK_EQUAL(second->Trigger(POLL_EVENT_CUSTOM), 0);
+    BOOST_CHECK_EQUAL(callback_count.load(), 2);
+    BOOST_CHECK(second->IsFinal());
+
+    {
+        DriverWakeBatch fresh;
+        BOOST_CHECK(DriverWakeBatch::Defer());
+    }
+    BOOST_CHECK_EQUAL(counting.WakeCount(), baseline + 2);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

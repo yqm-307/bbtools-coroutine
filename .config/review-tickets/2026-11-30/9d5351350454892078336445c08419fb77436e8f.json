@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-30",
+  "commit": "9d5351350454892078336445c08419fb77436e8f",
+  "base": "cb2894218827325516a6080d5a7c940aab14ff3d",
+  "result": "pass",
+  "reviewer": "独立审查子代理 GPT-6.2 Astra",
+  "summary": "核验收窄后的广播契约、登记链与通知/取消/超时首胜；旧 CoWaiter 和 fd 路径未变。审查无阻断项；不认证广播尾延迟。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "审查结论 ship，置信度 medium。两处非阻断覆盖缺口：通知阶段分配失败不保证命中，双 worker 的屏障不证明每个等待者均已挂起。",
+      "evidence": {
+        "reviewer": "GPT-6.2 Astra（deleg_4daa3313）",
+        "scope": "cb2894218827325516a6080d5a7c940aab14ff3d..9d5351350454892078336445c08419fb77436e8f；审查时冻结的候选树 f1dd82346be0f6ba8e77cbe2f369d5406f4bcc3f 与提交树一致。"
+      }
+    }
+  ]
+}

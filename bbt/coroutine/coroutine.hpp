@@ -3,7 +3,7 @@
  * @brief 协程库公共入口、当前协程查询与常用同步组件。
  *
  * 使用本库只需要 `#include <bbt/coroutine/coroutine.hpp>`，它已经带入调度器、Hook、
- * 同步原语（Chan / CoCond / CoMutex / CoRWMutex）、协程池、CoObject 和语法糖。
+ * 同步原语（Chan / CoCond / CoMutex / CoRWMutex / CoSignal）、协程池、CoObject 和语法糖。
  *
  * 从哪里读起：
  *  - 启动协程、休眠、让出、defer、等 fd 事件等写法：读 `syntax/SyntaxMacro.hpp` 文件头的
@@ -24,6 +24,7 @@
 #include <bbt/coroutine/sync/Chan.hpp>
 #include <bbt/coroutine/sync/CoCond.hpp>
 #include <bbt/coroutine/sync/CoSelect.hpp>
+#include <bbt/coroutine/sync/CoSignal.hpp>
 #include <bbt/coroutine/sync/CoMutex.hpp>
 #include <bbt/coroutine/sync/CoRWMutex.hpp>
 #include <bbt/coroutine/sync/StdLockWapper.hpp>

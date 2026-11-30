@@ -410,6 +410,14 @@ bbt_unit_test(Test_cowaiter_outcome TIMEOUT 30 LABELS "unit")
 # CoWaiter 组合等待最小稳定入口（单 FD interest + deadline + Notify + 取消首胜）
 bbt_unit_test(Test_combined_wait TIMEOUT 30 LABELS "unit")
 
+# 两个独立进程分别固定一个和两个 worker；空 MODE_ARGS 避免 worker 模式名被 Boost.Test 当成过滤器。
+bbt_unit_test(Test_co_signal
+    MODES w1 w2
+    MODE_ARGS "w1:" "w2:"
+    TIMEOUT 60 LABELS "unit")
+set_tests_properties(coroutine.co_signal_w1 PROPERTIES ENVIRONMENT "BBT_CO_SIGNAL_WORKERS=1")
+set_tests_properties(coroutine.co_signal_w2 PROPERTIES ENVIRONMENT "BBT_CO_SIGNAL_WORKERS=2")
+
 # 旧超时族接口登记失败回归（固定失败注入 _TestFailNextAwaitRegist）
 bbt_unit_test(Test_cowaiter_regist_fail TIMEOUT 30 LABELS "unit")
 
@@ -462,6 +470,7 @@ set(BBT_PUBLIC_HEADERS
     bbt/coroutine/syntax/RuntimeMacros.hpp
     bbt/coroutine/sync/WaitTypes.hpp
     bbt/coroutine/sync/CoEventValue.hpp
+    bbt/coroutine/sync/CoSignal.hpp
     bbt/coroutine/sync/CoWaiter.hpp
     bbt/coroutine/sync/CoMutex.hpp
     bbt/coroutine/sync/CoCond.hpp

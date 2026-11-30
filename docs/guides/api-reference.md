@@ -496,6 +496,12 @@ int idx = sync::CoSelect()
 
 `bbt::coroutine::WaitOptions::deadline` 是 `steady_clock` 截止时间。先检查 `WaitStatus`：仅 `Completed` 可能携带完成载荷；区分 `TimedOut`、`Cancelled`、`AlreadyWaiting`、`InvalidContext` 和 `RuntimeUnavailable`。需要区分 fd 就绪、完成或超时时，使用 `Wait(sync::CombinedWaitOptions)`，按 `CombinedWaitStatus` 分支；就绪不是已读到业务数据。可运行的两种写法见[回调和 fd 示例](../../examples/socketpair_adapter/main.cc)。
 
+### 一次性广播：`sync::CoSignal`
+
+通知方从原生线程或协程调用 `signal.Notify()`；等待方在受管协程内调用 `signal.Wait()`，也可传 `WaitOptions{deadline}`。所有等待者共享同一个通知，早到不丢，晚到也不消耗。调用方须保持信号存活到相关调用返回；`Notify()` 返回不代表等待者已执行或资源已排空。
+
+例如轮询协程用 `closing.Wait(WaitOptions{next_tick})`：`Completed` 表示收到关闭通知，应退出；`TimedOut` 表示轮询间隔已到，可以继续。`Cancelled` 表示本协程被取消，其他失败按 `WaitStatus` 处理。单个异步操作的结果交付仍用 `CoWaiter`，不是一次广播。
+
 ### `bbt::pollevent::Event`（底层等待对象）
 
 - 头文件：`bbt/pollevent/Event.hpp`；`bbtco_wait_for` / `bbtco_ev_*` 与 `CoPoller` 的单次等待由它承接。

@@ -17,8 +17,6 @@
 namespace bbt::coroutine::sync {
 class CoWaiter;
 class CoMutex;
-class CoSelect;
-template <class TItem, int Max> class ChannelCore;
 } // namespace bbt::coroutine::sync
 
 namespace bbt::coroutine::detail {
@@ -62,8 +60,6 @@ public:
      */
     friend class bbt::coroutine::sync::CoWaiter;
     friend class bbt::coroutine::sync::CoMutex;
-    friend class bbt::coroutine::sync::CoSelect;
-    template <class TItem, int Max> friend class bbt::coroutine::sync::ChannelCore;
     friend class Scheduler;
     friend class Processer;
 
@@ -210,6 +206,22 @@ public:
     int YieldUntilTimeout(int ms);
 
     /**
+     * @brief 在本协程登记一次 custom 等待。节点就绪后才调用 publish；返回 false 表示无需挂起。
+     * Node 可附带等待源的登记信息；节点创建、取消检查、挂起和失败回滚均归协程。
+     */
+    template <class Node, class Publish>
+    bool _WaitForOperation(
+        std::chrono::steady_clock::time_point deadline, std::function<bool(short)> on_interrupt, Publish&& publish);
+
+    /**
+     * @brief 普通等待节点的入口；公开 Chan/CoSelect 模板依赖此非模板符号。
+     */
+    bool _WaitForOperation(
+        std::chrono::steady_clock::time_point deadline,
+        std::function<bool(short)> on_interrupt,
+        const std::function<bool(const std::shared_ptr<WaitNode>&)>& publish);
+
+    /**
      * @brief 登记一个 custom 事件，由外部 Trigger 唤醒；已有 await_event 或初始化失败返回 nullptr。
      */
     std::shared_ptr<CoPollEvent> RegistCustom(int key);
@@ -259,13 +271,13 @@ private:
     void _YieldArmedWaitNode();
 
     CoroutinePriority _WaitResumePriority(int event) noexcept;
+    template <class Node> std::shared_ptr<Node> _CreateWaitNode(std::function<bool(short)> on_interrupt);
     std::shared_ptr<WaitNode> RegistWaitNode(std::function<bool(short)> on_interrupt = {});
 
-    // Publish only after the wait is armed. False from publish means no park is needed.
-    bool _WaitForOperation(
+    bool _ParkWaitNode(
+        const std::shared_ptr<WaitNode>& node,
         std::chrono::steady_clock::time_point deadline,
-        std::function<bool(short)> on_interrupt,
-        const std::function<bool(const std::shared_ptr<WaitNode>&)>& publish);
+        const std::function<bool()>& publish);
 
     std::shared_ptr<WaitNode> _AwaitWaitNode() const;
     void _SetWaitNode(std::shared_ptr<WaitNode> node);
@@ -361,3 +373,5 @@ private:
 };
 
 } // namespace bbt::coroutine::detail
+
+#include <bbt/coroutine/detail/__TCoroutine.hpp>
