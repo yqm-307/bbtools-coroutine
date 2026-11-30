@@ -8,6 +8,22 @@ class CoPollEvent;
 class WaitNode;
 
 /**
+ * @brief 合并当前线程的 driver Wake，不推迟等待节点的首胜或完成。作用域不得跨 Yield。
+ */
+class DriverWakeBatch {
+public:
+    DriverWakeBatch() noexcept;
+    ~DriverWakeBatch() noexcept;
+    DriverWakeBatch(const DriverWakeBatch&) = delete;
+    DriverWakeBatch& operator=(const DriverWakeBatch&) = delete;
+
+    /**
+     * @brief 有 batch 时记录请求；不同目标合并为一次广播，无 batch 则由调用方立即 Wake。
+     */
+    static bool Defer(ProcesserId target = BBT_COROUTINE_INVALID_PROCESSER_ID) noexcept;
+};
+
+/**
  * @brief 同步原语通知的锁外收尾（runtime 内部）。
  *
  * 自定义通知在锁内竞争首胜，已挂起事件的完成与 driver Wake 留到最外层
@@ -28,12 +44,6 @@ public:
 
     DriverWakeDeferral(const DriverWakeDeferral&) = delete;
     DriverWakeDeferral& operator=(const DriverWakeDeferral&) = delete;
-
-    /**
-     * @brief 在 guard 内记住 Wake 请求，返回 true；否则由调用方立即 Wake。
-     * 无目标为广播；同一目标合并，不同目标提升为一次广播，完成路径不分配。
-     */
-    static bool Defer(ProcesserId target = BBT_COROUTINE_INVALID_PROCESSER_ID) noexcept;
 
     /**
      * @brief 将已取得完成权的事件交给最外层 guard；无 guard 则由调用方完成。

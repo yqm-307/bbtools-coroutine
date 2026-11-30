@@ -31,11 +31,11 @@ void CoSignal::Notify() noexcept
      * 置位后摘除方不再改动链接。整条链持有本轮事件，不会被并发恢复的协程提前释放。
      * 此处已经解锁，可以直接完成已挂起的事件，仅合并最后的 driver Wake。
      */
-    detail::DriverWakeDeferral defer;
+    detail::DriverWakeBatch wakes;
     while (entries) {
         auto entry = std::move(entries);
         entries = std::move(entry->next);
-        entry->TriggerSignal();
+        entry->Trigger(detail::POLL_EVENT_CUSTOM);
     }
 }
 
@@ -55,24 +55,21 @@ WaitStatus CoSignal::Wait(const WaitOptions& options)
         return WaitStatus::TimedOut;
     if (m_notified.load(std::memory_order_acquire))
         return WaitStatus::Completed;
-    if (co->_HasAwait())
-        return WaitStatus::RuntimeUnavailable;
 
     const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(options.deadline - now).count();
     const auto deadline = remaining < std::numeric_limits<int>::max() ? options.deadline : Deadline::max();
-    const auto entry = std::make_shared<Registration>(co->GetId(), [co](short event) { co->OnWaitNode(event); });
-    const std::function<bool(const detail::WaitNode::SPtr&)> publish = [&](const auto&) {
-        // 通知早于入链时，仍由同一个节点与已经到达的超时或取消仲裁。
-        if (!_Subscribe(entry))
-            entry->TriggerSignal();
-        return true;
-    };
-    co->_SetWaitNode(entry);
+    std::shared_ptr<Registration> entry;
     try {
-        if (!co->_WaitOnInstalledNode(entry, deadline, publish))
+        if (!co->_WaitForOperation<Registration>(deadline, {}, [&](const auto& node) {
+                entry = node;
+                if (!_Subscribe(entry))
+                    node->Trigger(detail::POLL_EVENT_CUSTOM);
+                return true;
+            }))
             return WaitStatus::RuntimeUnavailable;
     } catch (...) {
-        _Unsubscribe(*entry);
+        if (entry)
+            _Unsubscribe(*entry);
         throw;
     }
     _Unsubscribe(*entry);

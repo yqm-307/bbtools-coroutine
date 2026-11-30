@@ -482,7 +482,7 @@ void Scheduler::OnActiveCoroutine(CoroutinePriority priority, Coroutine::Ptr cor
          * 目标执行或退役排空转交；失败时协程仍归本次完成路径，由 global 兜底。
          */
         if (target != nullptr && target->_EnqueueAdmitted(priority, coroutine, true)) {
-            if (!DriverWakeDeferral::Defer(wait_processer_id))
+            if (!DriverWakeBatch::Defer(wait_processer_id))
                 target->_WakeDriver();
             return;
         }

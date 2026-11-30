@@ -421,11 +421,9 @@ std::shared_ptr<CoPollEvent> Coroutine::RegistCustom(int key, int timeout_ms)
 
 std::shared_ptr<WaitNode> Coroutine::RegistWaitNode(std::function<bool(short)> on_interrupt)
 {
-    if (_HasAwait())
-        return nullptr;
-
-    auto node = WaitNode::Create(GetId(), [this](short event) { OnWaitNode(event); }, std::move(on_interrupt));
-    _SetWaitNode(node);
+    auto node = _CreateWaitNode<WaitNode>(std::move(on_interrupt));
+    if (node)
+        _SetWaitNode(node);
     return node;
 }
 
@@ -434,16 +432,16 @@ bool Coroutine::_WaitForOperation(
     std::function<bool(short)> on_interrupt,
     const std::function<bool(const std::shared_ptr<WaitNode>&)>& publish)
 {
-    auto node = RegistWaitNode(std::move(on_interrupt));
-    return node && _WaitOnInstalledNode(node, deadline, publish);
+    return _WaitForOperation<WaitNode>(deadline, std::move(on_interrupt), publish);
 }
 
-bool Coroutine::_WaitOnInstalledNode(
+bool Coroutine::_ParkWaitNode(
     const std::shared_ptr<WaitNode>& node,
     std::chrono::steady_clock::time_point deadline,
-    const std::function<bool(const std::shared_ptr<WaitNode>&)>& publish)
+    const std::function<bool()>& publish)
 {
     using Clock = std::chrono::steady_clock;
+    _SetWaitNode(node);
     if (!_RegistAwaitEvent())
         return false;
 
@@ -471,7 +469,7 @@ bool Coroutine::_WaitOnInstalledNode(
             }
         }
         if (ready)
-            park = publish(node);
+            park = publish();
     } catch (...) {
         disarm();
         if (timer)

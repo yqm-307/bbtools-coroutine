@@ -71,16 +71,6 @@ short WaitNode::_Flags(uint64_t state) noexcept
 
 int WaitNode::Trigger(short trigger_events)
 {
-    return _Trigger<true>(trigger_events);
-}
-
-int WaitNode::TriggerSignal()
-{
-    return _Trigger<false>(POLL_EVENT_CUSTOM);
-}
-
-template <bool DeferCompletion> int WaitNode::_Trigger(short trigger_events)
-{
     if (trigger_events == 0)
         return -1;
 
@@ -102,10 +92,8 @@ template <bool DeferCompletion> int WaitNode::_Trigger(short trigger_events)
                 _Pack(Phase::TRIGGERING, trigger_events),
                 std::memory_order_acq_rel,
                 std::memory_order_acquire)) {
-            if constexpr (DeferCompletion) {
-                if (DriverWakeDeferral::DeferCompletion(*this))
-                    return 0;
-            }
+            if (DriverWakeDeferral::DeferCompletion(*this))
+                return 0;
             return _Complete(trigger_events);
         }
     }

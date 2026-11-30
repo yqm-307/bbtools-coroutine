@@ -120,6 +120,7 @@ public:
     friend class Coroutine;
     friend class Profiler;
     friend class Processer;
+    friend class DriverWakeBatch;
     friend class DriverWakeDeferral;
     typedef std::unique_ptr<Scheduler> UPtr;
     ~Scheduler();

@@ -42,10 +42,6 @@ public:
      */
     int Trigger(short trigger_events);
 
-    /**
-     * @brief 信号队列已解锁，可就地完成事件，批处理只延迟 driver Wake。
-     */
-    int TriggerSignal();
     void Interrupt(short events);
 
     /**
@@ -76,7 +72,6 @@ public:
 
 private:
     friend class DriverWakeDeferral;
-    template <bool DeferCompletion> int _Trigger(short trigger_events);
 
     enum class Phase : uint8_t {
         INITED,

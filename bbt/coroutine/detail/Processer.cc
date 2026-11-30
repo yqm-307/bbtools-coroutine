@@ -924,10 +924,9 @@ void Processer::_WakeDriver()
 {
 
     /**
-     * deferral 生效（仍在同步原语外层锁内）：只登记 pending，由最外层
-     * guard 退出后统一广播；任务/latch 已先行发布，不靠定时醒兜底。
+     * 通知锁内或批量唤醒期间只记录请求，最外层退出后再通知 driver；任务与 latch 已先行发布。
      */
-    if (DriverWakeDeferral::Defer())
+    if (DriverWakeBatch::Defer())
         return;
 
     auto binding = _GetDriverBinding();
