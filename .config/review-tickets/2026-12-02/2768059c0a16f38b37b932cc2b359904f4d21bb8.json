@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-02",
+  "commit": "2768059c0a16f38b37b932cc2b359904f4d21bb8",
+  "base": "a1ee291",
+  "result": "pass",
+  "reviewer": "alice (Hermes agent, independent read-only documentation review)",
+  "summary": "The API reference update matches CoCond::NotifyAll's implemented queue-snapshot semantics. It clarifies that waiters already queued at the notification snapshot are awakened and later waiters belong to a later notification, without changing API signatures or unrelated documentation.",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "The single-line CoCond API documentation update was reviewed against CoCond.hpp and the NotifyAll implementation with no blocking findings.",
+      "evidence": {
+        "reviewer": "alice (Hermes agent)",
+        "scope": "a1ee291..2768059c0a16f38b37b932cc2b359904f4d21bb8, covering docs/guides/api-reference.md and the corresponding CoCond NotifyAll contract and implementation semantics."
+      }
+    }
+  ]
+}
