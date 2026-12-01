@@ -54,17 +54,19 @@ void CoCond::NotifyAll()
 {
 
     /**
-     * 逐个出队后在锁外 Notify：唤醒链不持 m_mutex，期间新到的等待者仍能入队。
+     * 一次摘下整条队列作为本轮广播快照：摘取是唯一线性化点，之后入队的
+     * 新 waiter 不属于本次广播。快照由本调用独占，锁外按队列 FIFO 逐个
+     * Notify，已取消/已触发的项由 Notify 自身跳过（返回 -1），与
+     * NotifyOne 的跳过口径一致。
      */
-    while (true) {
-        _SysLock();
-        if (m_waiter_queue.empty()) {
-            _SysUnLock();
-            break;
-        }
-        auto waiter = m_waiter_queue.front();
-        m_waiter_queue.pop();
-        _SysUnLock();
+    std::queue<std::shared_ptr<CoWaiter>> pending;
+    _SysLock();
+    pending.swap(m_waiter_queue);
+    _SysUnLock();
+
+    while (!pending.empty()) {
+        auto waiter = pending.front();
+        pending.pop();
         waiter->Notify();
     }
 }
