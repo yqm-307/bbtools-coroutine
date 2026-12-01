@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-02",
+  "commit": "9c74ea3e355095376d251b331e84c1c46e1296d1",
+  "base": "3ebcd9679386fc9180fe9ef236dbe6c705ecf7df",
+  "result": "pass",
+  "reviewer": "alice (Hermes subagent, claude-sonnet-5-5, independent read-only review)",
+  "summary": "Independent review of the complete performance commit found no blocking issues. Coroutine::Yield release logging elision preserves debug behavior and execution order. CoCond::NotifyAll queue snapshot and lock-free notification preserve waiter ownership, FIFO order, cancellation handling, and the intended snapshot boundary. Remaining test and exception-path gaps are non-blocking and listed in the PR.",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "The complete 3ebcd9679386fc9180fe9ef236dbe6c705ecf7df..9c74ea3e355095376d251b331e84c1c46e1296d1 diff was independently reviewed with no blocking findings.",
+      "evidence": {
+        "reviewer": "alice (Hermes subagent, claude-sonnet-5-5)",
+        "scope": "Full diff from 3ebcd9679386fc9180fe9ef236dbe6c705ecf7df to 9c74ea3e355095376d251b331e84c1c46e1296d1, covering bbt/coroutine/detail/Coroutine.cc and bbt/coroutine/sync/CoCond.cc, with related CoWaiter, CoPollEvent, DriverWakeDeferral, tests/coroutine/Test_cond.cc, Test_reliability.cc, and API documentation reads."
+      }
+    }
+  ]
+}
