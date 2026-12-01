@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-02",
+  "commit": "703dd0b845844c6d9db23e56c236ee313f954e55",
+  "base": "6d308cf2a84a4ed4ccd1d1f28b758b66b41c1902",
+  "result": "pass",
+  "reviewer": "alice (Hermes subagent, gpt-6.2-astra, independent read-only review)",
+  "summary": "Independent review found no blocking issues. CoPollEvent::Regist keeps all state, resource, and profile paths unchanged while compiling the fixed-buffer debug log only with BBT_COROUTINE_DEBUG_PRINT. Release removes the unused snprintf and DEBUG_INFO preserves the existing log fields and call timing.",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "The CoPollEvent::Regist conditional-compilation diff was independently reviewed with no blocking findings.",
+      "evidence": {
+        "reviewer": "alice (Hermes subagent, gpt-6.2-astra)",
+        "scope": "6d308cf2a84a4ed4ccd1d1f28b758b66b41c1902..703dd0b845844c6d9db23e56c236ee313f954e55, covering bbt/coroutine/detail/CoPollEvent.cc and related Regist callers, build macros, debug logging macros, and event state paths."
+      }
+    }
+  ]
+}
