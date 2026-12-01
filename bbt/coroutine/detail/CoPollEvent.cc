@@ -642,6 +642,7 @@ int CoPollEvent::Regist()
      * worker 原生栈执行，to_string 拼接的 bad_alloc 无协程侧 catch 可达，
      * 出逃即 terminate。栈缓冲 snprintf 保持同一日志语义、消除逃逸点。
      */
+#ifdef BBT_COROUTINE_DEBUG_PRINT
     char regist_log[192];
     std::snprintf(
         regist_log,
@@ -652,6 +653,7 @@ int CoPollEvent::Regist()
         static_cast<unsigned long long>(GetId()),
         m_custom_key);
     g_bbt_dbgp_full(regist_log);
+#endif
 #ifdef BBT_COROUTINE_PROFILE
     g_bbt_profiler->OnEvent_RegistCoPollEvent();
 #endif
