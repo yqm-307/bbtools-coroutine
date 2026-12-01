@@ -3,14 +3,21 @@
 #include <boost/test/included/unit_test.hpp>
 #include <mutex>
 #include <atomic>
+#include <condition_variable>
 #include <array>
+#include <memory>
 #include <thread>
 #include <chrono>
 
-#include <bbt/coroutine/coroutine.hpp>
 #include <bbt/core/clock/Clock.hpp>
+#include <bbt/coroutine/detail/CoPollEvent.hpp>
+#define private public
+#define protected public
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 #include <bbt/coroutine/sync/CoCond.hpp>
+#undef protected
+#undef private
+#include <bbt/coroutine/coroutine.hpp>
 
 /**
  * 进程寿命模型：runtime 只初始化一次，重复 Start 抛 std::logic_error。
@@ -55,6 +62,34 @@ void WaitCountBounded(std::atomic_int& count, int target, int timeout_ms)
 } // namespace
 
 using namespace bbt::coroutine;
+
+namespace {
+
+struct ManualWaiter {
+    sync::CoWaiter::SPtr waiter;
+    detail::CoPollEvent::SPtr event;
+};
+
+ManualWaiter MakeManualWaiter(const std::function<void()>& on_notify)
+{
+    auto event = detail::CoPollEvent::Create(1, [on_notify](const auto&, int, int) { on_notify(); });
+    BOOST_REQUIRE_EQUAL(event->InitCustomEvent(detail::POLL_EVENT_CUSTOM_COND, nullptr), 0);
+    BOOST_REQUIRE_EQUAL(event->Regist(), 0);
+    BOOST_REQUIRE_EQUAL(event->CommitPark(), false);
+
+    auto waiter = sync::CoWaiter::Create();
+    waiter->m_co_event = event;
+    waiter->m_run_status = sync::COND_WAIT;
+    return {std::move(waiter), std::move(event)};
+}
+
+void EnqueueManualWaiter(const sync::CoCond::SPtr& cond, const sync::CoWaiter::SPtr& waiter)
+{
+    std::lock_guard<std::mutex> lock(cond->m_mutex);
+    cond->m_waiter_queue.push(waiter);
+}
+
+} // namespace
 
 #define PrintTime(flag)                                                                                                \
     printf(                                                                                                            \
@@ -512,6 +547,126 @@ BOOST_AUTO_TEST_CASE(t_cancel_after_notify_claim_pairing)
     BOOST_CHECK_EQUAL(state->wait_ret.load(), 0);
     BOOST_CHECK_EQUAL(state->resumes.load(), 1);
     BOOST_CHECK_EQUAL(state->waiter->Notify(), -1);
+}
+
+/**
+ * NotifyAll 的快照不吸收广播开始后入队的 waiter。
+ * 第一个事件的完成回调暂停在摘队列之后，主线程在这段窗口内加入第二个 waiter，
+ * 第二个 waiter 必须留给下一次 NotifyAll。
+ */
+BOOST_AUTO_TEST_CASE(t_notifyall_snapshot_excludes_late_waiter)
+{
+    auto cond = bbtco_make_cocond();
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool entered = false;
+    bool release = false;
+    std::atomic_int first_notified{0};
+    std::atomic_int late_notified{0};
+
+    auto first = MakeManualWaiter([&]() {
+        std::unique_lock<std::mutex> lock(mutex);
+        entered = true;
+        cv.notify_all();
+        cv.wait(lock, [&]() { return release; });
+        first_notified.fetch_add(1, std::memory_order_release);
+    });
+    EnqueueManualWaiter(cond, first.waiter);
+
+    std::thread notifier([&]() { cond->NotifyAll(); });
+    bool entered_ok = false;
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        entered_ok = cv.wait_for(lock, std::chrono::seconds(2), [&]() { return entered; });
+    }
+    if (!entered_ok) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            release = true;
+        }
+        cv.notify_all();
+        notifier.join();
+        BOOST_REQUIRE(entered_ok);
+    }
+
+    auto late = MakeManualWaiter([&]() { late_notified.fetch_add(1, std::memory_order_release); });
+    EnqueueManualWaiter(cond, late.waiter);
+
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        release = true;
+    }
+    cv.notify_all();
+    notifier.join();
+
+    BOOST_CHECK_EQUAL(first_notified.load(std::memory_order_acquire), 1);
+    BOOST_CHECK_EQUAL(late_notified.load(std::memory_order_acquire), 0);
+
+    cond->NotifyAll();
+    BOOST_CHECK_EQUAL(late_notified.load(std::memory_order_acquire), 1);
+}
+
+/**
+ * NotifyAll 保持摘取快照中的 FIFO 顺序。
+ */
+BOOST_AUTO_TEST_CASE(t_notifyall_snapshot_preserves_fifo)
+{
+    auto cond = bbtco_make_cocond();
+    std::vector<int> order;
+    for (int i = 0; i < 4; ++i) {
+        auto waiter = MakeManualWaiter([&order, i]() { order.push_back(i); });
+        EnqueueManualWaiter(cond, waiter.waiter);
+    }
+
+    cond->NotifyAll();
+
+    BOOST_REQUIRE_EQUAL(order.size(), 4);
+    for (int i = 0; i < 4; ++i)
+        BOOST_CHECK_EQUAL(order[i], i);
+}
+
+/**
+ * 已取消/已决议的 waiter 不占用广播结果，其后的有效 waiter 仍会被唤醒。
+ */
+BOOST_AUTO_TEST_CASE(t_notifyall_skips_cancelled_waiter)
+{
+    auto cond = bbtco_make_cocond();
+    std::atomic_int active_notified{0};
+    std::atomic_int cancelled_notified{0};
+    auto active = MakeManualWaiter([&]() { active_notified.fetch_add(1); });
+    auto cancelled = MakeManualWaiter([&]() { cancelled_notified.fetch_add(1); });
+    cancelled.waiter->Cancel();
+    EnqueueManualWaiter(cond, cancelled.waiter);
+    EnqueueManualWaiter(cond, active.waiter);
+
+    cond->NotifyAll();
+
+    BOOST_CHECK_EQUAL(active_notified.load(), 1);
+    BOOST_CHECK_EQUAL(cancelled_notified.load(), 0);
+}
+
+/**
+ * 并发 NotifyAll 与 NotifyOne 只能各自赢得尚未决议的 waiter，每个 waiter 恰好恢复一次。
+ */
+BOOST_AUTO_TEST_CASE(t_notifyall_notifyone_concurrent_no_duplicate)
+{
+    auto cond = bbtco_make_cocond();
+    constexpr int kWaiters = 64;
+    std::array<std::atomic_int, kWaiters> notified{};
+    std::vector<ManualWaiter> waiters;
+    waiters.reserve(kWaiters);
+    for (int i = 0; i < kWaiters; ++i) {
+        waiters.push_back(MakeManualWaiter([&notified, i]() { notified[i].fetch_add(1); }));
+        EnqueueManualWaiter(cond, waiters.back().waiter);
+    }
+
+    std::thread all([&]() { cond->NotifyAll(); });
+    std::thread one([&]() { cond->NotifyOne(); });
+    all.join();
+    one.join();
+
+    for (const auto& count : notified)
+        BOOST_CHECK_EQUAL(count.load(), 1);
 }
 
 BOOST_AUTO_TEST_CASE(t_end) {}
