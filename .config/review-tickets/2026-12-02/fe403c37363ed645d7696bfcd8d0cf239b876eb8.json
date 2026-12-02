@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-02",
+  "commit": "fe403c37363ed645d7696bfcd8d0cf239b876eb8",
+  "base": "23d40e4df8fe5022000a52ad53992ace70cb76f4",
+  "result": "pass",
+  "reviewer": "独立审查子代理（deleg_c5e08b46，定向复审 deleg_52ce0be6）",
+  "summary": "复核 Processer::_Run 注释精简，确认退役时序、协程所有权、driver hook 配对和 Exited/reaper 语义边界均准确，无阻塞问题。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "独立复审确认改动仅涉及注释，Exited 只表示调度函数退出，线程返回、TLS 清理和 Joined 由 reaper 完成。",
+      "evidence": {
+        "reviewer": "独立审查子代理（deleg_c5e08b46，deleg_52ce0be6）",
+        "scope": "23d40e4df8fe5022000a52ad53992ace70cb76f4..fe403c37363ed645d7696bfcd8d0cf239b876eb8，覆盖 bbt/coroutine/detail/Processer.cc"
+      }
+    }
+  ]
+}

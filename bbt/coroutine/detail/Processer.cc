@@ -458,40 +458,28 @@ void Processer::Start(bool background_thread)
 
 void Processer::_Run()
 {
-
     /**
      * 主循环：取工作（global pull + 本地队列）→ 每 kGlobalCheckInterval 轮查一次 global
      * → steal → _WaitForWork。唯一退出路径是 retire，且须在完整 disposition 之后。
      */
     while (m_is_running.load(std::memory_order_acquire)) {
-
         /**
-         * 退役只在完整 disposition 之后、新一轮取工作之前确认：
-         * 已提交的 Resume 不会被中断，parked 协程栈也不会被展开。
+         * 退役检查位于上一轮 disposition 完成后、下一次取任务前，保证已提交的 Resume 完成且不重新展开 parked 栈。
          */
         if (m_retire_requested.load(std::memory_order_acquire))
             break;
 
         m_run_status = ProcesserStatus::PROC_RUNNING;
 
-        /**
-         * driver Tick(before)：每轮调度前至多一次；worker 线程、非业务
-         * 协程上下文（m_running_coroutine 为 nullptr）。
-         */
         _DriverOnTick(ProcesserDriverPhase::BeforeSchedule);
 
-        /**
-         * 如果本地没有了，尝试去全局取
-         */
         if (GetExecutableNum() <= 0)
             _TryGetCoroutineFromGlobal();
 
         bool any_dequeued = false;
         bool retire_now = false;
 
-        /**
-         * 每轮至多 64 次 Resume，给 driver/global/退役检查确定的调度机会。
-         */
+        // Bound each scheduling round so global checks and retirement stay responsive.
         for (unsigned turn = 0; turn < 64; ++turn) {
             if (m_retire_requested.load(std::memory_order_acquire)) {
                 retire_now = true;
@@ -507,19 +495,8 @@ void Processer::_Run()
                 m_running_coroutine->GetStatus() != CO_RUNNING && m_running_coroutine->GetStatus() != CO_FINAL,
                 "bad coroutine status!");
 
-            /**
-             * 执行前设置当前协程缓存（预算单位为微秒，计时必须显式 us）
-             */
             m_running_coroutine_begin.exchange(bbt::core::clock::gettime_mono<bbt::core::clock::us>());
 
-            /**
-             * worker 无进展快照：每 Resume 刷新一次。spin/parked
-             * 都只执行一次 Resume——区分"执行停顿"靠 executing 标志：
-             * 调度线程读到 true 且 begin_ts 超阈值 = 用户代码占死 worker；
-             * 读到 false = 协程已让出，不算停顿。整组字段在
-             * m_exec_mutex 临界区内一次提交，读者同锁整组复制，
-             * 一致性由互斥保证（诊断路径，允许极短锁占用）。
-             */
             if (g_bbt_coroutine_config->RuntimeSnapshot().worker_stall_warn_ms > 0) {
                 std::lock_guard<std::mutex> lock(m_exec_mutex);
                 m_exec_co_id = m_running_coroutine->GetId();
@@ -535,10 +512,6 @@ void Processer::_Run()
             m_co_swap_times++;
 #endif
 
-            /**
-             * busy 是自动策略的独立信号，始终维护；stall 诊断字段仍
-             * 只由 m_cfg_worker_stall_warn_ms 控制。
-             */
             {
                 BusyScope busy_scope(m_busy);
                 m_running_coroutine->Resume();
@@ -548,15 +521,9 @@ void Processer::_Run()
                 m_executing = false;
             }
 
-            /**
-             * MLFQ: 记录运行时长（微秒），供后续降级判断
-             */
             m_running_coroutine->SetLastRunTimeUs(
                 bbt::core::clock::gettime_mono<bbt::core::clock::us>() - m_running_coroutine_begin.load());
 
-            /**
-             * elapsed monotonic us，不是线程 CPU 时间。发布 park 前先结清账目。
-             */
             m_coroutine_queue.Account(
                 m_running_coroutine->m_cfs,
                 m_running_coroutine->GetLastRunTimeUs(),
@@ -573,21 +540,13 @@ void Processer::_Run()
             const auto disposition = yielded->CommitYield(m_id);
             if (disposition == CoroutineYieldDisposition::READY) {
 
-                /**
-                 * READY 仍用 NORMAL 优先级；退役门禁拒收时可靠归还 global。
-                 */
-                /**
-                 * notify = false
-                 */
                 if (!_EnqueueAdmitted(CO_PRIORITY_NORMAL, yielded, false)) {
                     while (!g_scheduler->_EnqueueGlobal(CO_PRIORITY_NORMAL, yielded))
                         std::this_thread::yield();
                     g_scheduler->_WakeActiveWorkers();
                 }
 
-                /**
-                 * 发布后绝不再读 Coroutine
-                 */
+                // READY 发布后所有权可能立即转给其它 worker，此后不得再访问该协程。
                 yielded = nullptr;
             } else if (disposition == CoroutineYieldDisposition::FINAL) {
                 delete yielded;
@@ -597,19 +556,12 @@ void Processer::_Run()
         if (retire_now)
             break;
 
-        /**
-         * 检测 size_approx 假阳性：认为有任务但取不到任何协程
-         */
         if (!any_dequeued && GetExecutableNum() > 0) {
 #ifdef BBT_COROUTINE_PROFILE
             m_stall_loop_count++;
 #endif
         }
 
-        /**
-         * 每 CHECK_INTERVAL 轮无条件检查全局队列
-         * 持续 yield 仍需把外部唤醒搬入本地集合
-         */
         if (m_retire_requested.load(std::memory_order_acquire))
             break;
 
@@ -618,16 +570,9 @@ void Processer::_Run()
             _TryGetCoroutineFromGlobal();
         }
 
-        /**
-         * driver Tick(after)：调度、预算与 global 检查之后、公平轮次
-         * continue 之前——本轮 dequeued 且仍有本地任务的快进路径也必须
-         * 经过 after，保证 before/after 成对覆盖每个调度轮次。
-         */
+        // After hook 放在 global 检查和快进 continue 之前，保持每轮 before/after 成对。
         _DriverOnTick(ProcesserDriverPhase::AfterSchedule);
 
-        /**
-         * 本轮确实出队且仍有本地任务：继续有界轮次，不把 runnable 留给轮询。
-         */
         if (any_dequeued && GetExecutableNum() > 0)
             continue;
 
@@ -656,11 +601,8 @@ void Processer::_Run()
     }
 
     if (m_retire_requested.load(std::memory_order_acquire)) {
-
         /**
-         * 退役者自身的收尾顺序：排空本地 runnable -> 唤醒剩余 active ->
-         * 发布 Exited -> 线程函数返回。PROC_EXIT 只表示调度函数退出，
-         * 不证明 TLS 析构或 reaper join 完成。
+         * 退役先排空本地 runnable，再唤醒存活 worker，最后发布 Exited；线程返回、TLS 清理和 Joined 仍由 reaper 完成。
          */
         _DrainLocalToGlobal();
         g_scheduler->_WakeActiveWorkers();
