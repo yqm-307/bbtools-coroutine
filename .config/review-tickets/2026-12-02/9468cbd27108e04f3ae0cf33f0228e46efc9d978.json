@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-02",
+  "commit": "9468cbd27108e04f3ae0cf33f0228e46efc9d978",
+  "base": "6cd88585057d63aa76c2d0c648f0182a58bc76e4",
+  "result": "pass",
+  "reviewer": "独立审查子代理（deleg_ffe3885a）",
+  "summary": "修复 lint 覆盖校验 heredoc 与现有 result job 契约测试的顺序耦合，未发现阻塞问题。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "逐条对照原 heredoc 和新脚本的 coverage/status 语义，核对 CI 中 heredoc 唯一性，并确认测试契约不再被 lint 步骤干扰。",
+      "evidence": {
+        "reviewer": "独立审查子代理（deleg_ffe3885a）",
+        "scope": "6cd88585057d63aa76c2d0c648f0182a58bc76e4..9468cbd27108e04f3ae0cf33f0228e46efc9d978，覆盖 scripts/ci/check_lint_coverage.py、.github/workflows/ci.yml 和 scripts/ci/test_perf_waiver.py 的 heredoc 提取契约"
+      }
+    }
+  ]
+}
