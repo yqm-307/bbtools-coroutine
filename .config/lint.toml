@@ -1,0 +1,137 @@
+schema_version = 2
+timeout_seconds = 60
+enforce_blocks = true
+
+[scan]
+rules = ["coroutine-sugar", "T101", "T301", "T401", "T501", "func-naming"]
+
+[commit]
+rules = ["whitespace", "format", "comment-form", "template-layout", "new-root", "third-party-layout", "retired-symbol", "header-implementation"]
+
+[push]
+rules = ["retired-symbol", "header-implementation", "review-ticket", "llm-review", "format", "secrets"]
+
+[layout]
+allowed_roots = ["bbt", "tests", "examples", "benchmarks", "docs", "scripts", ".github", ".config", "debug", "third-party"]
+allowed_gitlinks = ["third-party/bbtools-pub"]
+
+[scope]
+exclude = ["third-party/*", "build/*", "build-*/*", ".worktrees/*", ".ci-work/*", ".deps/*", "boost-prefix/*", "bbt/coroutine/utils/lockfree/*"]
+
+[format]
+binary = "clang-format"
+
+[rules.header-implementation]
+level = "notice"
+
+[rules.func-naming]
+level = "warn"
+
+[[retired]]
+path = "*"
+# 旧等待/完成抽象已退役，不允许新代码恢复第二套机制。
+symbols = ["WaitProtocol", "CompletionSignal"]
+
+# 命名规则只约束产品入口；测试、基准和调试探针有各自的场景命名。
+[[exclude]]
+rule = "func-naming"
+path = "tests/*"
+symbol = "*"
+reason = "测试 fixture、extern C 探针和场景函数不属于产品 API 命名契约"
+
+[[exclude]]
+rule = "func-naming"
+path = "benchmarks/*"
+symbol = "*"
+reason = "基准探针名称服务于测量场景，不作为产品命名契约"
+
+[[exclude]]
+rule = "func-naming"
+path = "debug/*"
+symbol = "*"
+reason = "调试探针不属于产品 API 命名契约"
+
+# Hook 文件中的 POSIX ABI 和 Hook_* 包装必须保持底层符号对应关系。
+[[exclude]]
+rule = "func-naming"
+path = "bbt/coroutine/detail/Hook.*"
+symbol = "*"
+reason = "POSIX ABI 与其 Hook 包装的名称由系统接口映射固定"
+
+# 时间单位提取器和属性访问器是名词式只读接口，不是动作函数。
+[[exclude]]
+rule = "func-naming"
+path = "bbt/core/clock/*"
+symbol = "*"
+reason = "时间单位提取器和属性访问器不适用动词首词检查"
+
+# 协程语法糖规则只检查应用入口；运行库实现本身就是低层 API 的落点。
+[[exclude]]
+rule = "coroutine-sugar"
+path = "bbt/coroutine/*"
+symbol = "*"
+reason = "运行库实现和语法糖实现不能改为调用自身的公共宏"
+
+[[exclude]]
+rule = "coroutine-sugar"
+path = "tests/*"
+symbol = "*"
+reason = "测试需要直接验证底层调度、错误和定向投递行为"
+
+[[exclude]]
+rule = "coroutine-sugar"
+path = "benchmarks/*"
+symbol = "*"
+reason = "基准必须直接测量底层调度路径"
+
+[[exclude]]
+rule = "coroutine-sugar"
+path = "debug/*"
+symbol = "*"
+reason = "调试程序用于观察底层运行时行为"
+
+# 这个示例需要显式栈大小，当前公共宏没有等价形式。
+[[exclude]]
+rule = "coroutine-sugar"
+path = "examples/stack_budget/registration.cc"
+symbol = "RegistCoroutineTask"
+reason = "显式栈大小是该示例的测试前提，bbtco 没有等价形式"
+
+# 这些结构是测试状态、基准指标和协议载荷，公开字段就是值记录语义。
+[[exclude]]
+rule = "T101"
+path = "tests/*"
+symbol = "*"
+reason = "测试状态记录按用例需要公开字段，不适用生产对象封装检查"
+
+[[exclude]]
+rule = "T101"
+path = "benchmarks/*"
+symbol = "*"
+reason = "基准指标记录按测量流程公开字段，不适用生产对象封装检查"
+
+[[exclude]]
+rule = "T101"
+path = "bbt/coroutine/detail/GlobalConfig.hpp"
+symbol = "RuntimeConfigSnapshot"
+reason = "不可变运行时配置快照，公开字段表达快照内容"
+
+[[exclude]]
+rule = "T101"
+path = "bbt/coroutine/sync/__TChan.hpp"
+symbol = "Operation"
+reason = "channel 操作载荷记录，公开字段表达一次操作内容"
+
+# 测试文件的长度来自场景矩阵，不作为职责拆分依据。
+[[exclude]]
+rule = "T301"
+path = "tests/*"
+symbol = "*"
+reason = "测试文件长度随用例规模增长，不作为职责拆分依据"
+
+# 这是有意保留的契约转发壳。
+[[exclude]]
+rule = "T401"
+path = "bbt/coroutine/object/CoRuntimeOnly.hpp"
+symbol = "CoRuntimeOnly"
+reason = "静态转发壳集中暴露协程上下文契约，契约价值高于转发形态"

@@ -60,6 +60,17 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/ci/changed_files.py
+      - name: "C++ lint 结构候选覆盖检查"
+        run: |
+          set -euo pipefail
+          git submodule update --init third-party/bbtools-pub
+          set +e
+          python3 -I third-party/bbtools-pub/tools/lint/lint.py \
+            --root . --config .config/lint.toml --format json > lint-report.json
+          status=$?
+          set -e
+          python3 -I scripts/ci/check_lint_coverage.py lint-report.json "$status"
+
       # clang-format 整仓检查，阻断：全仓已按 .clang-format 格式化，任何违规都是新引入的。
       # 版本固定为 check_format.sh 要求的版本，不用 runner 自带工具（不同大版本输出不同）。
       # 格式实现在 pub submodule，与推送门禁共用一份；checkout 不拉 submodule，这里按需初始化。
