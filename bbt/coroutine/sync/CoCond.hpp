@@ -54,7 +54,8 @@ public:
     int NotifyOne();
 
     /**
-     * @brief 唤醒队列中所有等待者；无等待者时直接返回。
+     * @brief 唤醒调用时已经入队的全部等待者；之后入队者留给后续通知。
+     * 无等待者时直接返回。
      */
     void NotifyAll();
 

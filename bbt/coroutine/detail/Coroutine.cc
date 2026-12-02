@@ -157,9 +157,11 @@ void Coroutine::Yield()
 #ifdef BBT_COROUTINE_STRINGENT_DEBUG
     g_bbt_dbgmgr->OnEvent_YieldCo(this);
 #endif
+#ifdef BBT_COROUTINE_DEBUG_PRINT
     char yield_log[64];
     std::snprintf(yield_log, sizeof(yield_log), "[Coroutine::Yield] co=%llu", static_cast<unsigned long long>(GetId()));
     g_bbt_dbgp_full(yield_log);
+#endif
     m_context.Yield();
 }
 

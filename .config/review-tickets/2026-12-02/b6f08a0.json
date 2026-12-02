@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-02",
+  "commit": "b6f08a0",
+  "base": "52dbc84d55b3a4a858b1b6d5e25f27d5c5f22eb0",
+  "result": "pass",
+  "reviewer": "alice (Hermes subagent, gpt-6.2-astra, independent read-only review)",
+  "summary": "Independent review of the final CoCond contract and guard-test commit found no blocking defects. The tests cover the NotifyAll snapshot boundary, FIFO order, cancellation traversal, and concurrent NotifyAll/NotifyOne without duplicate notification. The earlier failure-cleanup and cancelled-waiter ordering findings were fixed and rechecked.",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "The final CoCond contract and guard-test diff was independently reviewed with no blocking findings.",
+      "evidence": {
+        "reviewer": "alice (Hermes subagent, gpt-6.2-astra)",
+        "scope": "52dbc84d55b3a4a858b1b6d5e25f27d5c5f22eb0..b6f08a0, covering bbt/coroutine/sync/CoCond.hpp and tests/coroutine/Test_cond.cc."
+      }
+    }
+  ]
+}

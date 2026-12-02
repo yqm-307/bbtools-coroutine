@@ -435,7 +435,7 @@ int idx = sync::CoSelect()
 | `int Wait()` | `0` 被唤醒，`-1` 失败 |
 | `int WaitFor(int ms)` | `0` 唤醒，`1` 超时，`-1` 失败 |
 | `int NotifyOne()` | `0` 唤醒了一个，`-1` 当时无等待者 |
-| `void NotifyAll()` | 唤醒当前队列全部 |
+| `void NotifyAll()` | 唤醒调用时已入队的全部等待者，之后入队者留给后续通知 |
 
 析构时若队列非空，打调试日志。
 
