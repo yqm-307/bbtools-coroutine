@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-02",
+  "commit": "49007bb260da2734758043db63ad7a97170c0724",
+  "base": "bb345ece5af79cb6a0e07cdc9ec4b68d593d8c48",
+  "result": "pass",
+  "reviewer": "独立审查子代理（deleg_bfe6b2c8）",
+  "summary": "复核 coroutine lint 配置的命名、语法糖、值记录和超长测试文件例外，未发现阻塞问题。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "审查 base..commit 的 coroutine lint 配置，并结合公共工具审查核对运行库、测试、benchmark、debug 和显式栈例外不会扩大为无边界静默排除。",
+      "evidence": {
+        "reviewer": "独立审查子代理（deleg_bfe6b2c8）",
+        "scope": "bb345ece5af79cb6a0e07cdc9ec4b68d593d8c48..49007bb260da2734758043db63ad7a97170c0724，覆盖 .config/lint.toml、.github/workflows/ci.yml、旧配置删除及公共工具报告兼容性"
+      }
+    }
+  ]
+}
