@@ -155,4 +155,4 @@ cmake/                 CMake 模块
 - `result` 汇总并作为唯一 required check。docs-only PR 只运行 `docs-check`。
 - 普通 CI 固定使用 `ubuntu-24.04`，不使用浮动 `ubuntu-latest`；ARC 仅用于 perf 和 memcheck。
 - Workflow 只编排，执行逻辑放 `scripts/ci/`；单个 workflow 文件不超过 300 行。
-- CI 变更、发布流程变更及系统级安装均需事先确认；分支保护须按授权流程修改。
+- 发布流程变更与系统级安装须事先确认；分支保护须按授权流程修改；任务确需修改 CI 配置时按 `docs/guides/development.md` 在功能分支内随独立审查与 PR 呈交，合入 `main` 前由用户把关。
