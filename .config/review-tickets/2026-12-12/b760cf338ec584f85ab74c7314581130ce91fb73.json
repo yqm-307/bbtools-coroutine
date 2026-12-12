@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-12",
+  "commit": "b760cf338ec584f85ab74c7314581130ce91fb73",
+  "base": "27a7d96e9e796bac9760492d18693410726af418",
+  "result": "pass",
+  "reviewer": "reviewer (deleg_399ec068/task-0)",
+  "summary": "独立审查通过。核对 pub c5345ce、toolkit f3cac32、选测文档与本仓函数注册回退入口，保留原有测试要求。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "差异和链接检查、文档检查及 16 项单测通过。cb28942..c7124dd 复现候选为空，需人工核对 tests/CMakeLists.txt；未重跑历史构建和 CTest。",
+      "evidence": {
+        "reviewer": "reviewer (deleg_399ec068/task-0)",
+        "scope": "27a7d96e9e796bac9760492d18693410726af418..b760cf338ec584f85ab74c7314581130ce91fb73 全部两笔提交：third-party/bbtools-pub 与 AGENTS.md"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      {"rule_id": "R-104", "priority": "P3", "path": "AGENTS.md", "line": 23, "summary": "入口说明函数注册的局限，未展开 GLOB 源文件无归属映射这一原因。"},
+      {"rule_id": "R-101", "priority": "P3", "path": "AGENTS.md", "line": 23, "summary": "新行与相邻任务重复指向 testing.md，未复制正文。"}
+    ]
+  }
+}
