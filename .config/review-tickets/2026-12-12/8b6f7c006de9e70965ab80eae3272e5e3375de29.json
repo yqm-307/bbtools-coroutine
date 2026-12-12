@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-12",
+  "commit": "8b6f7c006de9e70965ab80eae3272e5e3375de29",
+  "base": "64fffc7537ae5fffa8a0ce52a4ab1061aa8bf152",
+  "result": "pass",
+  "reviewer": "independent-reviewer (run_id: 61b80052-942f-44ae-a4aa-b1805b13285e)",
+  "summary": "独立只读复审 PASS（0 P0/P1/P2）：覆盖 origin/main..8b6f7c006de9 的 third-party/bbtools-pub 升级至 1649a93、.gitmodules 补 ignore=untracked、AGENTS.md B 方案瘦身及 docs/guides/development.md、docs/conventions.md 主干合入边界对齐；check_docs.py 与 CI 单测全通过。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "首轮 P2 已闭合，范围化复审 PASS（0 P0/P1/P2）",
+      "evidence": {
+        "reviewer": "independent-reviewer (61b80052-942f-44ae-a4aa-b1805b13285e)",
+        "scope": "origin/main..8b6f7c006de9e70965ab80eae3272e5e3375de29 (third-party/bbtools-pub, .gitmodules, AGENTS.md, docs/guides/development.md, docs/conventions.md)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}
