@@ -20,6 +20,7 @@
 | 运行时契约 | `docs/architecture/core-runtime-contract.md`；跨仓架构基调见 `bbt-framework` 仓 `docs/architecture/distributed-framework-baseline.md` |
 | 编码约定与格式 | `docs/conventions.md`、`.clang-format`、`.editorconfig` |
 | 写调用本库的代码 | [调用手册](docs/guides/api-reference.md)、[examples/README.md](examples/README.md) |
+| 为已提交的 C++ 或 CMake 改动选测 | 先看 `third-party/bbtools-pub/docs/cpp/build-and-test.md` 的「用改动影响简报选测」。简报不展开本仓的 `bbt_unit_test`，须核对 `tests/CMakeLists.txt` 中的注册，再按 `docs/guides/testing.md` 执行。 |
 | 测试、开发、CI 与性能 | `docs/guides/testing.md`、`docs/guides/development.md`、`docs/guides/ci.md`、`docs/guides/performance.md`（PR required checks：`编译 & 单元测试`、`性能回归检查`） |
 | 本地 Git 门禁 | `.config/lint.toml`、`.config/bbt-git-hooks`（规则说明见 `third-party/bbtools-pub/tools/git-hooks/README.md`） |
 
