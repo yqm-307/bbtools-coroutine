@@ -40,6 +40,18 @@ void EnsureRuntime()
     static std::once_flag once;
     std::call_once(once, []() { bbt::coroutine::detail::Scheduler::GetInstance()->Start(); });
 }
+
+/**
+ * 等待位探针：以 m_co_event 是否占用判定等待登记已完成，作为
+ * 「第二个等待者必然落在判重分支」的阶段证据，不靠时间猜测。
+ */
+struct ProbeWaiter : bbt::coroutine::sync::CoWaiter {
+    bool Busy()
+    {
+        std::lock_guard<std::mutex> lock(m_notify_mutex);
+        return m_co_event != nullptr;
+    }
+};
 } // namespace
 
 using namespace bbt::coroutine;
@@ -263,6 +275,52 @@ BOOST_AUTO_TEST_CASE(t_injection_is_one_shot)
      * 第二次等待正常完成，注入不残留
      */
     BOOST_CHECK_EQUAL(r_ok.load(), 0);
+}
+
+/**
+ * 6. 旧整数接口的等待位互斥：同一 waiter 的等待位被占用时，第二个协程
+ *    立即得到 -1，不抢睡眠位、不吞唤醒；随后 Notify 恰好兑现第一个等待者
+ *    一次。
+ * 抓错：判重分支被移除或收尾无条件清等待位后两个等待者共享同一事件
+ *    （唤醒丢失或恢复两次）、失败的第二等待把占用者踢出。
+ */
+BOOST_AUTO_TEST_CASE(t_legacy_second_wait_rejected_keeps_first)
+{
+    struct CaseState {
+        std::shared_ptr<ProbeWaiter> waiter{std::make_shared<ProbeWaiter>()};
+        std::atomic<int> first_ret{-999};
+        std::atomic<int> second_ret{-99};
+        std::atomic<int> settled{0};
+    };
+
+    auto state = std::make_shared<CaseState>();
+
+    bbtco [state]() {
+        state->first_ret.store(state->waiter->WaitWithTimeout(60000));
+        state->settled.fetch_add(1);
+    };
+
+    /**
+     * 阶段证据：等待位已被第一个等待者占用，第二个必然进入判重分支
+     */
+    BOOST_REQUIRE(WaitUntil([&] { return state->waiter->Busy(); }));
+
+    bbtco [state]() {
+        state->second_ret.store(state->waiter->WaitWithTimeout(50));
+        state->settled.fetch_add(1);
+    };
+    BOOST_REQUIRE(WaitUntil([&] { return state->second_ret.load() != -99; }));
+
+    BOOST_CHECK_EQUAL(state->waiter->Notify(), 0);
+    BOOST_REQUIRE(WaitUntil([&] { return state->settled.load() == 2; }));
+
+    BOOST_CHECK_EQUAL(state->second_ret.load(), -1);
+    BOOST_CHECK_EQUAL(state->first_ret.load(), 0);
+
+    /**
+     * 唤醒只交付一次：重复 Notify 不得再兑现
+     */
+    BOOST_CHECK_EQUAL(state->waiter->Notify(), -1);
 }
 
 BOOST_AUTO_TEST_CASE(t_end)

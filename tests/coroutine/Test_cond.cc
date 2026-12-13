@@ -11,6 +11,7 @@
 
 #include <bbt/core/clock/Clock.hpp>
 #include <bbt/coroutine/detail/CoPollEvent.hpp>
+#include <bbt/coroutine/detail/Coroutine.hpp>
 #define private public
 #define protected public
 #include <bbt/coroutine/sync/CoWaiter.hpp>
@@ -667,6 +668,90 @@ BOOST_AUTO_TEST_CASE(t_notifyall_notifyone_concurrent_no_duplicate)
 
     for (const auto& count : notified)
         BOOST_CHECK_EQUAL(count.load(), 1);
+}
+
+/**
+ * 登记失败不得预入队：CoCond 的入队只发生在挂起回调里。注入一次事件登记
+ * 失败后 Wait 返回 -1，cond 队列必须仍为空（结构断言），随后同一 cond 的
+ * 正常等待被一次 NotifyOne 恰好兑现。
+ * 抓错：入队提前到挂起之前（Notify 摘到未登记 waiter → 丢唤醒）、失败路径
+ *    留下幽灵 waiter（占住队列并吞掉下一次通知）。
+ *
+ * 阶段纪律：快照先落、主线程见到 snapshot_done 才谈通知；通知前再用只读
+ * 观察证明第二次 Wait 已实际入队，且全程只发一次 NotifyOne——不用自旋通知
+ * 试探，避免“先通知后快照”或提前通知 pop 掉无效条目而掩盖被测缺陷。
+ */
+BOOST_AUTO_TEST_CASE(t_regist_fail_not_enqueued_then_reusable)
+{
+    struct CaseState {
+        sync::CoCond::SPtr cond{sync::CoCond::Create()};
+        std::atomic_int fail_ret{-999};
+        std::atomic_int queue_after_fail{-1};
+        std::atomic_int snapshot_done{0};
+        std::atomic_int next_started{0};
+        std::atomic_int notify_ret{-99};
+        std::atomic_int next_ret{-999};
+        std::atomic_int settled{0};
+    };
+
+    auto state = std::make_shared<CaseState>();
+
+    bbtco [state]() {
+        detail::Coroutine::_TestFailNextAwaitRegist();
+        state->fail_ret.store(state->cond->Wait());
+
+        /**
+         * 结构快照先落盘，snapshot_done 在其后置位：主线程只有见到它才可能
+         * 发通知，队列为空这一事实不依赖“先通知再看队列”的自证顺序。
+         */
+        {
+            std::lock_guard<std::mutex> lock(state->cond->m_mutex);
+            state->queue_after_fail.store(static_cast<int>(state->cond->m_waiter_queue.size()));
+        }
+        state->snapshot_done.store(1, std::memory_order_release);
+
+        state->next_started.store(1, std::memory_order_release);
+        state->next_ret.store(state->cond->Wait());
+        state->settled.store(1);
+    };
+
+    /**
+     * 阶段 1：快照已记录（此刻尚未发出任何通知）
+     */
+    WaitCountBounded(state->snapshot_done, 1, 5000);
+    BOOST_REQUIRE_EQUAL(state->snapshot_done.load(), 1);
+    BOOST_REQUIRE_EQUAL(state->queue_after_fail.load(), 0);
+
+    /**
+     * 阶段 2：只读观察，确认第二次 Wait 已实际入队（不消费通知）
+     */
+    auto deadline = bbt::core::clock::nowAfter(bbt::core::clock::milliseconds(5000));
+    bool enqueued = false;
+    while (!bbt::core::clock::is_expired<bbt::core::clock::milliseconds>(deadline)) {
+        if (state->next_started.load(std::memory_order_acquire) != 0) {
+            std::lock_guard<std::mutex> lock(state->cond->m_mutex);
+            enqueued = (state->cond->m_waiter_queue.size() == 1);
+        }
+        if (enqueued)
+            break;
+        std::this_thread::yield();
+    }
+    BOOST_REQUIRE(enqueued);
+
+    /**
+     * 阶段 3：入队成立后只发一次通知，必须恰好兑现该等待者
+     */
+    state->notify_ret.store(state->cond->NotifyOne());
+
+    WaitCountBounded(state->settled, 1, 5000);
+    BOOST_REQUIRE_EQUAL(state->settled.load(), 1);
+
+    /**
+     * 旧整数接口契约：登记失败 -1，不消费后续通知，cond 可复用
+     */
+    BOOST_CHECK_EQUAL(state->fail_ret.load(), -1);
+    BOOST_CHECK_EQUAL(state->notify_ret.load(), 0);
+    BOOST_CHECK_EQUAL(state->next_ret.load(), 0);
 }
 
 BOOST_AUTO_TEST_CASE(t_end) {}

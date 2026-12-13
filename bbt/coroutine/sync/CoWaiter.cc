@@ -62,20 +62,10 @@ int CoWaiter::_WaitCustom(const detail::CoroutineOnYieldCallback& cb)
             });
         }
 
-        std::lock_guard<std::mutex> lock(m_notify_mutex);
-        if (m_co_event == wait_event) {
-            m_co_event = nullptr;
-            m_run_status = COND_FREE;
-        }
+        _FinishWait(coroutine, wait_event, ret, nullptr);
         return ret;
     } catch (...) {
-        coroutine->_SetAwaitEvent(nullptr);
-        wait_event->UnRegist();
-        std::lock_guard<std::mutex> lock(m_notify_mutex);
-        if (m_co_event == wait_event) {
-            m_co_event = nullptr;
-            m_run_status = COND_FREE;
-        }
+        _RollbackWait(coroutine, wait_event);
         throw;
     }
 }
@@ -120,30 +110,11 @@ CoWaiter::_WaitCustom(const WaitOptions& options, const detail::CoroutineOnYield
             return true;
         });
     } catch (...) {
-        coroutine->_SetAwaitEvent(nullptr);
-        wait_event->UnRegist();
-        std::lock_guard<std::mutex> lock(m_notify_mutex);
-        if (m_co_event == wait_event) {
-            m_co_event = nullptr;
-            m_run_status = COND_FREE;
-        }
+        _RollbackWait(coroutine, wait_event);
         throw;
     }
 
-    const int resume_event = yield_ret == 0 ? coroutine->GetLastResumeEvent() : 0;
-    {
-        std::lock_guard<std::mutex> lock(m_notify_mutex);
-        if (m_co_event == wait_event) {
-            m_co_event = nullptr;
-            m_run_status = COND_FREE;
-        }
-        if (value) {
-            if (yield_ret == 0 && (resume_event & POLL_EVENT_CUSTOM))
-                *value = wait_event->GetNotifyValue();
-            else
-                *value = CoEventValue{};
-        }
-    }
+    const int resume_event = _FinishWait(coroutine, wait_event, yield_ret, value);
 
     if (yield_ret != 0)
         return WaitStatus::RuntimeUnavailable;
@@ -152,6 +123,53 @@ CoWaiter::_WaitCustom(const WaitOptions& options, const detail::CoroutineOnYield
     if (resume_event & POLL_EVENT_CUSTOM)
         return WaitStatus::Completed;
     return WaitStatus::Cancelled;
+}
+
+void CoWaiter::_RollbackWait(detail::Coroutine* coroutine, const std::shared_ptr<detail::CoPollEvent>& wait_event)
+{
+    /**
+     * 抛点只可能在真正挂起前：on_registered 未执行，事件仍是 INITED，
+     * UnRegist 只收敛终态并交还底层 Event。协程 await 登记与等待位都
+     * 必须退回未占用，等待者才能复用。
+     */
+    coroutine->_SetAwaitEvent(nullptr);
+    wait_event->UnRegist();
+    std::lock_guard<std::mutex> lock(m_notify_mutex);
+    if (m_co_event == wait_event) {
+        m_co_event = nullptr;
+        m_run_status = COND_FREE;
+    }
+}
+
+int CoWaiter::_FinishWait(
+    detail::Coroutine* coroutine,
+    const std::shared_ptr<detail::CoPollEvent>& wait_event,
+    int yield_ret,
+    CoEventValue* value)
+{
+    /**
+     * 唤醒原因与载荷同锁取出：只有 custom 首胜才交付载荷，定时器/取消
+     * 首胜一律置空，败方 Notify 不覆盖赢家。未真正挂起时掩码是上一次
+     * 等待的旧值，不能参与决议。
+     */
+    const int resume_event = yield_ret == 0 ? coroutine->GetLastResumeEvent() : 0;
+    std::lock_guard<std::mutex> lock(m_notify_mutex);
+    if (m_co_event == wait_event) {
+        m_co_event = nullptr;
+        m_run_status = COND_FREE;
+    }
+
+    /**
+     * 载荷从本轮事件取出（不是共享槽）：上一轮等待的载荷留在上一轮
+     * 事件对象上，不会被本轮等待覆写。
+     */
+    if (value) {
+        if (resume_event & POLL_EVENT_CUSTOM)
+            *value = wait_event->GetNotifyValue();
+        else
+            *value = CoEventValue{};
+    }
+    return resume_event;
 }
 
 int CoWaiter::Wait()
@@ -194,14 +212,7 @@ int CoWaiter::WaitWithTimeout(int ms)
     try {
         ret = coroutine->YieldWithCallback([coroutine]() { return coroutine->_RegistAwaitEvent(); });
     } catch (...) {
-        coroutine->_SetAwaitEvent(nullptr);
-        {
-            std::lock_guard<std::mutex> lock(m_notify_mutex);
-            if (m_co_event == wait_event) {
-                m_co_event = nullptr;
-                m_run_status = COND_FREE;
-            }
-        }
+        _RollbackWait(coroutine, wait_event);
         throw;
     }
 
@@ -211,20 +222,10 @@ int CoWaiter::WaitWithTimeout(int ms)
      * 兼容映射：协程级取消现以独立取消位唤醒，旧超时族入口对取消
      * 仍上报 1，与取消借用超时位时期的可观察行为逐条一致。
      */
-    if (ret == 0 && coroutine->GetLastResumeEvent() & (POLL_EVENT_TIMEOUT | POLL_EVENT_CANCELLED))
+    const int resume_event = _FinishWait(coroutine, wait_event, ret, nullptr);
+    if (ret == 0 && (resume_event & (POLL_EVENT_TIMEOUT | POLL_EVENT_CANCELLED)))
         ret = 1;
 
-    {
-        std::lock_guard<std::mutex> lock(m_notify_mutex);
-
-        /**
-         * 只解绑本次登记：窄接口的终态残留清理可能已把等待位让给后到者
-         */
-        if (m_co_event == wait_event) {
-            m_co_event = nullptr;
-            m_run_status = COND_FREE;
-        }
-    }
     return ret;
 }
 
@@ -263,34 +264,17 @@ int CoWaiter::WaitWithTimeoutAndCallback(int ms, const detail::CoroutineOnYieldC
             return true;
         });
     } catch (...) {
-        coroutine->_SetAwaitEvent(nullptr);
-        {
-            std::lock_guard<std::mutex> lock(m_notify_mutex);
-            if (m_co_event == wait_event) {
-                m_co_event = nullptr;
-                m_run_status = COND_FREE;
-            }
-        }
+        _RollbackWait(coroutine, wait_event);
         throw;
     }
 
     /**
      * 同 WaitWithTimeout：取消位并入超时族返回值，保证旧行为不变
      */
-    if (ret == 0 && coroutine->GetLastResumeEvent() & (POLL_EVENT_TIMEOUT | POLL_EVENT_CANCELLED))
+    const int resume_event = _FinishWait(coroutine, wait_event, ret, nullptr);
+    if (ret == 0 && (resume_event & (POLL_EVENT_TIMEOUT | POLL_EVENT_CANCELLED)))
         ret = 1;
 
-    {
-        std::lock_guard<std::mutex> lock(m_notify_mutex);
-
-        /**
-         * 只解绑本次登记：窄接口的终态残留清理可能已把等待位让给后到者
-         */
-        if (m_co_event == wait_event) {
-            m_co_event = nullptr;
-            m_run_status = COND_FREE;
-        }
-    }
     return ret;
 }
 
@@ -396,14 +380,7 @@ WaitStatus CoWaiter::WaitWithCallback(
             return true;
         });
     } catch (...) {
-        coroutine->_SetAwaitEvent(nullptr);
-        {
-            std::lock_guard<std::mutex> lock(m_notify_mutex);
-            if (m_co_event == wait_event) {
-                m_co_event = nullptr;
-                m_run_status = COND_FREE;
-            }
-        }
+        _RollbackWait(coroutine, wait_event);
         throw;
     }
 
@@ -412,36 +389,7 @@ WaitStatus CoWaiter::WaitWithCallback(
      * flags 被锁存并交付（PENDING 提前触发同样经掩码兑现），恢复后不按
      * 优先级重判第二遍。
      */
-    const int resume_event = (yield_ret == 0) ? coroutine->GetLastResumeEvent() : 0;
-
-    {
-        std::lock_guard<std::mutex> lock(m_notify_mutex);
-
-        /**
-         * 只解绑本次登记：本事件若在恢复前已被判为终态残留清出，等待位
-         * 可能已被后到等待者占用；无条件清空会抹掉后者的登记并造成丢唤醒。
-         */
-        if (m_co_event == wait_event) {
-            m_co_event = nullptr;
-            m_run_status = COND_FREE;
-        }
-
-        /**
-         * 载荷与首胜原因同锁取出：只有 custom 首胜才交付载荷，定时器/取消
-         * 首胜一律置空，败方 Notify 也不覆盖赢家（Notify 侧同锁只落首胜值）
-         */
-
-        /**
-         * 载荷从本轮事件取出（不是共享槽）：上一轮等待的载荷留在上一轮
-         * 事件对象上，不会被本轮等待覆写。
-         */
-        if (value) {
-            if (yield_ret == 0 && (resume_event & POLL_EVENT_CUSTOM))
-                *value = wait_event->GetNotifyValue();
-            else
-                *value = CoEventValue{};
-        }
-    }
+    const int resume_event = _FinishWait(coroutine, wait_event, yield_ret, value);
 
     /**
      * 事件登记失败即未真正挂起，唤醒掩码仍是上一次等待的旧值，不能参与决议
@@ -598,37 +546,11 @@ CombinedWaitStatus CoWaiter::Wait(
             return true;
         });
     } catch (...) {
-        coroutine->_SetAwaitEvent(nullptr);
-        {
-            std::lock_guard<std::mutex> lock(m_notify_mutex);
-            if (m_co_event == wait_event) {
-                m_co_event = nullptr;
-                m_run_status = COND_FREE;
-            }
-        }
+        _RollbackWait(coroutine, wait_event);
         throw;
     }
 
-    const int resume_event = (yield_ret == 0) ? coroutine->GetLastResumeEvent() : 0;
-
-    {
-        std::lock_guard<std::mutex> lock(m_notify_mutex);
-        if (m_co_event == wait_event) {
-            m_co_event = nullptr;
-            m_run_status = COND_FREE;
-        }
-
-        /**
-         * 载荷从本轮事件取出（不是共享槽）：上一轮等待的载荷留在上一轮
-         * 事件对象上，不会被本轮等待覆写。
-         */
-        if (value) {
-            if (yield_ret == 0 && (resume_event & POLL_EVENT_CUSTOM))
-                *value = wait_event->GetNotifyValue();
-            else
-                *value = CoEventValue{};
-        }
-    }
+    const int resume_event = _FinishWait(coroutine, wait_event, yield_ret, value);
 
     if (yield_ret != 0)
         return CombinedWaitStatus::RuntimeUnavailable;
