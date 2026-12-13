@@ -497,7 +497,12 @@ void Processer::_Run()
 
             m_running_coroutine_begin.exchange(bbt::core::clock::gettime_mono<bbt::core::clock::us>());
 
-            if (g_bbt_coroutine_config->RuntimeSnapshot().worker_stall_warn_ms > 0) {
+            /**
+             * 配置在 Start 前冻结、运行期只读：Resume 两侧共用同一次求值，保证 set/clear
+             * 成对，也少一次跨 TU 的快照读取。
+             */
+            const bool stall_warn = g_bbt_coroutine_config->RuntimeSnapshot().worker_stall_warn_ms > 0;
+            if (stall_warn) {
                 std::lock_guard<std::mutex> lock(m_exec_mutex);
                 m_exec_co_id = m_running_coroutine->GetId();
                 m_exec_begin_us = m_running_coroutine_begin.load(std::memory_order_relaxed);
@@ -516,7 +521,7 @@ void Processer::_Run()
                 BusyScope busy_scope(m_busy);
                 m_running_coroutine->Resume();
             }
-            if (g_bbt_coroutine_config->RuntimeSnapshot().worker_stall_warn_ms > 0) {
+            if (stall_warn) {
                 std::lock_guard<std::mutex> lock(m_exec_mutex);
                 m_executing = false;
             }
@@ -737,9 +742,8 @@ size_t Processer::Steal(Processer::SPtr thief)
     /**
      * 计算下需要偷多少个
      */
-    expect_size = g_bbt_coroutine_config->RuntimeSnapshot().processer_steal_once_min_task_num > size / 2
-                      ? g_bbt_coroutine_config->RuntimeSnapshot().processer_steal_once_min_task_num
-                      : size / 2;
+    const size_t min_steal_num = g_bbt_coroutine_config->RuntimeSnapshot().processer_steal_once_min_task_num;
+    expect_size = min_steal_num > size / 2 ? min_steal_num : size / 2;
 
     while (steal_num < expect_size) {
         auto* entity = m_coroutine_queue.Take();
