@@ -3,6 +3,30 @@
 
 namespace bbt::coroutine::sync {
 
+namespace {
+
+/**
+ * 四条等待路径共用的入队与失败回滚：等待准备抛错时，本 waiter 必在队尾
+ * （调用方仍持有 m_mutex，期间无人出队或入队），只把该槽位置空为
+ * tombstone，不弹出——直接 pop 会误删队首的健康等待者。队列选择与等待
+ * 入口留在调用点，写者优先仍由 _NotifyOne/_NotifyAll 的消费顺序维持。
+ */
+template <typename WaitFn> int WaitOnQueue(std::queue<std::shared_ptr<CoWaiter>>& waiters, WaitFn&& wait)
+{
+    auto waiter = CoWaiter::Create();
+    waiters.push(waiter);
+
+    try {
+        return wait(waiter);
+    } catch (...) {
+        if (!waiters.empty() && waiters.back() == waiter)
+            waiters.back().reset();
+        throw;
+    }
+}
+
+} // namespace
+
 CoRWMutex::SPtr CoRWMutex::Create()
 {
     return std::make_shared<CoRWMutex>(PrivateTag{});
@@ -429,72 +453,41 @@ int CoRWMutex::_NotifyAll(bool reader)
 
 int CoRWMutex::_WaitRLock(detail::CoroutineOnYieldCallback&& cb)
 {
-    auto waiter = CoWaiter::Create();
-    m_wait_readlock_queue.push(waiter);
-
-    /**
-     * writer 优先在 _NotifyOne/_NotifyAll 的消费顺序里维持，
-     * 不在持锁路径反复扫描队列；装配失败回滚以 tombstone 表达。
-     */
-    try {
-        return waiter->WaitWithCallback(std::forward<detail::CoroutineOnYieldCallback>(cb));
-    } catch (...) {
-        if (!m_wait_readlock_queue.empty() && m_wait_readlock_queue.back() == waiter)
-            m_wait_readlock_queue.back().reset();
-        throw;
-    }
+    return WaitOnQueue(
+        m_wait_readlock_queue, [&cb](const CoWaiter::SPtr& waiter) { return waiter->WaitWithCallback(cb); });
 }
 
 int CoRWMutex::_WaitWLock(detail::CoroutineOnYieldCallback&& cb)
 {
-    auto waiter = CoWaiter::Create();
-    m_wait_writelock_queue.push(waiter);
-    try {
-        return waiter->WaitWithCallback(std::forward<detail::CoroutineOnYieldCallback>(cb));
-    } catch (...) {
-        if (!m_wait_writelock_queue.empty() && m_wait_writelock_queue.back() == waiter)
-            m_wait_writelock_queue.back().reset();
-        throw;
-    }
+    return WaitOnQueue(
+        m_wait_writelock_queue, [&cb](const CoWaiter::SPtr& waiter) { return waiter->WaitWithCallback(cb); });
 }
 
 int CoRWMutex::_WaitRLockWithTimeout(int ms, detail::CoroutineOnYieldCallback&& cb)
 {
-
     /**
      * 负期限的定时事件无法建立（RegistCustom→InitFdEvent 拒收），
      * 入队等待会永久悬挂且无唤醒源；按无效期限立即报错。
      */
     if (ms < 0)
         return -1;
-    auto waiter = CoWaiter::Create();
-    m_wait_readlock_queue.push(waiter);
-    try {
-        return waiter->WaitWithTimeoutAndCallback(ms, std::forward<detail::CoroutineOnYieldCallback>(cb));
-    } catch (...) {
-        if (!m_wait_readlock_queue.empty() && m_wait_readlock_queue.back() == waiter)
-            m_wait_readlock_queue.back().reset();
-        throw;
-    }
+
+    return WaitOnQueue(m_wait_readlock_queue, [&cb, ms](const CoWaiter::SPtr& waiter) {
+        return waiter->WaitWithTimeoutAndCallback(ms, cb);
+    });
 }
 
 int CoRWMutex::_WaitWLockWithTimeout(int ms, detail::CoroutineOnYieldCallback&& cb)
 {
-
     /**
      * 同 _WaitRLockWithTimeout：负期限等待无唤醒源。
      */
     if (ms < 0)
         return -1;
-    auto waiter = CoWaiter::Create();
-    m_wait_writelock_queue.push(waiter);
-    try {
-        return waiter->WaitWithTimeoutAndCallback(ms, std::forward<detail::CoroutineOnYieldCallback>(cb));
-    } catch (...) {
-        if (!m_wait_writelock_queue.empty() && m_wait_writelock_queue.back() == waiter)
-            m_wait_writelock_queue.back().reset();
-        throw;
-    }
+
+    return WaitOnQueue(m_wait_writelock_queue, [&cb, ms](const CoWaiter::SPtr& waiter) {
+        return waiter->WaitWithTimeoutAndCallback(ms, cb);
+    });
 }
 
 void CoRWMutex::_OnWriterQueued() noexcept
