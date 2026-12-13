@@ -66,6 +66,11 @@ protected:
     int _WaitUnLockUnitlTimeout(int timeout, const detail::CoroutineOnYieldCallback& cb);
     int _WaitUnLock(const detail::CoroutineOnYieldCallback& cb);
 
+    /**
+     * @brief 无限与定时等待共用的登记、挂起与失败回滚；timeout < 0 表示不建定时器。
+     */
+    int _WaitUnLockImpl(detail::Coroutine::Ptr coroutine, int timeout, const detail::CoroutineOnYieldCallback& cb);
+
     void _NotifyOne();
 
     void _SysLock();
