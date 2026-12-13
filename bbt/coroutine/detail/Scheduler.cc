@@ -98,6 +98,25 @@ void Scheduler::_PublishInitialized()
     m_initialized.store(true, std::memory_order_release);
 }
 
+namespace {
+
+/**
+ * 首投共同成功规则：准入判定与所有权移交同处调用方给定的队列锁内；返回接纳该
+ * 协程的 worker 强引用，返回空表示未接纳、协程仍归调用方的 unique_ptr。放权后
+ * 调用方不得再读协程，_WakeDriver 一律在锁外。
+ */
+template <typename Admit>
+Processer::SPtr AdmitFirstSubmit(std::mutex& mutex, std::unique_ptr<Coroutine>& coroutine, Admit&& admit)
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    Processer::SPtr admitted = admit(coroutine.get());
+    if (admitted != nullptr)
+        coroutine.release();
+    return admitted;
+}
+
+} // namespace
+
 void Scheduler::RegistCoroutineTask(const CoroutineCallback& handle, const char* desc)
 {
 
@@ -122,21 +141,14 @@ void Scheduler::RegistCoroutineTask(
      */
     auto lease = g_bbt_stackpoll->Acquire(request, wait);
     std::unique_ptr<Coroutine> coroutine(Coroutine::Create(std::move(lease), handle, desc));
-    Processer::SPtr proc;
-    {
-        std::lock_guard<std::mutex> lock(m_global_queue_mutex);
+    Processer::SPtr proc = AdmitFirstSubmit(m_global_queue_mutex, coroutine, [&](Coroutine::Ptr co) {
 #ifdef BBT_COROUTINE_STACK_TESTING
-        if (!s_test_fail_submit.exchange(false))
+        if (s_test_fail_submit.exchange(false))
+            return Processer::SPtr{};
 #endif
-            proc = _LoadBlance2Proc(CO_PRIORITY_NORMAL, coroutine.get());
-        if (proc)
-
-            /**
-             * worker 可立即完成；交接后不再读 coroutine。
-             */
-            coroutine.release();
-    }
-    if (!proc)
+        return _LoadBlance2Proc(CO_PRIORITY_NORMAL, co);
+    });
+    if (proc == nullptr)
         throw std::runtime_error("scheduler rejected coroutine task");
     proc->_WakeDriver();
 #ifdef BBT_COROUTINE_PROFILE
@@ -168,29 +180,23 @@ void Scheduler::RegistCoroutineTaskOn(
      * 目标必须来自已登记 worker 表；GetLocalProcesser 惰性创建的未登记
      * P（如主线程）不在表内，直接拒绝，不做静默回退。
      */
-    Processer::SPtr proc = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(m_processer_map_mutex);
-        auto it = m_processer_map.find(target);
-        if (it != m_processer_map.end())
-            proc = it->second;
-    }
+    Processer::SPtr proc = _FindActiveProcesser(target);
     if (proc == nullptr)
         throw std::invalid_argument{"Scheduler::RegistCoroutineTaskOn: invalid target processer"};
 
     std::unique_ptr<Coroutine> coroutine(
         Coroutine::Create(stack_size, handle, g_bbt_coroutine_config->RuntimeSnapshot().stack_protect, desc));
-    bool admitted = false;
-    {
-        std::lock_guard<std::mutex> lock(m_global_queue_mutex);
-        admitted = proc->AddCoroutineTask(CO_PRIORITY_NORMAL, coroutine.get());
-        if (admitted)
-            coroutine.release();
-    }
-    if (!admitted)
+    /**
+     * 成功即把此后不再使用的 proc 移入返回值，省去一次引用计数；失败不移动，
+     * proc 仍持有目标。锁外 Wake 的强引用由 admitted 持有。
+     */
+    const Processer::SPtr admitted = AdmitFirstSubmit(m_global_queue_mutex, coroutine, [&](Coroutine::Ptr co) {
+        return proc->AddCoroutineTask(CO_PRIORITY_NORMAL, co) ? std::move(proc) : nullptr;
+    });
+    if (admitted == nullptr)
         throw std::invalid_argument{"Scheduler::RegistCoroutineTaskOn: target processer is retiring"};
 
-    proc->_WakeDriver();
+    admitted->_WakeDriver();
 #ifdef BBT_COROUTINE_PROFILE
     g_bbt_profiler->OnEvent_RegistCoroutine();
 #endif

@@ -63,6 +63,14 @@ protected:
     int _NotifyOne();
 
 private:
+    /**
+     * @brief 生成挂起成功后的入队回调；Wait 与 WaitFor 共用这一条入队路径。
+     *
+     * 回调只在真正挂起、事件登记成功后执行，Notify 不会摘到尚未登记的
+     * waiter；捕获 shared_ptr 让 waiter 在队列中保活。
+     */
+    detail::CoroutineOnYieldCallback _MakeEnqueueCallback(const CoWaiter::SPtr& waiter);
+
     void _SysLock() { m_mutex.lock(); }
 
     void _SysUnLock() { m_mutex.unlock(); }

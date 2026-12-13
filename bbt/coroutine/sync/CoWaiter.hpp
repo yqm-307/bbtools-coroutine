@@ -171,6 +171,28 @@ protected:
     int _WaitCustom(const detail::CoroutineOnYieldCallback& cb);
     WaitStatus _WaitCustom(const WaitOptions& options, const detail::CoroutineOnYieldCallback& cb, CoEventValue* value);
 
+    /**
+     * @brief 挂起装配失败后的统一回滚：清协程 await 登记、撤销本次事件、释放等待位。
+     *
+     * 只用于 YieldWithCallback 未返回就抛出（on_registered 未执行、事件未注册）
+     * 的路径；调用方负责原样重抛。
+     */
+    void _RollbackWait(detail::Coroutine* coroutine, const std::shared_ptr<detail::CoPollEvent>& wait_event);
+
+    /**
+     * @brief 等待返回后的统一收尾：释放等待位并按首胜原因导出载荷。
+     *
+     * 只有等待位仍归本次事件时才清空——终态残留清理可能已把它让给后到者。
+     * @param yield_ret YieldWithCallback 返回值；非 0 表示未真正挂起，唤醒掩码不可用
+     * @param value 载荷输出，可空
+     * @return 归一化唤醒原因掩码；未真正挂起时为 0
+     */
+    int _FinishWait(
+        detail::Coroutine* coroutine,
+        const std::shared_ptr<detail::CoPollEvent>& wait_event,
+        int yield_ret,
+        CoEventValue* value);
+
     std::mutex m_notify_mutex;
     std::shared_ptr<detail::CoPollEvent> m_co_event{nullptr};
     volatile CoCondStatus m_run_status{COND_DEFAULT};

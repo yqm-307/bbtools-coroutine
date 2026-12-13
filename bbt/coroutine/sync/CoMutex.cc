@@ -155,39 +155,35 @@ void CoMutex::_SysUnLock()
     m_mutex.unlock();
 }
 
-int CoMutex::_WaitUnLockUnitlTimeout(int timeout, const detail::CoroutineOnYieldCallback& cb)
+int CoMutex::_WaitUnLockImpl(detail::Coroutine::Ptr coroutine, int timeout, const detail::CoroutineOnYieldCallback& cb)
 {
-    auto* coroutine = CurrentCoroutine(g_bbt_tls_processer);
-    AssertWithInfo(coroutine != nullptr, "current coroutine is nullptr!");
-
     /**
-     * 进入本函数时调用方仍持有 m_mutex，挂起回调（内含
-     * _SysUnLock）负责在协程挂起后释放。等待准备阶段的一次分配失败
-     * （RegistCustom 的 CoPollEvent 构造、队列 push、回调装配）会把异常
-     * 抛出本函数——此时回调未执行、锁仍持有，catch 必须释放后重抛；
-     * cb_ran 严格区分回调是否已执行过解锁，异常路径不得双解锁。
-     * 清理本协程的 await 登记，避免已入队的死事件占用下一次等待。
+     * 进入时调用方仍持有 m_mutex，挂起回调（内含 _SysUnLock）负责在协程
+     * 挂起后释放。等待准备阶段的一次分配失败（RegistCustom 的 CoPollEvent
+     * 构造、队列 push、回调装配）会把异常抛出本函数——此时回调未执行、锁
+     * 仍持有，catch 必须释放后重抛；cb_ran 严格区分回调是否已执行过解锁，
+     * 异常路径不得双解锁。本协程的 await 登记清空，已入队的死事件置空为
+     * tombstone，由 _NotifyOne 跳过，避免占用下一次等待。
      */
     bool cb_ran = false;
-    int ret = 0;
     std::shared_ptr<detail::CoPollEvent> event;
     try {
-        event = coroutine->RegistCustom(detail::POLL_EVENT_CUSTOM_COMUTEX, timeout);
+        event = timeout >= 0 ? coroutine->RegistCustom(detail::POLL_EVENT_CUSTOM_COMUTEX, timeout)
+                             : coroutine->RegistCustom(detail::POLL_EVENT_CUSTOM_COMUTEX);
         if (event == nullptr)
             return -1;
 
         /**
-         * 事件入队前须保证唤醒可达——TryLock(-1) 语义是"等待至获锁或出错"，
-         * 负 timeout 经 RegistCustom→InitFdEvent 拒收后若仍入队等待，协程将
-         * 永久悬挂（无定时器），等价于无唤醒源的冻结；按无效期限立即报错。
-         * 此时 await 登记已落在协程上，先清账再返回，避免下一次等待被拒。
+         * 定时器建立失败会以负期限回传，等待无唤醒源；此时 await 登记已
+         * 落在协程上，先清账再返回，避免下一次等待被拒。
          */
-        if (event->GetTimeout() < 0) {
+        if (timeout >= 0 && event->GetTimeout() < 0) {
             coroutine->_SetAwaitEvent(nullptr);
             return -1;
         }
+
         m_wait_event_queue.push(event);
-        ret = coroutine->YieldWithCallback([coroutine, cb, &cb_ran]() {
+        return coroutine->YieldWithCallback([coroutine, cb, &cb_ran]() {
             if (!coroutine->_RegistAwaitEvent())
                 return false;
 
@@ -199,15 +195,6 @@ int CoMutex::_WaitUnLockUnitlTimeout(int timeout, const detail::CoroutineOnYield
             return cb();
         });
     } catch (...) {
-
-        /**
-         * callback 装配或 Context 存储分配失败时协程未挂起、
-         * 事件从未注册。std::queue 无 pop_back——只清本事件自身槽位为
-         * tombstone（不移动其它节点），_NotifyOne 消费时跳过 nullptr。
-         * 直接 pop() 会误删队首的健康等待者；该事件此刻必在队尾（本
-         * 临界区内只有本线程入队、协程未挂起无人出队），保守起见仅在
-         * 确证仍是本次节点时置空。
-         */
         if (!cb_ran) {
             coroutine->_SetAwaitEvent(nullptr);
             if (event != nullptr && !m_wait_event_queue.empty() && m_wait_event_queue.back() == event)
@@ -216,16 +203,26 @@ int CoMutex::_WaitUnLockUnitlTimeout(int timeout, const detail::CoroutineOnYield
         }
         throw;
     }
+}
+
+int CoMutex::_WaitUnLockUnitlTimeout(int timeout, const detail::CoroutineOnYieldCallback& cb)
+{
+    auto* coroutine = CurrentCoroutine(g_bbt_tls_processer);
+    AssertWithInfo(coroutine != nullptr, "current coroutine is nullptr!");
 
     /**
-     * 登记失败（ret != 0）时本协程未真正挂起，唤醒掩码仍是上一次
-     * 等待的旧值，不得参与超时/取消映射——否则失败会被误报为超时 1。
+     * 负期限没有可建立的定时器，入队等待将永久悬挂；按无效期限立即失败。
+     */
+    if (timeout < 0)
+        return -1;
+
+    int ret = _WaitUnLockImpl(coroutine, timeout, cb);
+
+    /**
+     * 登记失败（ret != 0）时本协程未真正挂起，唤醒掩码仍是上一次等待的
+     * 旧值，不得参与超时/取消映射——否则失败会被误报为超时 1。
      * 兼容映射：协程级取消现以独立取消位唤醒（原借用超时位），
      * 本处把取消仍按超时上报 1，保持 TryLock(ms) 既有可观察行为不变。
-     */
-
-    /**
-     * timeout
      */
     if (ret == 0 && coroutine->GetLastResumeEvent() & (detail::POLL_EVENT_TIMEOUT | detail::POLL_EVENT_CANCELLED))
         return 1;
@@ -238,41 +235,7 @@ int CoMutex::_WaitUnLock(const detail::CoroutineOnYieldCallback& cb)
     auto* coroutine = CurrentCoroutine(g_bbt_tls_processer);
     AssertWithInfo(coroutine != nullptr, "current coroutine is nullptr!");
 
-    /**
-     * 与 _WaitUnLockUnitlTimeout 同一异常协议——等待准备的
-     * 分配失败抛出时回调未执行、锁仍在手，释放后重抛并清 await 登记。
-     */
-    bool cb_ran = false;
-    std::shared_ptr<detail::CoPollEvent> event;
-    try {
-        event = coroutine->RegistCustom(detail::POLL_EVENT_CUSTOM_COMUTEX);
-        if (event == nullptr)
-            return -1;
-        m_wait_event_queue.push(event);
-        return coroutine->YieldWithCallback([coroutine, cb, &cb_ran]() {
-            if (!coroutine->_RegistAwaitEvent())
-                return false;
-
-            /**
-             * 同上：cb 一旦执行即已解锁，先于其返回值置位。
-             */
-            cb_ran = true;
-            return cb();
-        });
-    } catch (...) {
-
-        /**
-         * 同 _WaitUnLockUnitlTimeout——未挂起的 stale 事件
-         * 置 tombstone 由 _NotifyOne 跳过；pop() 会误删队首健康节点。
-         */
-        if (!cb_ran) {
-            coroutine->_SetAwaitEvent(nullptr);
-            if (event != nullptr && !m_wait_event_queue.empty() && m_wait_event_queue.back() == event)
-                m_wait_event_queue.back().reset();
-            _SysUnLock();
-        }
-        throw;
-    }
+    return _WaitUnLockImpl(coroutine, -1, cb);
 }
 
 void CoMutex::_NotifyOne()

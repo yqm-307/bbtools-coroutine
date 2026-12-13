@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-14",
+  "commit": "07a84433947c22b60ac179fef52ea59d7596bef5",
+  "base": "f1ff9dd91e83786b3e8eaa20f97af54270debb5f",
+  "result": "pass",
+  "reviewer": "reviewer（按模块独立审查与增量复核，汇总记录）",
+  "summary": "同步原语、首投所有权和冻结配置读取的结构与正确性审查通过；测试完成判据修正后定向复核通过，指南修订已复核。未包含 Chan 实验。此票不代表性能验收通过：联合短测有 6 个同版场景不稳、5 个新旧 P99 告警，保留风险进入 PR。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "独立分项审查覆盖等待失败回滚、首胜与载荷、首投接纳及拒绝、退役、窃取、测试竞态和性能指南。调度测试以原子完成谓词替代三处可能虚假唤醒的判断。合计 44 项功能回归通过。",
+      "evidence": {
+        "reviewer": "reviewer（AB、tests-G、deleg_fd211182/task-0、deleg_fb52b67b、deleg_07d4ecd5、deleg_43d4338f）",
+        "scope": "f1ff9dd91e83786b3e8eaa20f97af54270debb5f..07a84433947c22b60ac179fef52ea59d7596bef5 六笔提交全部 14 个文件；核对已审冻结差异：sync 488ab314、detail a9cdd08c、等待测试 41cfd5f2、调度测试修订 1eda3132、指南含第 168 行定向复核 299e03bc。组合差异 SHA256 91f9cd107f9a7d2a890797ff11783f6f9276f9b15a50ca405fcd04e13a666819。"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      {"rule_id":"wait-mask","priority":"P3","path":"bbt/coroutine/sync/CoWaiter.cc","line":151,"summary":"注释所述同锁范围不够精确：恢复掩码在锁外读取，载荷在锁内结算。"},
+      {"rule_id":"test-runtime","priority":"P3","path":"tests/coroutine/Test_cond.cc","line":673,"summary":"新增测试沿用同进程初始化及一次性失败注入，应按测试程序运行，单独过滤用例不保证初始化。"},
+      {"rule_id":"perf-comparison","priority":"P3","path":"docs/guides/performance.md","line":188,"summary":"相邻对照差异支持对照选择影响结论，不独立证明同样本方向反转。"}
+    ]
+  }
+}

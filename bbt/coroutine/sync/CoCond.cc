@@ -20,34 +20,30 @@ CoCond::~CoCond()
     _SysUnLock();
 }
 
-int CoCond::Wait()
+detail::CoroutineOnYieldCallback CoCond::_MakeEnqueueCallback(const CoWaiter::SPtr& waiter)
 {
-    auto waiter = CoWaiter::Create();
-
     /**
-     * 入队放在挂起回调里：回调只在挂起成功后执行，Notify 不会 pop 到未登记的 waiter（那会返回 -1 丢唤醒）。
+     * 入队放在挂起回调里：回调只在挂起成功后执行，Notify 不会 pop 到
+     * 未登记的 waiter（那会返回 -1 丢唤醒）。
      */
-    return waiter->WaitWithCallback([waiter, this]() {
+    return [waiter, this]() {
         _SysLock();
         m_waiter_queue.push(waiter);
         _SysUnLock();
         return true;
-    });
+    };
+}
+
+int CoCond::Wait()
+{
+    auto waiter = CoWaiter::Create();
+    return waiter->WaitWithCallback(_MakeEnqueueCallback(waiter));
 }
 
 int CoCond::WaitFor(int ms)
 {
     auto waiter = CoWaiter::Create();
-
-    /**
-     * 同 Wait：入队放在挂起回调里，避免 Notify 命中尚未登记的 waiter。
-     */
-    return waiter->WaitWithTimeoutAndCallback(ms, [waiter, this]() {
-        _SysLock();
-        m_waiter_queue.push(waiter);
-        _SysUnLock();
-        return true;
-    });
+    return waiter->WaitWithTimeoutAndCallback(ms, _MakeEnqueueCallback(waiter));
 }
 
 void CoCond::NotifyAll()

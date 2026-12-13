@@ -20,6 +20,7 @@
 #include <boost/test/included/unit_test.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -1808,6 +1809,8 @@ void CaseReentrancy()
     auto stB = std::make_shared<FakeState>();
     static thread_local bool notifying_this_activation = false;
     std::atomic<int> activation_a{0}, activation_b{0};
+    auto submit_hits = std::make_shared<std::array<std::atomic_int, 2>>();
+    auto submit_ran_in_wake = std::make_shared<std::atomic_bool>(false);
     std::atomic<ProcesserId> registered_pid{0}, chan_pid{0};
     std::atomic_bool committed{false}, chan_committed{false};
     auto after_commit = [&] {
@@ -1826,7 +1829,7 @@ void CaseReentrancy()
      * caller 线程在本次触发窗口内的 Wake，不把无关唤醒计入。
      */
     auto make_on_wake = [&](std::atomic<int>& activation) {
-        return [&, waiter, chan, stage, reenter_ok, once, notify_reenter, chan_size] {
+        return [&, waiter, chan, stage, reenter_ok, once, notify_reenter, chan_size, submit_hits, submit_ran_in_wake] {
             if (notifying_this_activation)
                 ++activation;
             switch (stage->load(std::memory_order_acquire)) {
@@ -1863,6 +1866,13 @@ void CaseReentrancy()
              */
             case 3:
                 *chan_size = chan->size();
+                break;
+            case 4:
+            case 5:
+                if (notifying_this_activation) {
+                    const auto index = stage->load() - 4;
+                    *submit_ran_in_wake = WaitUntil([&] { return (*submit_hits)[index].load() == 1; });
+                }
                 break;
             default:
                 break;
@@ -1929,13 +1939,13 @@ void CaseReentrancy()
      * (c) Chan 链：真实读者挂起后 TryWrite 的配对唤醒只定向通知读者提交
      * 目标一次，peer 零次；Wake 内 chan.size() 证明外层 OS 锁已释放。
      */
-    bbt::core::thread::CountDownLatch read_done{1};
-    Post(sche, [&, chan] {
+    auto read_done = std::make_shared<std::atomic_bool>(false);
+    Post(sche, [&chan_pid, chan, chan_park, read_done] {
         chan_pid = Processer::TryGetLocalProcesser()->GetId();
         chan_park->reader.store(g_bbt_tls_coroutine_co);
         int v = 0;
         chan->Read(v);
-        read_done.Down();
+        read_done->store(true);
     });
     PD_REQUIRE(WaitUntil([&] { return chan_committed.load(); }));
     stage->store(3, std::memory_order_release);
@@ -1953,7 +1963,7 @@ void CaseReentrancy()
     notifying_this_activation = true;
     BOOST_TEST(chan->TryWrite(1) == 0);
     notifying_this_activation = false;
-    BOOST_TEST(LatchWait(read_done));
+    PD_REQUIRE(WaitUntil([&] { return read_done->load(); }));
     BOOST_TEST(chan_activation_target.load() == 1);
     BOOST_TEST(chan_activation_peer.load() == 0);
     BOOST_TEST(chan_target_wakes.load() == chan_target_before + 1);
@@ -1963,13 +1973,29 @@ void CaseReentrancy()
      * 0或1取决于reader进度
      */
     BOOST_TEST(WaitUntil([&] { return chan_size->load() <= 1u; }));
+    /** 仅测试夹具暂扣投递线程的 Wake：已接纳任务须能在首投 API 返回前执行。 */
+    for (int i = 0; i < 2; ++i) {
+        auto task = [submit_hits, i] {
+            ++(*submit_hits)[i];
+        };
+        *submit_ran_in_wake = false;
+        stage->store(4 + i, std::memory_order_release);
+        notifying_this_activation = true;
+        if (i == 0)
+            Post(sche, task);
+        else
+            PostOn(sche, pid0, task);
+        notifying_this_activation = false;
+        PD_REQUIRE(submit_ran_in_wake->load());
+        BOOST_TEST((*submit_hits)[i].load() == 1);
+    }
     stage->store(0, std::memory_order_release);
 
     /**
      * 解绑后才销毁场景对象（栈变量此刻仍活着，双重保险）
      */
-    BOOST_TEST(sche.UnregisterProcesserDriver(tokA) == ProcesserDriverStatus::Ok);
-    BOOST_TEST(sche.UnregisterProcesserDriver(tokB) == ProcesserDriverStatus::Ok);
+    PD_REQUIRE(sche.UnregisterProcesserDriver(tokA) == ProcesserDriverStatus::Ok);
+    PD_REQUIRE(sche.UnregisterProcesserDriver(tokB) == ProcesserDriverStatus::Ok);
 }
 
 /**
@@ -1979,12 +2005,66 @@ void CaseReentrancy()
  * other 取走。该场景承接跨 worker 恢复覆盖，并在迁移后校验运行时 TLS 指针/ID/
  * 状态与 wait 结果。
  */
+struct StealAccess : Processer {
+    static auto Take() { return &StealAccess::Steal; }
+};
+
+void CheckStealBatch(Scheduler& sche, ProcesserId target, ProcesserId other)
+{
+    struct FenceState {
+        Gate gate;
+        std::weak_ptr<Processer> worker;
+    };
+
+    auto victim = std::make_shared<FenceState>();
+    auto thief = std::make_shared<FenceState>();
+    auto fence = [&](ProcesserId pid, const std::shared_ptr<FenceState>& state) {
+        auto st = std::make_shared<FakeState>();
+        st->on_before = st->on_after = [state] {
+            state->worker = Processer::TryGetLocalProcesser();
+        };
+        st->tick_gate = &state->gate;
+        st->arm_gates = true;
+        ProcesserDriverToken token{};
+        PD_REQUIRE(Register(sche, pid, std::make_shared<FakeDriver>(st), token) == ProcesserDriverStatus::Ok);
+        PD_REQUIRE(state->gate.WaitEntered());
+        return token;
+    };
+    const auto victim_token = fence(target, victim);
+    const auto thief_token = fence(other, thief);
+    const auto victim_proc = victim->worker.lock();
+    const auto thief_proc = thief->worker.lock();
+    PD_REQUIRE(victim_proc && thief_proc);
+    PD_REQUIRE(victim_proc->GetId() == target && thief_proc->GetId() == other);
+
+    auto done = std::make_shared<std::atomic_int>(0);
+    const auto post = [&](int count) {
+        for (int i = 0; i < count; ++i)
+            PostOn(sche, target, [done] { ++*done; });
+    };
+    post(12);
+    /** WaitEntered 已确认两端停在 Tick；这里仅等固定池时限，不用延时证明进入。 */
+    const auto eligible_at =
+        std::chrono::steady_clock::now()
+        + std::chrono::milliseconds(g_bbt_coroutine_config->RuntimeSnapshot().processer_worksteal_timeout_ms);
+    PD_REQUIRE(WaitUntil([&] { return std::chrono::steady_clock::now() >= eligible_at; }));
+    BOOST_TEST((victim_proc.get()->*StealAccess::Take())(thief_proc) == 8u);
+    post(18);
+    BOOST_TEST((victim_proc.get()->*StealAccess::Take())(thief_proc) == 11u);
+    victim->gate.Open();
+    thief->gate.Open();
+    PD_REQUIRE(WaitUntil([&] { return done->load() == 30; }));
+    PD_REQUIRE(sche.UnregisterProcesserDriver(victim_token) == ProcesserDriverStatus::Ok);
+    PD_REQUIRE(sche.UnregisterProcesserDriver(thief_token) == ProcesserDriverStatus::Ok);
+}
+
 void CaseStealMigrate()
 {
     auto& sche = *Scheduler::GetInstance();
     EnsureRuntime(2);
     auto ids = sche.GetWorkerProcesserIds();
     const auto target = ids[0], other = ids[1];
+    CheckStealBatch(sche, target, other);
     Gate target_pump, hold, other_hold, target_hold;
     auto st = std::make_shared<FakeState>();
     st->pump_gate = &target_pump;
@@ -2118,9 +2198,51 @@ void CaseNoDriverDirected()
     auto& sche = *Scheduler::GetInstance();
     EnsureRuntime(1);
     auto ids = sche.GetWorkerProcesserIds();
-    bbt::core::thread::CountDownLatch done{1};
-    PostOn(sche, ids[0], [&] { done.Down(); });
-    BOOST_TEST(LatchWait(done));
+    PD_REQUIRE(ids.size() == 1u);
+    auto chan = std::make_shared<sync::Chan<int, 1>>();
+    CleanupAction close_chan([chan] { chan->Close(); });
+
+    struct Result {
+        std::atomic_int done{0};
+        /** 只有同一 worker 上的两个任务读写，在写任务结束前清空。 */
+        Coroutine* writer = nullptr;
+        int put_first = -9, put_second = -9, get_first = -9, get_second = -9;
+        int first = 0, second = 0;
+        bool parked = false;
+    };
+
+    auto result = std::make_shared<Result>();
+    PostOn(sche, ids[0], [chan, result] {
+        result->put_first = chan->Write(11);
+        result->writer = g_bbt_tls_coroutine_co;
+        result->put_second = chan->Write(22);
+        result->writer = nullptr;
+        ++result->done;
+    });
+    Post(sche, [chan, result] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        while (result->writer == nullptr && result->put_second == -9 && std::chrono::steady_clock::now() < deadline)
+            bbtco_yield;
+        if (auto* co = result->writer) {
+            CoroutineWaitInfo info;
+            result->parked = co->GetWaitInfo(info) == 0 && info.m_wait_event == POLL_EVENT_CUSTOM;
+        }
+        if (result->parked && result->put_first == 0) {
+            result->get_first = chan->Read(result->first);
+            result->get_second = chan->Read(result->second);
+        }
+        chan->Close();
+        ++result->done;
+    });
+    /** 两个任务末尾发布完成，控制线程观察到两次发布后才读结果。 */
+    PD_REQUIRE(WaitUntil([&] { return result->done.load() == 2; }));
+    BOOST_TEST(result->parked);
+    BOOST_TEST(result->put_first == 0);
+    BOOST_TEST(result->put_second == 0);
+    BOOST_TEST(result->get_first == 0);
+    BOOST_TEST(result->get_second == 0);
+    BOOST_TEST(result->first == 11);
+    BOOST_TEST(result->second == 22);
 }
 
 /**

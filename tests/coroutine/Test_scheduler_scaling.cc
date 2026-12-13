@@ -922,13 +922,6 @@ void ProfileCycles()
 }
 #endif
 
-/**
- * 使用受保护成员的合法 member pointer，不改产品头、不把基类强转成派生对象。
- */
-struct ProcesserAccess : Processer {
-    static auto Add() { return &ProcesserAccess::AddCoroutineTask; }
-};
-
 struct AdmissionState {
     Processer::SPtr target;
     int pause_point{0};
@@ -936,13 +929,15 @@ struct AdmissionState {
     std::atomic_bool drain_entered{false}, drained{false};
 };
 
-std::atomic<AdmissionState*> admission_state{nullptr};
+struct ProcesserAccess : Processer {
+    static auto Add() { return &ProcesserAccess::AddCoroutineTask; }
+};
+
+std::shared_ptr<AdmissionState> admission_state;
 thread_local bool admission_producer = false;
 
-void Admission(int point)
+void CheckAdmission(int point, bool directed)
 {
-    Configure(1, 1, 2);
-    g_scheduler->Start(SCHE_START_OPT_SCHE_NO_LOOP);
     const auto survivor = g_scheduler->GetWorkerProcesserIds().front();
     Binding keep(survivor, std::make_shared<Driver>());
     auto survivor_gate = std::make_shared<Gate>();
@@ -959,65 +954,83 @@ void Admission(int point)
         victim_gate->Pass();
     };
     BOOST_REQUIRE(victim_gate->WaitEntered());
-    AdmissionState state;
+    auto state = std::make_shared<AdmissionState>();
 
     /**
      * 保留退役之前的真实 P 强引用（旧快照）。
      */
-    state.target = *captured;
-    state.pause_point = point;
-    OpenOnExit release_pause{state.pause};
+    state->target = *captured;
+    state->pause_point = point;
+    OpenOnExit release_pause{state->pause};
     auto hits = std::make_shared<std::atomic_int>(0);
     auto ran_on = std::make_shared<std::atomic<ProcesserId>>(0);
-    auto* coroutine = Coroutine::Create(
-        g_bbt_coroutine_config->m_cfg_stack_size,
-        [hits, ran_on] {
-            *ran_on = Processer::TryGetLocalProcesser()->GetId();
-            ++*hits;
-        },
-        false,
-        "admission regression");
-    admission_state = &state;
-    std::atomic_bool accepted{false};
-    std::thread producer([&] {
+    auto destructions = std::make_shared<std::atomic_int>(0);
+    auto payload = std::shared_ptr<int>(new int{0}, [destructions](int* value) {
+        delete value;
+        ++*destructions;
+    });
+    CoroutineCallback task = [hits, ran_on, payload = std::move(payload)] {
+        *ran_on = Processer::TryGetLocalProcesser()->GetId();
+        ++*hits;
+    };
+    std::unique_ptr<Coroutine> owned;
+    if (!directed) {
+        owned.reset(Coroutine::Create(g_bbt_coroutine_config->m_cfg_stack_size, task, false, "admission regression"));
+        task = {};
+    }
+    std::atomic_store(&admission_state, state);
+    std::string outcome;
+    std::thread producer([&, task = std::move(task)] {
         admission_producer = true;
-        accepted = (state.target.get()->*ProcesserAccess::Add())(CO_PRIORITY_NORMAL, coroutine);
+        try {
+            if (directed)
+                g_scheduler->RegistCoroutineTaskOn(state->target->GetId(), task);
+            else if ((state->target.get()->*ProcesserAccess::Add())(CO_PRIORITY_NORMAL, owned.get()))
+                owned.release();
+        } catch (const std::invalid_argument& e) {
+            outcome = e.what();
+        } catch (...) {
+            outcome = "unexpected exception";
+        }
         admission_producer = false;
     });
-    const bool paused = state.pause->WaitEntered();
+    const bool paused = state->pause->WaitEntered();
     const auto resize = g_scheduler->SetProcesserNum(1);
     victim_gate->Open();
-    const bool at_drain = WaitUntil([&] { return state.drain_entered.load(); });
+    const bool at_drain = WaitUntil([&] { return state->drain_entered.load(); });
     bool before_resume = false;
     if (point == 1) {
         /**
          * 首次 admission 通过但尚未登记；允许 drain 完成，然后复查必须拒绝。
          */
-        before_resume = WaitUntil([&] { return state.drained.load(); });
+        before_resume = WaitUntil([&] { return state->drained.load(); });
     } else {
         /**
          * 已登记并通过复查、尚未 enqueue；drain 必须等待 producer 槽位。
          */
         before_resume =
-            !WaitUntil([&] { return state.drained.load(); }, 100ms) && g_scheduler->GetProcesserRetiringNum() == 1;
+            !WaitUntil([&] { return state->drained.load(); }, 100ms) && g_scheduler->GetProcesserRetiringNum() == 1;
     }
-    state.pause->Open();
+    state->pause->Open();
     producer.join();
-    const bool drained = WaitUntil([&] { return state.drained.load(); });
-    admission_state = nullptr;
+    const bool drained = WaitUntil([&] { return state->drained.load(); });
+    std::atomic_store(&admission_state, std::shared_ptr<AdmissionState>{});
 
-    /**
-     * false 保留调用者所有权。
-     */
-    if (!accepted.load())
-        delete coroutine;
     survivor_gate->Open();
     BOOST_REQUIRE(paused);
     BOOST_REQUIRE(resize == ProcesserResizeResult::Pending);
     BOOST_CHECK(at_drain);
     BOOST_CHECK(before_resume);
     BOOST_CHECK(drained);
-    BOOST_CHECK_EQUAL(accepted.load(), point == 2);
+    if (directed) {
+        BOOST_CHECK_EQUAL(outcome, point == 2 ? "" : "Scheduler::RegistCoroutineTaskOn: target processer is retiring");
+    } else {
+        BOOST_CHECK(outcome.empty());
+        BOOST_CHECK_EQUAL(static_cast<bool>(owned), point == 1);
+        if (point == 1)
+            BOOST_CHECK_EQUAL(destructions->load(), 0);
+        owned.reset();
+    }
     if (point == 2) {
         BOOST_REQUIRE(WaitUntil([hits] { return hits->load() == 1; }));
         BOOST_CHECK_EQUAL(ran_on->load(), survivor);
@@ -1025,10 +1038,23 @@ void Admission(int point)
         BOOST_CHECK_EQUAL(hits->load(), 0);
     ReapAll();
     BOOST_CHECK_EQUAL(hits->load(), point == 2 ? 1 : 0);
-    BOOST_CHECK(!state.pause->timed_out.load());
+    BOOST_CHECK(WaitUntil([destructions] { return destructions->load() == 1; }));
+    BOOST_CHECK(!state->pause->timed_out.load());
     BOOST_CHECK(!survivor_gate->timed_out.load());
     BOOST_CHECK(!victim_gate->timed_out.load());
     keep.Release();
+}
+
+void Admission(int point)
+{
+    Configure(1, 1, 2);
+    g_scheduler->Start(SCHE_START_OPT_SCHE_NO_LOOP);
+    for (const bool directed : {false, true}) {
+        BOOST_TEST_CONTEXT("directed=" << directed)
+        {
+            CheckAdmission(point, directed);
+        }
+    }
 }
 } // namespace
 
@@ -1098,7 +1124,7 @@ void ScalingAutoCommitProbe()
 
 void ScalingAdmissionProbe(Processer* processer, int point)
 {
-    auto* state = admission_state.load();
+    const auto state = std::atomic_load(&admission_state);
     if (!state || state->target.get() != processer)
         return;
     if (point == 3)
