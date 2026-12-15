@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <exception>
 #include <functional>
 #include <future>
 #include <memory>
@@ -18,174 +19,135 @@
 
 namespace {
 
-template <class T> bbt_co_async(T) Identity(T value)
+template <class T> bbt_co_async T Identity(T value)
 {
-    return bbt_co_bind([](T value) -> T { return std::move(value); }, std::move(value));
+    return value;
 }
 
-bbt_co_async(std::pair<int, int>) MakePair(int value)
+bbt_co_async std::pair<int, int> MakePair(int value);
+
+bbt_co_async std::pair<int, int> MakePair(int value)
 {
-    return bbt_co_bind([](int value) -> std::pair<int, int> { return std::make_pair(value, value + 1); }, value);
+    return {value, value + 1};
 }
 
-#define TEST_ASYNC_PAIR(T) bbt_co_async(std::pair<T, T>)
-
-template <class T> TEST_ASYNC_PAIR(T) TemplatePair(T value)
+template <class T> bbt_co_async std::pair<T, T> TemplatePair(T value)
 {
-    return bbt_co_bind([](T value) -> std::pair<T, T> { return std::make_pair(value, value); }, std::move(value));
+    return {value, value};
 }
-
-#undef TEST_ASYNC_PAIR
 
 struct Reader {
-    template <class T> bbt_co_async(T) Read(T value) const
-    {
-        return bbt_co_bind([](T value) -> T { return std::move(value); }, std::move(value));
-    }
+    template <class T> bbt_co_async T Read(T value) const { return value; }
 };
 
-template <class T> bbt_co_async(T&) Borrow(T& value)
+template <class T> bbt_co_async T& Borrow(T& value)
 {
-    return bbt_co_bind([](T& value) -> T& { return value; }, std::ref(value));
+    return value;
 }
 
-bbt_co_async(void) Mark(int& calls)
-{
-    return bbt_co_bind([](int& calls) { ++calls; }, std::ref(calls));
-}
-
-bbt_co_async(int) CountCall(int value, int& calls)
-{
-    return bbt_co_bind(
-        [](int value, int& calls) {
-            ++calls;
-            return value;
-        },
-        value,
-        std::ref(calls));
-}
-
-bbt_co_async(int) Suspend(int value, int& stages)
-{
-    return bbt_co_bind(
-        [](int value, int& stages) -> int {
-            ++stages; // 进入挂起
-            bbtco_yield;
-            ++stages; // yield 返回
-            bbtco_sleep(1);
-            ++stages; // sleep 返回
-            const auto result = bbt_co_await Identity(value);
-            return result;
-        },
-        value,
-        std::ref(stages));
-}
-
-bbt_co_async(std::string) SuspendString(std::string value, int& stages)
-{
-    return bbt_co_bind(
-        [](std::string value, int& stages) -> std::string {
-            ++stages; // 进入挂起
-            bbtco_yield;
-            ++stages; // yield 返回
-            bbtco_sleep(1);
-            ++stages; // sleep 返回
-            return value;
-        },
-        std::move(value),
-        std::ref(stages));
-}
-
-bbt_co_async(int) Fail()
-{
-    return bbt_co_bind([]() -> int { throw std::runtime_error("async failure"); });
-}
-
-bbt_co_async(int) EagerValue(int value)
-{
-    bbt_co_return value;
-}
-
-bbt_co_async(int) EagerSequence(int value, int& steps)
-{
-    const auto first = bbt_co_await Identity(value);
-    ++steps;
-    const auto second = bbt_co_await Identity(first + 1);
-    ++steps;
-    bbt_co_return second + 1;
-}
-
-bbt_co_async(void) EagerMark(int& calls)
+bbt_co_async void Mark(int& calls)
 {
     ++calls;
-    bbt_co_return_void;
 }
 
-bbt_co_async(int) EagerEarly(bool fail, int& awaited)
+bbt_co_async int CountCall(int value, int& calls)
+{
+    ++calls;
+    return value;
+}
+
+bbt_co_async int Suspend(int value, int& stages)
+{
+    ++stages;
+    bbtco_yield;
+    ++stages;
+    bbt_co_await bbtco_sleep(1);
+    ++stages;
+    return bbt_co_await Identity(value);
+}
+
+bbt_co_async std::string SuspendString(std::string value, int& stages)
+{
+    ++stages;
+    bbtco_yield;
+    ++stages;
+    bbt_co_await bbtco_sleep(1);
+    ++stages;
+    return value;
+}
+
+bbt_co_async int Sequence(int value, int& steps)
+{
+    const auto first = bbt_co_await CountCall(value, steps);
+    const auto second = bbt_co_await CountCall(first + steps, steps);
+    return second + 1;
+}
+
+bbt_co_async int Early(bool fail, int& awaited)
 {
     if (fail) {
-        // 带括号的旧写法保持兼容，语义与不带括号的写法一致。
-        bbt_co_return (-1);
+        return -1;
     }
     ++awaited;
-    const auto value = bbt_co_await Identity(7);
-    bbt_co_return (value);
+    return bbt_co_await Identity(7);
 }
 
-bbt_co_async(std::string) EagerString(std::string value, int& stages)
+bbt_co_async std::string AppendAfterSleep(std::string value, int& stages)
 {
     std::string local = std::move(value);
     const std::string suffix = bbt_co_await SuspendString(" suffix", stages);
     local += suffix;
-    // 左值返回按拷贝保存，结果不依赖函数栈上的 local 寿命。
-    bbt_co_return local;
+    return local;
 }
 
-bbt_co_async(int&) EagerRef(int& value)
-{
-    bbt_co_return_ref(value);
-}
-
-bbt_co_async(std::unique_ptr<int>) EagerUnique(int value, int& created)
+bbt_co_async std::unique_ptr<int> MakeUnique(int value, int& created)
 {
     auto owned = bbt_co_await Identity(std::make_unique<int>(value));
     ++created;
-    bbt_co_return std::move(owned);
+    return owned;
 }
 
-// 赋值优先级必须接住整个三元表达式，而不是只绑定条件。
-bbt_co_async(int) EagerConditional(bool choose_high, int high, int low)
+bbt_co_async int Conditional(bool choose_high, int high, int low)
 {
-    bbt_co_return choose_high ? high : low;
+    return choose_high ? high : low;
 }
 
-// 顶层逗号须用括号分组，括号内保持逗号表达式语义。
-bbt_co_async(int) EagerCommaExpression(int value, int& steps)
+bbt_co_async int CommaExpression(int value, int& steps)
 {
-    bbt_co_return (++steps, value + 1);
+    return (++steps, value + 1);
 }
 
-bbt_co_async(int) EagerFail()
+bbt_co_async int Fail()
 {
-    throw std::runtime_error("eager async failure");
+    throw std::runtime_error("async failure");
 }
 
-using IntResult = decltype(Identity(1));
-using MoveResult = decltype(Identity(std::make_unique<int>(1)));
-using RefResult = decltype(Borrow(std::declval<int&>()));
-using ConstRefResult = decltype(Borrow(std::declval<const int&>()));
+struct TakeOwnership {
+    int& calls;
 
-template <class T, class = void> struct CanAwait : std::false_type {};
+    int operator()(std::unique_ptr<int>&& value) &&
+    {
+        ++calls;
+        auto owned = std::move(value);
+        return owned ? *owned : -1;
+    }
+};
 
-template <class T> struct CanAwait<T, std::void_t<decltype(bbt_co_await std::declval<T>())>> : std::true_type {};
+struct ReturnRvalueRef {
+    int&& operator()() &&;
+};
+
+template <class T, class = void> struct CanBorrow : std::false_type {};
+
+template <class T> struct CanBorrow<T, std::void_t<decltype(Borrow(std::declval<T>()))>> : std::true_type {};
+
+template <class T, class = void> struct CanRun : std::false_type {};
+
+template <class T> struct CanRun<T, std::void_t<decltype(bbt_co_await std::declval<T>().Run())>> : std::true_type {};
 
 template <class T, class = void> struct CanFire : std::false_type {};
 
 template <class T> struct CanFire<T, std::void_t<decltype(bbt_co_fire std::declval<T>())>> : std::true_type {};
-
-struct TakeOwnership {
-    int operator()(std::unique_ptr<int>&&) &&;
-};
 
 template <class, class F, class... Args> struct CanBind : std::false_type {};
 
@@ -193,167 +155,172 @@ template <class F, class... Args>
 struct CanBind<std::void_t<decltype(bbt_co_bind(std::declval<F>(), std::declval<Args>()...))>, F, Args...>
     : std::true_type {};
 
-static_assert(!std::is_convertible_v<IntResult, int>);
-static_assert(!CanAwait<int>::value);
-static_assert(!CanAwait<IntResult&>::value);
-static_assert(CanAwait<IntResult&&>::value);
-static_assert(CanFire<IntResult&&>::value);
-static_assert(std::is_same_v<decltype(bbt_co_await std::declval<IntResult>()), int>);
-static_assert(std::is_same_v<decltype(bbt_co_await std::declval<RefResult>()), int&>);
-static_assert(std::is_same_v<decltype(bbt_co_await std::declval<ConstRefResult>()), const int&>);
-static_assert(!std::is_constructible_v<ConstRefResult, int&&>);
-static_assert(!std::is_constructible_v<ConstRefResult, double&>);
-static_assert(!std::is_copy_constructible_v<MoveResult>);
-static_assert(std::is_move_constructible_v<MoveResult>);
+using IntTask = decltype(bbt_co_bind(std::declval<TakeOwnership>(), std::declval<std::unique_ptr<int>>()));
+using MoveTask = decltype(bbt_co_bind(&Identity<std::unique_ptr<int>>, std::declval<std::unique_ptr<int>>()));
+using RefTask = decltype(bbt_co_bind(&Borrow<int>, std::declval<std::reference_wrapper<int>>()));
+using ConstRefTask = decltype(bbt_co_bind(&Borrow<const int>, std::declval<std::reference_wrapper<const int>>()));
+using VoidTask = decltype(bbt_co_bind(&Mark, std::declval<std::reference_wrapper<int>>()));
+
+/**
+ * 顺序调用保留原生类型和表达式类别；await 不再解包或消费结果。
+ */
+static_assert(std::is_same_v<decltype(Identity(1)), int>);
+static_assert(std::is_same_v<decltype(bbt_co_await std::declval<int>()), int&&>);
+static_assert(std::is_same_v<decltype(bbt_co_await std::declval<int&>()), int&>);
+static_assert(std::is_same_v<decltype(bbt_co_await Identity(std::make_unique<int>(1))), std::unique_ptr<int>>);
+static_assert(std::is_same_v<decltype(bbt_co_await Borrow(std::declval<int&>())), int&>);
+static_assert(std::is_same_v<decltype(bbt_co_await Borrow(std::declval<const int&>())), const int&>);
+static_assert(std::is_same_v<decltype(bbt_co_await Mark(std::declval<int&>())), void>);
+static_assert(!CanBorrow<int&&>::value);
+
+/**
+ * 仅惰性操作要求显式消费；值、引用、void 均由 Run 直接返回。
+ */
+static_assert(!std::is_convertible_v<IntTask, int>);
+static_assert(std::is_same_v<decltype(bbt_co_await std::declval<IntTask&>()), IntTask&>);
+static_assert(!CanRun<IntTask&>::value);
+static_assert(CanRun<IntTask&&>::value);
+static_assert(!CanFire<int>::value);
+static_assert(!CanFire<IntTask&>::value);
+static_assert(CanFire<IntTask&&>::value);
+static_assert(std::is_same_v<decltype(bbt_co_await std::declval<IntTask&&>().Run()), int>);
+static_assert(std::is_same_v<decltype(bbt_co_await std::declval<MoveTask&&>().Run()), std::unique_ptr<int>>);
+static_assert(std::is_same_v<decltype(bbt_co_await std::declval<RefTask&&>().Run()), int&>);
+static_assert(std::is_same_v<decltype(bbt_co_await std::declval<ConstRefTask&&>().Run()), const int&>);
+static_assert(std::is_same_v<decltype(bbt_co_await std::declval<VoidTask&&>().Run()), void>);
+static_assert(!CanBind<void, decltype(&Borrow<int>), int&&>::value);
+static_assert(!CanBind<void, decltype(&Borrow<int>), double&>::value);
+static_assert(!CanBind<void, ReturnRvalueRef>::value);
+static_assert(!std::is_copy_constructible_v<MoveTask>);
+static_assert(std::is_move_constructible_v<MoveTask>);
 static_assert(!CanBind<void, TakeOwnership, std::unique_ptr<int>&>::value, "move-only lvalue argument cannot be saved");
 static_assert(CanBind<void, TakeOwnership, std::unique_ptr<int>>::value, "move-only rvalue argument remains bindable");
 
-// worker 只记录具名事实，由测试线程断言，避免在 worker 内依赖 Boost.Test 的线程模型。
+void StartScheduler()
+{
+    if (!g_scheduler->IsInitialized()) {
+        g_bbt_coroutine_config->m_cfg_static_thread_num = 2;
+        g_scheduler->Start();
+    }
+}
+
+/**
+ * worker 只记录具名事实，由测试线程断言，避免在 worker 内依赖 Boost.Test 的线程模型。
+ */
 struct SyntaxFacts {
-    bool ran = false;
-
-    // 顺序 async 函数在调用时执行，副作用必须在消费前快照，否则无法区分 eager 与惰性。
-    int before_consume_calls = -1;
-    int before_consume_early_awaited = -1;
-    int before_consume_normal_awaited = -1;
-    int before_consume_string_stages = -1;
-    int before_consume_sequence_steps = -1;
-    int before_consume_ref_value = -1;
-    int before_consume_suspend_stages = -1;
-    int before_consume_unique_created = -1;
-    bool before_consume_fail_threw = false;
-
-    int eager_value = 0;
-    int eager_sequence = 0;
-    int eager_conditional = 0;
-    int eager_comma = 0;
-    int eager_comma_steps = -1;
-    int eager_early_failed = 0;
-    int eager_early_normal = 0;
-    std::string eager_string;
-    int eager_ref_value = 0;
-    bool eager_ref_aliased = false;
-
+    int sequence = 0;
+    int sequence_steps = 0;
+    int conditional = 0;
+    int comma = 0;
+    int comma_steps = 0;
+    int early_failed = 0;
+    int early_awaited = -1;
+    int early_normal = 0;
+    int normal_awaited = -1;
+    std::string string_result;
+    int string_stages = 0;
+    int unique_value = 0;
+    int unique_created = 0;
+    bool propagated = false;
     int pair_first = 0;
     int pair_second = 0;
     int generic_first = 0;
     int generic_second = 0;
     int pointer_value = 0;
-    int unique_value = 0;
-    int after_consume_calls = -1;
-    int after_consume_early_awaited = -1;
-    int after_consume_normal_awaited = -1;
-    int after_consume_string_stages = -1;
-    int after_consume_sequence_steps = -1;
-    int after_consume_unique_created = -1;
     int nested = 0;
     int member = 0;
     int lambda_value = 0;
     int borrowed_value = 0;
     bool borrow_aliased = false;
     bool const_borrow_aliased = false;
+    int bound_borrowed_value = 0;
+    bool bound_borrow_aliased = false;
+    bool bound_const_borrow_aliased = false;
     int calls = 0;
+    int bound_void_calls = 0;
     int args = 0;
     int counted = 0;
+    bool ownership_transferred = false;
     int moved_value = 0;
     bool snapshot_deferred = false;
     int snapshot_value = 0;
     int snapshot_calls = 0;
     bool repeated_consumption_rejected = false;
+    bool suspend_deferred = false;
     int suspend_stages = 0;
     int resumed = 0;
-    bool propagated = false;
+    bool bound_propagated = false;
+    bool throwing_operation_consumed = false;
+    int retry_value = 0;
+    int retry_calls = 0;
     unsigned coroutine_id = 0;
     bool coroutine_id_stable = false;
 };
 
 } // namespace
 
-BOOST_AUTO_TEST_CASE(reject_before_arguments_and_body)
+BOOST_AUTO_TEST_CASE(await_does_not_guard_native_arguments_or_body)
 {
+    BOOST_REQUIRE_EQUAL(bbt::coroutine::GetLocalCoroutineId(), 0u);
     int args = 0;
     int calls = 0;
-    BOOST_CHECK_THROW((bbt_co_await bbt_co_bind([](int, int&) {}, ++args, std::ref(calls))), std::logic_error);
-    BOOST_CHECK_THROW((bbt_co_await bbt_co_bind([](int& calls) { ++calls; }, std::ref(calls))), std::logic_error);
-    BOOST_CHECK_EQUAL(args, 0);
-    BOOST_CHECK_EQUAL(calls, 0);
-    BOOST_CHECK_EQUAL(bbt::coroutine::GetLocalCoroutineId(), 0u);
-}
+    const int result = bbt_co_await CountCall(++args, calls);
+    BOOST_CHECK_EQUAL(result, 1);
+    BOOST_CHECK_EQUAL(args, 1);
+    BOOST_CHECK_EQUAL(calls, 1);
 
-BOOST_AUTO_TEST_CASE(reject_eager_await_outside_coroutine)
-{
     int steps = 0;
-    BOOST_CHECK_THROW((void)EagerSequence(1, steps), std::logic_error);
-    BOOST_CHECK_EQUAL(steps, 0);
+    BOOST_CHECK_EQUAL(Sequence(1, steps), 3);
+    BOOST_CHECK_EQUAL(steps, 2);
 }
 
 BOOST_AUTO_TEST_CASE(values_templates_and_suspend_in_real_coroutine)
 {
-    g_bbt_coroutine_config->m_cfg_static_thread_num = 2;
-    g_scheduler->Start();
+    StartScheduler();
+
+    /**
+     * 即使运行时已启动，原生线程也不能执行惰性操作；拒绝后同一操作仍须可用。
+     */
+    BOOST_REQUIRE_EQUAL(bbt::coroutine::GetLocalCoroutineId(), 0u);
+    auto retry_calls = std::make_shared<int>(0);
+    int bind_args = 0;
+    auto retry_op = bbt_co_await bbt_co_bind(
+        [retry_calls](int value) {
+            ++*retry_calls;
+            return value;
+        },
+        ++bind_args);
+    BOOST_CHECK_EQUAL(bind_args, 1);
+    BOOST_CHECK_EQUAL(*retry_calls, 0);
+    BOOST_CHECK_THROW((void)(bbt_co_await std::move(retry_op).Run()), std::logic_error);
+    BOOST_CHECK_EQUAL(*retry_calls, 0);
+    auto retry = std::make_shared<decltype(retry_op)>(std::move(retry_op));
     auto done = std::make_shared<std::promise<SyntaxFacts>>();
     auto future = done->get_future();
 
-    // 指定栈大小的启动语法糖尚未提供，见 SyntaxMacro.hpp 的「已知缺口」。
-    g_scheduler->RegistCoroutineTask(128 * 1024, [done]() {
+    g_scheduler->RegistCoroutineTask(128 * 1024, [done, retry, retry_calls]() {
         try {
             SyntaxFacts facts;
             const auto id = bbt::coroutine::GetLocalCoroutineId();
-            facts.ran = true;
-
-            auto eager_value = EagerValue(2);
             int sequence_steps = 0;
-            auto eager_sequence = EagerSequence(3, sequence_steps);
-            auto eager_conditional = EagerConditional(false, 30, -30);
-            int comma_steps = 0;
-            auto eager_comma = EagerCommaExpression(20, comma_steps);
-            int eager_calls = 0;
-            auto eager_void = EagerMark(eager_calls);
+            facts.sequence = Sequence(3, sequence_steps);
+            facts.sequence_steps = sequence_steps;
+            facts.conditional = bbt_co_await Conditional(false, 30, -30);
+            facts.comma = bbt_co_await CommaExpression(20, facts.comma_steps);
             int early_awaited = 0;
-            auto eager_early_failed = EagerEarly(true, early_awaited);
+            facts.early_failed = bbt_co_await Early(true, early_awaited);
+            facts.early_awaited = early_awaited;
             int normal_awaited = 0;
-            auto eager_early_normal = EagerEarly(false, normal_awaited);
-            int string_stages = 0;
-            auto eager_string = EagerString("request", string_stages);
-            int eager_ref_value = 10;
-            auto eager_ref = EagerRef(eager_ref_value);
-            int unique_created = 0;
-            auto eager_unique = EagerUnique(13, unique_created);
-            bool eager_threw = false;
-            try {
-                (void)EagerFail();
-            } catch (const std::runtime_error& error) {
-                eager_threw = std::string(error.what()) == "eager async failure";
-            }
-
-            facts.before_consume_calls = eager_calls;
-            facts.before_consume_early_awaited = early_awaited;
-            facts.before_consume_normal_awaited = normal_awaited;
-            facts.before_consume_string_stages = string_stages;
-            facts.before_consume_sequence_steps = sequence_steps;
-            facts.before_consume_ref_value = eager_ref_value;
-            facts.before_consume_fail_threw = eager_threw;
-
-            int suspend_stages = 0;
-            auto suspended = Suspend(11, suspend_stages);
-            facts.before_consume_suspend_stages = suspend_stages;
-            facts.before_consume_unique_created = unique_created;
-
-            facts.eager_value = bbt_co_await std::move(eager_value);
-            facts.eager_sequence = bbt_co_await std::move(eager_sequence);
-            facts.eager_conditional = bbt_co_await std::move(eager_conditional);
-            facts.eager_comma = bbt_co_await std::move(eager_comma);
-            facts.eager_comma_steps = comma_steps;
-            bbt_co_await std::move(eager_void);
-            facts.eager_early_failed = bbt_co_await std::move(eager_early_failed);
-            facts.eager_early_normal = bbt_co_await std::move(eager_early_normal);
-            facts.eager_string = bbt_co_await std::move(eager_string);
-            int& eager_ref_result = bbt_co_await std::move(eager_ref);
-            eager_ref_result = 11;
-            facts.eager_ref_value = eager_ref_value;
-            facts.eager_ref_aliased = &eager_ref_result == &eager_ref_value;
-            auto unique_owner = bbt_co_await std::move(eager_unique);
+            facts.early_normal = bbt_co_await Early(false, normal_awaited);
+            facts.normal_awaited = normal_awaited;
+            facts.string_result = AppendAfterSleep("request", facts.string_stages);
+            auto unique_owner = MakeUnique(13, facts.unique_created);
             facts.unique_value = unique_owner ? *unique_owner : -1;
+            try {
+                (void)Fail();
+            } catch (const std::runtime_error& error) {
+                facts.propagated = std::string(error.what()) == "async failure";
+            }
 
             auto pair = bbt_co_await MakePair(3);
             facts.pair_first = pair.first;
@@ -366,7 +333,8 @@ BOOST_AUTO_TEST_CASE(values_templates_and_suspend_in_real_coroutine)
             const auto nested_source = bbt_co_await Identity(6);
             facts.nested = bbt_co_await Identity(nested_source);
             facts.member = bbt_co_await Reader{}.Read<int>(7);
-            facts.lambda_value = bbt_co_await bbt_co_bind([](int value) { return value; }, 8);
+            auto lambda = bbt_co_bind([owned = std::make_unique<int>(8)] { return *owned; });
+            facts.lambda_value = bbt_co_await std::move(lambda).Run();
             int value = 9;
             int& ref = bbt_co_await Borrow(value);
             ref = 10;
@@ -374,47 +342,63 @@ BOOST_AUTO_TEST_CASE(values_templates_and_suspend_in_real_coroutine)
             facts.borrowed_value = value;
             facts.borrow_aliased = &ref == &value;
             facts.const_borrow_aliased = &const_ref == &value;
+            auto bound_borrow = bbt_co_bind(&Borrow<int>, std::ref(value));
+            int& bound_ref = bbt_co_await std::move(bound_borrow).Run();
+            bound_ref = 11;
+            auto bound_const_borrow = bbt_co_bind(&Borrow<const int>, std::cref(value));
+            const int& bound_const_ref = bbt_co_await std::move(bound_const_borrow).Run();
+            facts.bound_borrowed_value = value;
+            facts.bound_borrow_aliased = &bound_ref == &value;
+            facts.bound_const_borrow_aliased = &bound_const_ref == &value;
+
             int calls = 0;
             bbt_co_await Mark(calls);
+            int bound_void_calls = 0;
+            auto bound_mark = bbt_co_bind(&Mark, std::ref(bound_void_calls));
+            bbt_co_await std::move(bound_mark).Run();
+            facts.bound_void_calls = bound_void_calls;
             int args = 0;
             facts.counted = bbt_co_await CountCall(++args, calls);
             facts.args = args;
             int snapshot_source = 21;
             int snapshot_calls = 0;
-            auto snapshot = bbt_co_bind(
-                [](int value, int& calls) {
-                    ++calls;
-                    return value;
-                },
-                snapshot_source,
-                std::ref(snapshot_calls));
+            auto snapshot = bbt_co_bind(&CountCall, snapshot_source, std::ref(snapshot_calls));
             snapshot_source = 22;
             facts.snapshot_deferred = snapshot_calls == 0;
-            facts.snapshot_value = bbt_co_await std::move(snapshot);
+            facts.snapshot_value = bbt_co_await std::move(snapshot).Run();
             facts.snapshot_calls = snapshot_calls;
-            auto one_shot = CountCall(12, calls);
-            facts.moved_value = bbt_co_await std::move(one_shot);
-            facts.calls = calls;
+            auto owned_arg = std::make_unique<int>(12);
+            auto one_shot = bbt_co_bind(TakeOwnership{calls}, std::move(owned_arg));
+            facts.ownership_transferred = !owned_arg;
+            facts.moved_value = bbt_co_await std::move(one_shot).Run();
             try {
-                (void)(bbt_co_await std::move(one_shot));
+                (void)(bbt_co_await std::move(one_shot).Run());
             } catch (const std::logic_error& error) {
                 facts.repeated_consumption_rejected = std::string(error.what()) == "async operation already consumed";
             }
-            facts.resumed = bbt_co_await std::move(suspended);
+            facts.calls = calls;
+            int suspend_stages = 0;
+            auto suspended = bbt_co_bind(&Suspend, 11, std::ref(suspend_stages));
+            facts.suspend_deferred = suspend_stages == 0;
+            facts.resumed = bbt_co_await std::move(suspended).Run();
             facts.suspend_stages = suspend_stages;
+            auto bound_fail = bbt_co_bind(&Fail);
             try {
-                (void)(bbt_co_await Fail());
+                (void)(bbt_co_await std::move(bound_fail).Run());
             } catch (const std::runtime_error& error) {
-                facts.propagated = std::string(error.what()) == "async failure";
+                facts.bound_propagated = std::string(error.what()) == "async failure";
             }
+            try {
+                (void)(bbt_co_await std::move(bound_fail).Run());
+            } catch (const std::logic_error& error) {
+                facts.throwing_operation_consumed = std::string(error.what()) == "async operation already consumed";
+            } catch (const std::runtime_error&) {
+                facts.throwing_operation_consumed = false;
+            }
+            facts.retry_value = bbt_co_await std::move(*retry).Run();
+            facts.retry_calls = *retry_calls;
             facts.coroutine_id = id;
             facts.coroutine_id_stable = bbt::coroutine::GetLocalCoroutineId() == id;
-            facts.after_consume_calls = eager_calls;
-            facts.after_consume_early_awaited = early_awaited;
-            facts.after_consume_normal_awaited = normal_awaited;
-            facts.after_consume_string_stages = string_stages;
-            facts.after_consume_sequence_steps = sequence_steps;
-            facts.after_consume_unique_created = unique_created;
             done->set_value(std::move(facts));
         } catch (...) {
             done->set_exception(std::current_exception());
@@ -424,76 +408,75 @@ BOOST_AUTO_TEST_CASE(values_templates_and_suspend_in_real_coroutine)
     BOOST_REQUIRE(future.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
     const SyntaxFacts facts = future.get();
 
-    BOOST_CHECK(facts.ran);
-    BOOST_CHECK_EQUAL(facts.before_consume_calls, 1);
-    BOOST_CHECK_EQUAL(facts.before_consume_early_awaited, 0);
-    BOOST_CHECK_EQUAL(facts.before_consume_normal_awaited, 1);
-    BOOST_CHECK_EQUAL(facts.before_consume_string_stages, 3);
-    BOOST_CHECK_EQUAL(facts.before_consume_sequence_steps, 2);
-    BOOST_CHECK_EQUAL(facts.before_consume_ref_value, 10);
-    BOOST_CHECK(facts.before_consume_fail_threw);
-    BOOST_CHECK_EQUAL(facts.before_consume_suspend_stages, 0);
-    BOOST_CHECK_EQUAL(facts.before_consume_unique_created, 1);
-
-    BOOST_CHECK_EQUAL(facts.eager_value, 2);
-    BOOST_CHECK_EQUAL(facts.eager_sequence, 5);
-    BOOST_CHECK_EQUAL(facts.eager_conditional, -30);
-    BOOST_CHECK_EQUAL(facts.eager_comma, 21);
-    BOOST_CHECK_EQUAL(facts.eager_comma_steps, 1);
-    BOOST_CHECK_EQUAL(facts.eager_early_failed, -1);
-    BOOST_CHECK_EQUAL(facts.eager_early_normal, 7);
-    BOOST_CHECK_EQUAL(facts.eager_string, "request suffix");
-    BOOST_CHECK_EQUAL(facts.eager_ref_value, 11);
-    BOOST_CHECK(facts.eager_ref_aliased);
-
+    BOOST_CHECK_EQUAL(facts.sequence, 5);
+    BOOST_CHECK_EQUAL(facts.sequence_steps, 2);
+    BOOST_CHECK_EQUAL(facts.conditional, -30);
+    BOOST_CHECK_EQUAL(facts.comma, 21);
+    BOOST_CHECK_EQUAL(facts.comma_steps, 1);
+    BOOST_CHECK_EQUAL(facts.early_failed, -1);
+    BOOST_CHECK_EQUAL(facts.early_awaited, 0);
+    BOOST_CHECK_EQUAL(facts.early_normal, 7);
+    BOOST_CHECK_EQUAL(facts.normal_awaited, 1);
+    BOOST_CHECK_EQUAL(facts.string_result, "request suffix");
+    BOOST_CHECK_EQUAL(facts.string_stages, 3);
+    BOOST_CHECK_EQUAL(facts.unique_value, 13);
+    BOOST_CHECK_EQUAL(facts.unique_created, 1);
+    BOOST_CHECK(facts.propagated);
     BOOST_CHECK_EQUAL(facts.pair_first, 3);
     BOOST_CHECK_EQUAL(facts.pair_second, 4);
     BOOST_CHECK_EQUAL(facts.generic_first, 4);
     BOOST_CHECK_EQUAL(facts.generic_second, 4);
     BOOST_CHECK_EQUAL(facts.pointer_value, 5);
-    BOOST_CHECK_EQUAL(facts.unique_value, 13);
-    BOOST_CHECK_EQUAL(facts.after_consume_calls, 1);
-    BOOST_CHECK_EQUAL(facts.after_consume_early_awaited, 0);
-    BOOST_CHECK_EQUAL(facts.after_consume_normal_awaited, 1);
-    BOOST_CHECK_EQUAL(facts.after_consume_string_stages, 3);
-    BOOST_CHECK_EQUAL(facts.after_consume_sequence_steps, 2);
-    BOOST_CHECK_EQUAL(facts.after_consume_unique_created, 1);
     BOOST_CHECK_EQUAL(facts.nested, 6);
     BOOST_CHECK_EQUAL(facts.member, 7);
     BOOST_CHECK_EQUAL(facts.lambda_value, 8);
     BOOST_CHECK_EQUAL(facts.borrowed_value, 10);
     BOOST_CHECK(facts.borrow_aliased);
     BOOST_CHECK(facts.const_borrow_aliased);
+    BOOST_CHECK_EQUAL(facts.bound_borrowed_value, 11);
+    BOOST_CHECK(facts.bound_borrow_aliased);
+    BOOST_CHECK(facts.bound_const_borrow_aliased);
     BOOST_CHECK_EQUAL(facts.calls, 3);
+    BOOST_CHECK_EQUAL(facts.bound_void_calls, 1);
     BOOST_CHECK_EQUAL(facts.args, 1);
     BOOST_CHECK_EQUAL(facts.counted, 1);
+    BOOST_CHECK(facts.ownership_transferred);
     BOOST_CHECK_EQUAL(facts.moved_value, 12);
     BOOST_CHECK(facts.snapshot_deferred);
     BOOST_CHECK_EQUAL(facts.snapshot_value, 21);
     BOOST_CHECK_EQUAL(facts.snapshot_calls, 1);
     BOOST_CHECK(facts.repeated_consumption_rejected);
+    BOOST_CHECK(facts.suspend_deferred);
     BOOST_CHECK_EQUAL(facts.suspend_stages, 3);
     BOOST_CHECK_EQUAL(facts.resumed, 11);
-    BOOST_CHECK(facts.propagated);
+    BOOST_CHECK(facts.bound_propagated);
+    BOOST_CHECK(facts.throwing_operation_consumed);
+    BOOST_CHECK_EQUAL(facts.retry_value, 1);
+    BOOST_CHECK_EQUAL(facts.retry_calls, 1);
     BOOST_CHECK_NE(facts.coroutine_id, 0u);
     BOOST_CHECK(facts.coroutine_id_stable);
 }
 
 BOOST_AUTO_TEST_CASE(fire_runs_after_submission_without_await)
 {
-    auto finished = std::make_shared<std::promise<int>>();
+    StartScheduler();
+    auto finished = std::make_shared<std::promise<bool>>();
     auto future = finished->get_future();
     auto calls = std::make_shared<std::atomic_int>(0);
 
     bbtco [finished, calls]() {
-        bbt_co_fire bbt_co_bind([finished, calls] {
+        const auto parent_id = bbt::coroutine::GetLocalCoroutineId();
+        auto task = bbt_co_bind([finished, calls, parent_id] {
+            const auto child_id = bbt::coroutine::GetLocalCoroutineId();
             const int count = calls->fetch_add(1, std::memory_order_acq_rel) + 1;
-            if (count == 1)
-                finished->set_value(count);
+            if (count == 1) {
+                finished->set_value(child_id != 0u && child_id != parent_id);
+            }
         });
+        bbt_co_fire std::move(task);
     };
 
     BOOST_REQUIRE(future.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
-    BOOST_CHECK_EQUAL(future.get(), 1);
+    BOOST_CHECK(future.get());
     BOOST_CHECK_EQUAL(calls->load(), 1);
 }

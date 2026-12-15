@@ -1,0 +1,15 @@
+{
+  "package": "bbtco",
+  "api": 1,
+  "version": "1.0",
+  "contract": "bbt.may_suspend.v1",
+  "sha256": "048bce96426914b8340d98a8ac95f31f4aeaaab7b490935e0cae11859ed5a787",
+  "headers": {
+    "bbt/coroutine/coroutine.hpp": "1b95e37601ae4df1d75951318cc76ad0622c2f0cbb0f48128d7af64ff317184c",
+    "bbt/coroutine/sync/Chan.hpp": "5c1b44299f0389f3c158ec39d06cf7cafb5b8f913e98c826b866a27121774966",
+    "bbt/coroutine/syntax/__TAsync.hpp": "3f3e1640174dfc77f3052f85ff74d6f2d7e3bfeb704e5b50101cd196bbf5f8e1",
+    "bbt/coroutine/syntax/Async.hpp": "82d74e6f8227a2365e5a94b7435e2365d4b3df89e9927e8fba3fbdce1090d6ad",
+    "bbt/coroutine/syntax/SyntaxMacro.hpp": "52109d3ea8e72c026931431cb2b11710f50c9ea4e4f0c38f7d90ddce6212cdf0",
+    "bbt/coroutine/syntax/RuntimeMacros.hpp": "819eb37d4cb12d97b9daa1da0a1fef7125398e8f9c09f549fb918d6f6038fb12"
+  }
+}

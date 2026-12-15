@@ -1,26 +1,33 @@
 /**
  * @file __TAsync.hpp
- * @brief Async.hpp 的参数绑定实现。
+ * @brief Async.hpp 的参数绑定与操作消费实现。
  */
 #pragma once
 
 #include <tuple>
+
+#include <bbt/coroutine/object/CoRuntimeOnly.hpp>
 #include <bbt/coroutine/syntax/Async.hpp>
 
 namespace bbt::coroutine::detail {
 
+template <class T> bbt_co_async T AsyncOperation<T>::Run() &&
+{
+    RequireCoroutineContext();
+    if (!m_body) {
+        throw std::logic_error("async operation already consumed");
+    }
+    auto body = std::move(m_body);
+    return body->Run();
+}
+
 template <class F, class... Args, class Result, class>
 AsyncOperation<Result> BindAsyncOperation(F&& callable, Args&&... args)
 {
-    return MakeAsyncOperation<Result>(
+    return AsyncOperation<Result>(
         [fn = std::decay_t<F>(std::forward<F>(callable)),
-         saved = std::tuple<std::decay_t<Args>...>(std::forward<Args>(args)...)]() mutable -> AsyncReturn<Result> {
-            if constexpr (std::is_void_v<Result>) {
-                std::apply(std::move(fn), std::move(saved));
-                return {};
-            } else {
-                return std::apply(std::move(fn), std::move(saved));
-            }
+         saved = std::tuple<std::decay_t<Args>...>(std::forward<Args>(args)...)]() mutable -> Result {
+            return std::apply(std::move(fn), std::move(saved));
         });
 }
 

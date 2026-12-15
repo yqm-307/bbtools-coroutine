@@ -23,6 +23,7 @@ flock /tmp/bbt-build.lock ./scripts/install/install.sh
 | 任务 | 文档 |
 | --- | --- |
 | 理解设计约束、核对术语 | [核心运行时契约](docs/architecture/core-runtime-contract.md) · [运行时术语表](docs/guides/glossary.md) |
+| 检查协程调用、挂起点与生命周期 | [协程检查指南](docs/guides/safety-check.md) |
 | 编写实现、示例或新增文档 | [仓库约定](docs/conventions.md)（§8 给出文档存放位置） |
 | 开发、选测试、排查 CI 或发布 | [开发流程](docs/guides/development.md) · [测试与验收](docs/guides/testing.md) · [CI](docs/guides/ci.md) |
 | 分析性能或确定协程栈大小 | [性能指南](docs/guides/performance.md) · [栈预算工具](docs/guides/stack-budget.md) |
