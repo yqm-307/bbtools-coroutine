@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-15",
+  "commit": "47dc072b23edc6969b4f9f9b3cb5801fe706600b",
+  "base": "c86f4e83e0aa35615d362ade2999d6dc6a223156",
+  "result": "pass",
+  "reviewer": "Hermes Reviewer",
+  "summary": "独立审查可提交，无 P0/P1；核对了原生返回语法、延迟消费契约、固定依赖、插件和消费方构建接入。未覆盖跨仓迁移、ABI、发布验证及远端 CI。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "完整差异 37 项，审查 tree cb7c3f5def94175b998dc1926573a1d653df7411。回读聚焦 CTest 18/18、插件 19/19、pub hooks 103/103、格式和独立构建放行/阻断证据。",
+      "evidence": {
+        "reviewer": "Hermes Reviewer",
+        "scope": "c86f4e83e0aa35615d362ade2999d6dc6a223156..47dc072b23edc6969b4f9f9b3cb5801fe706600b（包含依赖升级）；独立审查 deleg_1fe173b1，材料及版本确认 deleg_65ae7a15。"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      {
+        "rule_id": "R-202",
+        "priority": "P3",
+        "path": "bbt/coroutine/syntax/Async.hpp",
+        "line": 56,
+        "summary": "接口头保留基线已有的类型擦除转发和模板构造，核心消费与绑定位于实现头。本次不扩大布局重构。"
+      },
+      {
+        "rule_id": "R-205",
+        "priority": "P3",
+        "path": "bbt/coroutine/syntax/Async.hpp",
+        "line": 45,
+        "summary": "Body 和 BodyImpl 是基线已有的内部类型擦除结构，未新增对外状态；访问控制可后续整理。"
+      }
+    ]
+  }
+}

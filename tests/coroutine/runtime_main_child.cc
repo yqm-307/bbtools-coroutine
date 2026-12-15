@@ -109,12 +109,10 @@ void CheckReentry()
     std::puts("REENTRY_REJECTED");
 }
 
-bbt_co_async(int) SuspendAndReturn()
+bbt_co_async int SuspendAndReturn()
 {
-    return bbt_co_bind([]() -> int {
-        bbtco_sleep(1);
-        return 17;
-    });
+    bbt_co_await bbtco_sleep(1);
+    return 17;
 }
 
 int RunHostMain()

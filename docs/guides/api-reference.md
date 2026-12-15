@@ -48,7 +48,7 @@ flowchart LR
     Poller -->|就绪后唤醒等待者| Scheduler
 ```
 
-运行时已启动描述**进程**；能否调用 `bbtco_sleep` 或 `bbt_co_await` 取决于**当前是否在受管协程中**。工作线程一次执行一个协程，挂起后可换工作线程恢复。不要带着线程局部状态或原生线程锁跨挂起点，不要在协程中阻塞等待 `future::get()` 或 `join()`。[术语表](glossary.md)给出中英对照及内部回调的例外。
+运行时已启动描述**进程**；能否调用 `bbtco_sleep` 等挂起原语 取决于**当前是否在受管协程中**。工作线程一次执行一个协程，挂起后可换工作线程恢复。不要带着线程局部状态或原生线程锁跨挂起点，不要在协程中阻塞等待 `future::get()` 或 `join()`。[术语表](glossary.md)给出中英对照及内部回调的例外。
 
 ## 启动与结果交付时序
 
@@ -208,35 +208,47 @@ sequenceDiagram
 
 ## 2. 协程注册与调用语法
 
-头文件：`bbt/coroutine/syntax/SyntaxMacro.hpp`。注册宏映射到 `RegistCoroutineTask`；调用语法只检查环境与解包返回值，不另起状态机。
+头文件：`bbt/coroutine/syntax/SyntaxMacro.hpp`。`bbtco` 注册独立协程。需要按顺序拿到结果时，直接在当前受管协程内调用函数。
 
-### `bbt_co_async(T)` / `bbt_co_await`
+### `bbt_co_async` / `bbt_co_await`
 
-头文件：`bbt/coroutine/syntax/Async.hpp`，也由 `SyntaxMacro.hpp` 和公共伞头 `coroutine.hpp` 引入；需链接 `bbt_coroutine`。
-
-有顺序依赖时用 `await`，不要用 `fire` 后再猜任务何时完成。下面在受管协程中执行 `bbt_co_await Answer()` 会得到 `42`：
+开发期检查挂起标记及生命周期风险，见[协程检查指南](safety-check.md)。
 
 ```cpp
-bbt_co_async(int) Answer()
+bbt_co_async int Answer()
 {
-    auto op = bbt_co_bind([] { return 41; });  // 此处只保存函数
-    const int value = bbt_co_await std::move(op);
-    bbt_co_return value + 1;
+    bbt_co_await bbtco_sleep(1);
+    return 42;
+}
+
+void StartAnswer()
+{
+    bbtco [] {
+        const int value = bbt_co_await Answer();
+        // 在同一个协程里使用 value。
+    };
 }
 ```
 
-把惰性操作改写成顺序 async 前，先确认调用方不依赖延迟执行。操作只能消费一次；延迟执行不能借用已经失效的栈变量，`std::string_view` 和 `std::ref` 都不会延长寿命。
+`bbt_co_async` 放在返回类型前，在声明和定义上都写，表示函数**可能**挂起。`Answer()` 返回的是 `int`，不再是包装对象。调用时立即进入函数，返回值、引用、`void` 和异常都遵循 C++ 规则。返回引用时，所指对象必须活到最后一次使用。不要把原来依赖 `[[nodiscard]]` 的返回值检查误当作仍然存在；有业务需要时给函数单独声明该属性。
 
-- `bbt_co_async(T)` 是带 `[[nodiscard]]` 的 `detail::AsyncOperation<T>` 返回类型，不是原始 `T` 的类型别名；顺序 async 函数体在调用时开始执行，惰性操作由 `bbt_co_bind` 构造；可变参数宏支持类型中的逗号（如 `std::pair<int, int>`）。
-- `bbt_co_return expr;` 按表达式推导值类型，衰减后须与声明的 `T` 一致；例如返回 `std::string` 时写 `bbt_co_return std::string("ok");`。`void` 用 `bbt_co_return_void;`。借用左值用 `bbt_co_return_ref(value);`；不要返回局部变量，所指对象须活到调用方最后一次使用引用。
-- `bbt_co_bind(f, args...)` 在绑定时求值实参并按值保存可调用对象和参数（左值拷贝、右值移动），不调用 `f`。消费时通过 `std::invoke` 语义以右值调用保存的对象与参数，推导值、左值引用或 `void` 结果，不支持右值引用结果。要借用外部参数可传 `std::ref` / `std::cref`；它们以及指针、视图和引用捕获都不延长对象寿命。返回的引用不能指向操作内部，因为操作在 `await` 返回前销毁。
-- `bbt_co_await` 仅限受管协程。`bbt_co_await f()` 展开为 `detail::AwaitHelper{} ->* f()`。C++17 先求值左侧：即使 `f` 是顺序 async 函数，在受管协程外调用也会在求值 `f` 的实参或进入函数体前抛出 `std::logic_error`。若裸写 `auto op = f();`，则没有这层入口检查，函数体立即执行；其中的 `await` 在执行到该处时才检查环境。
-- `bbt_co_await` 在当前有栈协程中执行操作，期间可通过已有 API 挂起；返回后解包。`bbt_co_fire` 将操作提交到 detached 协程，不等待最终结果。操作对象保存调用所需的参数和执行体，helper 不保存 worker/TLS 指针，恢复可迁移 worker，异常按 detached 任务契约处理。提交失败会在调用点抛出异常。
-- 普通值按值移出包装（因此类型需支持从右值构造），支持只移动值；`T&` / `const T&` 保留借用，调用方保证被引用对象寿命。操作对象的类型擦除载荷当前使用一次堆分配，业务类型的构造/移动和错误路径也可分配；正常路径仍有环境查询及可能的值移动，不承诺绝对零开销。
-- 优先级沿用 `->*`，并非原生关键字。例如取结果成员应写 `(bbt_co_await ReadPair()).first`，取反写 `!(bbt_co_await Ready())`；需要括号时括住整个 await 表达式。`decltype` 中按普通 C++ 非求值上下文处理。
-- 类型约束：惰性操作未经 `bbt_co_await` 或 `bbt_co_fire` 消费不能执行，普通值不能 await 或 fire；顺序 async 函数返回的已完成操作仍需通过 `bbt_co_await` 解包，丢弃操作对象产生 `nodiscard` 诊断。仅接受临时/右值操作对象，保存后消费需要显式 `std::move`。
-- `fire` 只放弃最终完成结果，不放弃提交失败和后台错误的处理责任。存在顺序依赖时必须使用 `await`。
-- 兼容的底层操作体若返回 `bbt_co_async_body(void)`，仍需显式 `return {};`；用 `bind` 绑定普通 `void` 函数不需要这一步。使用本库的仓库须开启 `-Werror=return-type -Werror=unused-result`（本库、infra、framework 各自在顶层 CMake 开启），直接丢弃操作对象会被拒绝。
+`bbt_co_await` 是空标记，只对应紧随其后的调用。例如 `bbt_co_await Save(Load())` 不覆盖 `Load()`，若两者都可能挂起，分别写标记。漏写标记由开发期检查器报告，而不是由普通编译保证。**它不检查协程环境。** 在原生线程误调时，参数和函数体都可能产生副作用，即使底层操作稍后拒绝也无法撤销。不要依靠旧版求值前抛异常的行为。
+
+### 保存任务与独立提交
+
+`bbt_co_bind(f, args...)` 立即求值并保存函数和参数（拷贝左值、移动右值），暂不调用 `f`。以下两种消费方式二选一：
+
+```cpp
+auto task = bbt_co_bind(Answer);
+const int value = bbt_co_await std::move(task).Run();  // 当前受管协程中执行
+
+auto other = bbt_co_bind(Answer);
+bbt_co_fire std::move(other);                          // 提交独立协程，不等待结果
+```
+
+- `bbt_co_await std::move(task)` **不会执行任务**。执行动作是 `.Run()`，保存的操作只能移动、消费一次。`fire` 不等待结果，但提交失败仍可在调用点抛异常，后台异常按独立任务契约处理。不要把 `fire` 用在已立即求值的普通返回值上。
+- 指针、视图、`std::ref` 和引用捕获都不延长对象寿命。返回引用不能指向随操作销毁的内部对象。不要把原生锁或工作线程局部状态带过挂起点。
+- **不兼容变更**：把 `bbt_co_async(T)` 改为 `bbt_co_async T`，把 `bbt_co_return*` 改为原生 `return`（`void` 可自然返回）。逐个核对保存、等待和提交位置。用同一版头、库和检查插件，重新编译全部调用方；不混用新旧二进制。保留 `-Werror=return-type -Werror=unused-result`，直接丢弃带 `[[nodiscard]]` 的绑定操作仍应失败。
 
 ### `bbtco`
 

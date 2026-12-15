@@ -26,14 +26,15 @@
  *   等 fd 事件（协程内） bbtco_wait_for(fd, event, ms);         Coroutine::YieldUntilFdEx
  *   事件触发后起协程     bbtco_ev_r(fd) [=](int fd, short ev){} _EventHelper + CoPoller::CreateEvent
  *   绑定待执行操作       bbt_co_bind(callable, args...)
- *   返回顺序 async 值    bbt_co_return value; / bbt_co_return_void;
- *   等待异步操作         bbt_co_await expr;
- *   放弃等待异步操作     bbt_co_fire expr;
+ *   标记可能挂起的函数   bbt_co_async int Fetch();
+ *   顺序调用             bbt_co_await Fetch();                    普通 C++ 调用
+ *   消费已保存的操作     bbt_co_await std::move(task).Run();       AsyncOperation::Run
+ *   投递已绑定的操作     bbt_co_fire std::move(task);              RegistCoroutineTask(cb, bool&)
  *   创建同步原语         bbtco_make_comutex() / _cocond / _corwmutex / _copool(n)
  * @endverbatim
  *
  * 共同约定：
- *  - async / bind / await / fire 的调用规则、建议写法与迁移示例见 docs/guides/api-reference.md「协程注册与调用语法」。
+ *  - async / bind / await / fire 的调用规则见 Async.hpp；顺序函数使用原生类型与 return。
  *  - 被启动的协程默认栈为 GlobalConfig::m_cfg_stack_size（当前默认 12 KiB）；
  *    协程里要放大对象、深递归或调用栈开销大的库，必须显式指定栈大小，见“已知缺口”。
  *  - 协程可能在任意 worker 线程执行、挂起后可能换线程恢复：不要把线程局部指针、

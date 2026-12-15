@@ -6,23 +6,19 @@
 
 using namespace bbt::coroutine;
 
-bbt_co_async(int) Fetch(int value)
+bbt_co_async int Fetch(int value)
 {
-    return bbt_co_bind(
-        [](int input) {
-            bbtco_sleep(1);
-            return input;
-        },
-        value);
+    bbt_co_await bbtco_sleep(1);
+    return value;
 }
 
-bbt_co_async(std::unique_ptr<int>) BuildAnswer(bool ready)
+bbt_co_async std::unique_ptr<int> BuildAnswer(bool ready)
 {
     if (!ready)
-        bbt_co_return std::unique_ptr<int>{};
+        return {};
     const int base = bbt_co_await Fetch(40);
     const int extra = bbt_co_await Fetch(2);
-    bbt_co_return std::make_unique<int>(base + extra);
+    return std::make_unique<int>(base + extra);
 }
 
 int bbtco_main()
@@ -37,7 +33,7 @@ int bbtco_main()
     bbt_co_fire std::move(operation);
 
     int value = 0;
-    if (published->Read(value) != 0)
+    if (bbt_co_await published->Read(value) != 0)
         return 1;
     std::printf("published: %d\n", value);
     return 0;

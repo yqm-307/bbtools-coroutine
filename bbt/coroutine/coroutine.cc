@@ -11,16 +11,6 @@
 
 namespace bbt::coroutine {
 
-/**
- * 检查放在构造函数里，是因为宏展开成 `AwaitHelper{} ->* f()`：C++17 保证左操作数
- * 先于右操作数求值，所以这里在 f() 的实参与函数体之前就抛出 std::logic_error。
- */
-detail::AwaitHelper::AwaitHelper()
-{
-    if (GetLocalCoroutineId() == 0)
-        throw std::logic_error("bbt_co_await requires a coroutine context");
-}
-
 bool IsInCoroutineContext()
 {
     return GetLocalCoroutineId() != 0;
