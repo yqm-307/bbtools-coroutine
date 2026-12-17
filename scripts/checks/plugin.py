@@ -1946,19 +1946,64 @@ class DomainGraph:
                 for ty in sorted(unknown):
                     self.gap(site, f'cannot prove captured payload ownership at {label}: {ty}')
 
-    def opaque_payload(self, ty, scope):
+    SAFE_STD_PREFIXES = (
+        'std::basic_string<', 'std::string', 'std::string_view', 'std::basic_string_view<',
+        'std::mutex', 'std::recursive_mutex', 'std::shared_mutex', 'std::condition_variable',
+        'std::atomic<', 'std::atomic_', 'std::chrono::', 'std::error_code', 'std::exception_ptr',
+        'std::thread::id', 'std::size_t', 'std::ptrdiff_t', 'std::uint', 'std::int',
+        'bbt::coroutine::Chan<', 'bbt::coroutine::sync::Chan<', 'bbt::coroutine::sync::CoWaiter',
+        'bbt::coroutine::sync::CoSignal', 'bbt::coroutine::sync::CoMutex', 'bbt::coroutine::sync::CoCond',
+    )
+    SAFE_CONTAINERS = re.compile(
+        r'^(?:std::(?:__\w+::)*)?(?:vector|deque|list|optional|variant|set|unordered_set|pair|tuple|map|unordered_map|array|enable_shared_from_this)<(.*)>$'
+    )
+
+    @staticmethod
+    def _split_template_args(inner):
+        args, depth, start = [], 0, 0
+        for i, ch in enumerate(inner):
+            if ch == '<':
+                depth += 1
+            elif ch == '>':
+                depth -= 1
+            elif ch == ',' and depth == 0:
+                args.append(inner[start:i].strip())
+                start = i + 1
+        if tail := inner[start:].strip():
+            args.append(tail)
+        return args
+
+    def opaque_payload(self, ty, scope, _seen=None):
         if not ty or '(lambda at ' in ty or CALLABLE_ERASURE.search(ty) or re.search(r'\(\s*[*&]', ty):
             return True
         raw = re.sub(r'^(?:(?:const|volatile)\s+)+|[\s*&]+$', '', ty)
+        raw = re.sub(r'\[\d*\]$', '', raw).strip()
+        if not raw:
+            return True
         name = self.type_name(raw, scope)
         if name in self.callable_records:
             return True
         if name in self.plain_records or PLAIN_TYPE.fullmatch(raw):
             return False
+        norm = re.sub(r'\bstd::__\w+::', 'std::', raw)
+        if any(norm == p or norm.startswith(p) for p in self.SAFE_STD_PREFIXES):
+            return False
         if SMART_POINTER.match(raw):
             inner = raw[raw.index('<') + 1:raw.rfind('>')]
-            return self.opaque_payload(inner, scope)
-        return not re.match(r'(?:std::(?:__\w+::)*(?:basic_string<|string\b)|bbt::coroutine::(?:sync::)?Chan<)', raw)
+            return self.opaque_payload(inner, scope, _seen)
+        if m := self.SAFE_CONTAINERS.match(norm):
+            args = self._split_template_args(m[1])
+            return any(self.opaque_payload(a, scope, _seen) for a in args if a and not a.isdigit() and 'allocator<' not in a and 'less<' not in a and 'hash<' not in a and 'equal_to<' not in a)
+        if name in self.layouts:
+            seen = set() if _seen is None else _seen
+            if name in seen:
+                return False
+            if self.restricted(name, scope):
+                return True
+            seen.add(name)
+            layout = self.layouts[name]
+            return any(self.opaque_payload(member.ty, name, seen) for member in layout.members)
+        return True
 
 
 class DomainCollector:
