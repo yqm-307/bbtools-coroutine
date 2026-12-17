@@ -3,7 +3,7 @@
   "api": 1,
   "version": "2.0",
   "contract": "bbt.coroutine.v2",
-  "sha256": "25700fa65eb995044cf5b16a6f7d46d22383e9dcff2ac3afa5e8490aed551d52",
+  "sha256": "f6ae896dda2a82c7c83c9c5d658c503500634a0f078bbb111cf5ffa5246a64e7",
   "headers": {
     "bbt/coroutine/coroutine.hpp": "1b95e37601ae4df1d75951318cc76ad0622c2f0cbb0f48128d7af64ff317184c",
     "bbt/coroutine/sync/Chan.hpp": "5c1b44299f0389f3c158ec39d06cf7cafb5b8f913e98c826b866a27121774966",
@@ -16,6 +16,7 @@
     "bbt/coroutine/syntax/_CoHelper.hpp": "cd206eaefed25e720efd5f969142c2c211b1ee3b2e26bf92960ce7f5b3864686",
     "bbt/coroutine/syntax/_EventHelper.hpp": "c0c504767009206847f048a5657b71601a74ab1830772d4869c515ad8ff398e2",
     "bbt/coroutine/pool/CoPool.hpp": "38a75a5751f7966214aedf901daa25c1d7b70a2f06f30165529dc0671e875e9a",
-    "bbt/coroutine/runtime/RuntimeMain.hpp": "3e42c7dcd9cc515686646a5c6f9d97e90ee0ead98b6155613439f5285e1c7d20"
+    "bbt/coroutine/runtime/RuntimeMain.hpp": "3e42c7dcd9cc515686646a5c6f9d97e90ee0ead98b6155613439f5285e1c7d20",
+    "bbt/coroutine/sync/CoWaiter.hpp": "5a4e671534afcb373abc51a398ed186908c953c205df6c92749dd253cff39240"
   }
 }

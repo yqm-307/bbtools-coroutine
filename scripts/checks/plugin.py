@@ -361,6 +361,9 @@ def prepare(ctx):
                 candidates.append((dep_root / include, False))
             for cand, is_local in candidates:
                 if cand.suffix in {'.h', '.hh', '.hpp', '.hxx'} and cand.is_file():
+                    if cand.name.startswith('__T'):
+                        header = None
+                        break
                     if cand.resolve() != cand:
                         graph.gap((path, 1, 1), 'non-canonical header path: ' + include)
                         if graph.domains:
@@ -527,9 +530,14 @@ class Collector:
             return self.position(len(self.prefix(span['start'])) + match.start())
         return None
 
-    @staticmethod
-    def is_c_stdio_alias(name, infos):
-        return name in ('printf', 'puts') and {i.get('usr') for i in infos} == {f'c:@N@std@UD@{name}', f'c:@F@{name}'}
+    C_STD_ALIASES = frozenset({
+        'printf', 'puts',
+        'tolower', 'toupper', 'isxdigit', 'isdigit', 'isalpha', 'isalnum', 'isspace', 'isprint', 'islower', 'isupper',
+    })
+
+    @classmethod
+    def is_c_stdio_alias(cls, name, infos):
+        return name in cls.C_STD_ALIASES and {i.get('usr') for i in infos} == {f'c:@N@std@UD@{name}', f'c:@F@{name}'}
 
     def task_callback(self, node, ref):
         """Return the callback argument index only for a resolved runtime API."""
@@ -1592,6 +1600,7 @@ class DomainLayout:
     members: tuple
     aggregate: bool
     union: bool
+    has_user_ctor: bool = False
 
 
 @dataclass(frozen=True)
@@ -1847,7 +1856,13 @@ class DomainGraph:
             if ctor:
                 self.edge(caller, ctor.uid, site)
             if owner in affected and (not ctor or not ctor.defined):
-                self.gap(site, f'cannot prove default member initialization for {owner}')
+                if (not ctor and signature in ('', 'void ()') and owner in self.layouts
+                        and not self.layouts[owner].has_user_ctor):
+                    layout = self.layouts[owner]
+                    omitted = [m for m in layout.members if m.default] if layout.union else list(layout.members)
+                    self.connect_members(caller, site, owner, omitted, affected, aggregate=False)
+                else:
+                    self.gap(site, f'cannot prove default member initialization for {owner}')
             for index in indexes:
                 if ctor and (default := self.defaults.get((ctor.uid, index))):
                     self.edge(caller, default, site)
@@ -1900,7 +1915,7 @@ class DomainGraph:
             elif (ty := self.member_type(member.ty, owner)) in affected:
                 layout = self.layouts[ty]
                 ctor = self.constructors.get(ty, {}).get('void ()')
-                if aggregate and layout.aggregate:
+                if not layout.has_user_ctor and not ctor:
                     if ty not in expanded:
                         expanded.add(ty)
                         pending.extend((ty, m) for m in layout.members if m.default or not layout.union)
@@ -2034,7 +2049,12 @@ class DomainCollector:
         elif kind == 'CXXRecord' and name and ' implicit ' not in arc:
             self.verify_type({'range': {'start': self.location(node), 'end': self.c.position(
                 len(self.c.prefix(self.location(node))) + len(name))}} if name == 'CoRuntimeOnly' and self.location(node) else {})
-            owner = scope = '::'.join(filter(None, (scope, name)))
+            qualified = name
+            if 'range' in node:
+                head = source_range(self.c.clean, node['range']).split('{', 1)[0]
+                if match := re.search(r'((?:[A-Za-z_]\w*::)+)' + re.escape(name) + r'\b', head):
+                    qualified = match[1] + name
+            owner = scope = '::'.join(filter(None, (scope, qualified)))
             self.records[address(node)] = owner
             bases = self.g.records[owner]
             traits = arc.partition('DefinitionData ')[2].partition('\n')[0].split()
@@ -2118,7 +2138,10 @@ class DomainCollector:
                     default = self.context(f'default member initializer {name}', site)
                     self.field_defaults.append((init, default, owner, site))
                 members.append(DomainMember(name, canonical_type(child), default))
-        self.g.layouts[owner] = DomainLayout(tuple(members), aggregate, union)
+        has_user_ctor = any(
+            child['kind'] == 'CXXConstructor' and ' implicit ' not in child.get('arcana', '')
+            for child in children(node))
+        self.g.layouts[owner] = DomainLayout(tuple(members), aggregate, union, has_user_ctor)
 
     def constructor(self, node, owner, site, *, defined, implicit=False):
         signature = constructor_signature(canonical_type(node))
@@ -2537,7 +2560,7 @@ class DomainCollector:
                 ref['kind'] == 'Member' and "'<bound member function type>'" not in arc):
             self.g.indirect.append((uid, site, 'indirect call: ' + name))
             return False
-        if name in ('printf', 'puts') and (pos := self.c.callee_position(ref)) and self.c.is_c_stdio_alias(
+        if name in self.c.C_STD_ALIASES and (pos := self.c.callee_position(ref)) and self.c.is_c_stdio_alias(
                 name, self.c.lookup('symbolInfo', pos) or []):
             return False
         target, info = self.resolve_ref(ref, uid, site)
