@@ -11,7 +11,7 @@
 
 namespace bbt::coroutine::detail {
 
-template <class T> bbt_co_async T AsyncOperation<T>::Run() &&
+template <class T, bool CrossDomainSafe> bbt_co_async T AsyncOperation<T, CrossDomainSafe>::Run() &&
 {
     RequireCoroutineContext();
     if (!m_body) {
@@ -22,9 +22,11 @@ template <class T> bbt_co_async T AsyncOperation<T>::Run() &&
 }
 
 template <class F, class... Args, class Result, class>
-AsyncOperation<Result> BindAsyncOperation(F&& callable, Args&&... args)
+AsyncOperation<Result, IsCrossDomainSafe_v<std::decay_t<F>, std::decay_t<Args>..., Result>>
+BindAsyncOperation(F&& callable, Args&&... args)
 {
-    return AsyncOperation<Result>(
+    constexpr bool kSafe = IsCrossDomainSafe_v<std::decay_t<F>, std::decay_t<Args>..., Result>;
+    return AsyncOperation<Result, kSafe>(
         [fn = std::decay_t<F>(std::forward<F>(callable)),
          saved = std::tuple<std::decay_t<Args>...>(std::forward<Args>(args)...)]() mutable -> Result {
             return std::apply(std::move(fn), std::move(saved));

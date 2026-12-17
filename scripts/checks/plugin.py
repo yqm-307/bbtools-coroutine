@@ -1,16 +1,25 @@
-"""MaySuspend rules for the native-return coroutine API. Never start a parser here."""
+"""Safety contracts for the native-return coroutine API. Never start a parser here."""
 from collections import defaultdict, deque
 from dataclasses import dataclass, replace
+from hashlib import sha256
+import json
 from pathlib import Path
 import re
+from urllib.parse import unquote, urlsplit
 
 from design import Check
 from design_ast import address, body, call_ref, children, function, reference, source_range, types, walk
 
 API = 1
-VERSION = '1.0'
-CONTRACT = 'bbt.may_suspend.v1'
+VERSION = '2.0'
+CONTRACT = 'bbt.coroutine.v2'
 SYNTAX = 'bbt/coroutine/syntax/'
+CO_MARKER = 'bbt/coroutine/object/CoRuntimeOnly.hpp'
+RUNTIME_MAIN = 'bbt/coroutine/runtime/RuntimeMain.hpp'
+SCHEDULER = 'bbt/coroutine/detail/Scheduler.hpp'
+CO_POOL = 'bbt/coroutine/pool/CoPool.hpp'
+TASK_MACROS = {'bbtco', 'bbtco_ref', 'bbtco_desc', 'bbtco_noexcept'}
+DOMAIN_RULES = {'D01', 'D02', 'D03', 'D04', 'D05', 'D06'}
 RULES = {
     'A01': ('missing-async', 'Declare a suspending caller or move the work to a managed task',
             '调用者可能挂起，补上声明或把操作移到受管任务中',
@@ -47,6 +56,22 @@ RULES = {
             '这个任务已经用过，请为每次执行单独创建任务',
             'auto t = bbt_co_bind(f); bbt_co_fire std::move(t); bbt_co_fire std::move(t);',
             'bbt_co_fire bbt_co_bind(f); bbt_co_fire bbt_co_bind(f);'),
+    'D01': ('domain-violation', 'Keep this call in its required execution domain', '请在要求的执行域内调用',
+            'int main() { Service service; }', 'int bbtco_main() { Service service; return 0; }\nBBTCO_MAIN()'),
+    'D02': ('domain-redeclaration', 'Publish the same execution-domain contract at every declaration',
+            '声明与定义须公开同一执行域约束', 'void f();\nvoid f() { Service::Create(); }',
+            'bbt_co_domain_only void f();\nbbt_co_domain_only void f() { Service::Create(); }'),
+    'D03': ('domain-widening', 'Do not widen a coroutine-only type through a member or base interface',
+            '不要通过成员或基类接口扩大纯协程类型的调用域', 'Base& base = service;',
+            'auto snapshot = service.Snapshot();'),
+    'D04': ('domain-api-exposure', 'Keep coroutine-only types out of unrestricted interfaces and static storage',
+            '普通接口与静态存储不得暴露纯协程类型', 'static std::shared_ptr<Service> service;',
+            'bbt_co_domain_only void use(Service& service);'),
+    'D05': ('domain-ownership-escape', 'Pass ordinary data, not coroutine-only capabilities, across this boundary',
+            '跨域传普通数据，不传纯协程能力', 'bbtco [service] { service->Work(); };',
+            'bbtco [request] { Service service; service.Work(request); };'),
+    'D06': ('domain-unknown', 'Supply verifiable evidence for the execution domain', '补齐可验证的执行域证据',
+            'bbtco erased_callback;', 'bbtco [] { DoWork(); };'),
 }
 SAFETY_NOTES = {
     'C01': ('A suspended task can block a worker or unlock from a different thread.', '线程可能被阻塞，恢复后也可能由另一个线程解锁。',
@@ -57,8 +82,21 @@ SAFETY_NOTES = {
             'Copying a view or pointer does not copy its backing storage.', '复制视图或指针不会延长底层数据的寿命。'),
     'C04': ('Run or fire consumes a bound operation once.', '一次绑定只能供 Run 或 fire 消费一次。',
             'std::move alone does not run an operation.', '单独写 std::move 不会执行任务。'),
+    'D01': ('A callable must satisfy every execution-domain requirement on its call path.', '调用链必须满足每一处执行域前提。',
+            'An annotation states a precondition; it does not switch domains.', '标注只声明前提，不切换执行域。'),
+    'D02': ('Other translation units may see only the declaration.', '其他编译单元可能只看到声明。',
+            'Use the same annotation on the definition; async implies CoOnly.', '定义也要同步标注；async 隐含 CoOnly。'),
+    'D03': ('An unrestricted base can be called or destroyed outside the coroutine runtime.', '普通基类可能在协程运行时以外被调用或销毁。',
+            'Neither private inheritance nor smart pointers relax the type contract.', '私有继承和智能指针都不能放宽类型契约。'),
+    'D04': ('Unrestricted interfaces and static storage can outlive the required domain.', '普通接口和静态存储可能越过所需执行域的寿命。',
+            'A pointer, weak reference or nested wrapper can still expose a capability.', '指针、弱引用和嵌套包装仍可暴露能力。'),
+    'D05': ('Detached captures can be destroyed on a native worker or on submission failure.', '独立任务的捕获可能在原生 worker 或提交失败路径上销毁。',
+            'Moving a handle or erasing its type does not make its release safe.', '移动句柄或擦除类型并不能保证释放安全。'),
+    'D06': ('An unresolved target or untrusted header cannot establish a domain contract.', '目标未解析或头文件来源不可信，无法建立执行域契约。',
+            'Use the real compilation database and matching pinned headers; do not bypass the gap.',
+            '使用真实编译数据库与匹配的固定头文件，不要绕过缺口。'),
 }
-ERRORS = {'A01', 'A02', 'A04', 'A05'}
+ERRORS = {'A01', 'A02', 'A04', 'A05'} | (DOMAIN_RULES - {'D06'})
 
 
 def guidance(rule, zh):
@@ -83,9 +121,14 @@ def run(ctx, result):
     if not graph.finished:
         graph.finish()
     rule = result.check.source_ref
-    if rule == ('A07' if 'A07' in ctx.checks else min(ctx.checks)):
+    legacy = ctx.checks - DOMAIN_RULES
+    if legacy and rule == ('A07' if 'A07' in legacy else min(legacy)):
         for detail in sorted(graph.gaps):
             result.gap('A07', detail)
+    domains = ctx.checks & DOMAIN_RULES
+    if domains and rule == ('D06' if 'D06' in domains else min(domains)):
+        for detail in sorted(graph.domains.gaps):
+            result.gap('D06', detail)
     for (file, line, column), symbol, path in graph.rows[rule]:
         msg = RULES[rule][2 if ctx.lang == 'zh' else 1]
         facts = dict(column=column, path=[dict(symbol=s, file=p, line=n, column=c) for s, (p, n, c) in path])
@@ -93,7 +136,7 @@ def run(ctx, result):
                    status='violation' if rule in ERRORS else 'candidate')
 
 
-CHECKS = [Check(key, value[0], 'contract' if key in ERRORS else 'clue', run, missing_codes=('A07',),
+CHECKS = [Check(key, value[0], 'contract' if key in ERRORS else 'clue', run, missing_codes=('A07', 'D06'),
                 guidance=lambda zh, rule=key: guidance(rule, zh)) for key, value in RULES.items()]
 
 
@@ -114,14 +157,41 @@ class Call:
     marked: bool | None  # Unknown marker provenance need not erase a verified call edge.
 
 
+def verified_header_uris(ctx, header_root):
+    if hasattr(ctx, 'pinned_headers'):
+        return {name: (header_root / name).as_uri() for name in ctx.pinned_headers}
+
+    # The original driver verifies the pins but does not expose them to the plugin.
+    # Use the manifest from the trusted installation, never one in the scan tree.
+    source = Path(__file__)
+    manifest = source.with_name('plugin.json')
+    if manifest.is_relative_to(ctx.root) or manifest.resolve(strict=True) != manifest:
+        raise ValueError('expected canonical plugin.json beside the trusted plugin.py')
+    pins = json.loads(manifest.read_text(encoding='utf-8'))
+    if sha256(source.read_bytes()).hexdigest() != pins['sha256']:
+        raise ValueError('plugin.json does not match the installed plugin.py')
+    uris = {}
+    for name, digest in pins['headers'].items():
+        relative = Path(name)
+        header = ctx.root / relative
+        if (relative.is_absolute() or '..' in relative.parts or header.resolve(strict=True) != header
+                or not header.is_file() or sha256(header.read_bytes()).hexdigest() != digest):
+            raise ValueError(f'invalid pinned header: {name}')
+        uris[name] = header.as_uri()
+    return uris
+
+
 class Graph:
     def __init__(self, ctx):
         self.ctx = ctx
+        self.header_root = getattr(ctx, 'header_root', ctx.root)
+        self.pinned = verified_header_uris(ctx, self.header_root) if ctx.checks & DOMAIN_RULES else {}
         self.reachable = {(ctx.root / path).as_uri() for path in ctx.sources}
         self.decls = defaultdict(list)
         self.calls = []
         self.entries = set()
         self.task_events = {}
+        self.task_operands = {}
         self.thread_local_ids = defaultdict(set)
         self.storage = {}
         self.external_vars = defaultdict(dict)
@@ -131,15 +201,19 @@ class Graph:
         self.uncertain = set()
         self.names = {}
         self.gaps = set()
+        self.indirect_call_gaps = set()
         self.rows = defaultdict(list)
         self.seen = set()
         self.forward = {}
         self.wrapped = []
         self.finished = False
+        self.domains = DomainGraph(self) if ctx.checks & DOMAIN_RULES else None
 
-    def gap(self, site, reason, caller=None):
+    def gap(self, site, reason, caller=None, *, indirect_call=False):
         if caller:
             self.uncertain.add(caller)
+        if indirect_call:
+            self.indirect_call_gaps.add(site)
         path, line, col = site
         action = '请核对声明、宏来源和编译参数' if self.ctx.lang == 'zh' else 'verify declarations, macros and build flags'
         self.gaps.add(f'{path}:{line}:{col}: {reason}; {action}')
@@ -220,6 +294,8 @@ class Graph:
                 check_thread_state(self, path, caller, block)
             if self.ctx.checks & {'C03', 'C04'}:
                 check_task_flow(self, path, caller, block)
+        if self.domains:
+            self.domains.finish()
         self.finished = True
 
     def resolve_wrappers(self):
@@ -228,7 +304,7 @@ class Graph:
             while key and key[0] not in chain:
                 name, uri, line, col = key
                 chain.append(name)
-                if name == 'bbt_co_await' and uri == (self.ctx.root / SYNTAX / 'Async.hpp').as_uri():
+                if name == 'bbt_co_await' and uri == (self.header_root / SYNTAX / 'Async.hpp').as_uri():
                     self.calls.append(call)
                     break
                 key = self.forward.get((uri, line, col))
@@ -253,7 +329,7 @@ def symbols(items):
         yield item['name'], item['selectionRange']['start']
         yield from symbols(item.get('children', ()))
 
-INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"\n]+)"', re.M)
+INCLUDE = re.compile(r'^\s*#\s*include\s*(?:"([^"\n]+)"|<([^>\n]+)>)', re.M)
 
 
 def prepare(ctx):
@@ -262,18 +338,24 @@ def prepare(ctx):
     todo = list(ctx.sources.items())
     while todo:
         path, text = todo.pop()
-        for include in INCLUDE.findall(text):
+        for quoted, angled in INCLUDE.findall(text):
+            include = quoted or angled
             if Path(include).is_absolute() or '..' in Path(include).parts:
                 graph.gap((path, 1, 1), 'expected a project-local header: ' + include)
+                if graph.domains:
+                    graph.domains.gap((path, 1, 1), 'expected a project-local header: ' + include)
                 continue
-            header = ctx.root / Path(path).parent / include
+            header = ctx.root / (Path(path).parent if quoted else Path()) / include
             if header.suffix not in {'.h', '.hh', '.hpp', '.hxx'} or not header.is_file():
                 continue
             if header.resolve() != header:
                 graph.gap((path, 1, 1), 'non-canonical header path: ' + include)
+                if graph.domains:
+                    graph.domains.gap((path, 1, 1), 'non-canonical header path: ' + include)
                 continue
             relative = header.relative_to(ctx.root).as_posix()
-            if relative.startswith('bbt/coroutine/') or relative in ctx.declarations:
+            if (header.is_relative_to(graph.header_root / 'bbt/coroutine')
+                    or relative in ctx.declarations):
                 continue
             if len(ctx.declarations) >= 64:
                 raise ValueError('more than 64 local headers; narrow the selection')
@@ -285,9 +367,15 @@ def inspect(ctx, path, tree, lookup):
     graph = ctx.state['graph']
     if path in ctx.declarations and (ctx.root / path).as_uri() not in graph.reachable:
         graph.gap((path, 1, 1), 'unconfirmed include path')
+        if graph.domains:
+            graph.domains.gap((path, 1, 1), 'unconfirmed include path')
         return
-    graph.reachable.update(link.get('target') for link in lookup('documentLink', ZERO) or [])
-    Collector(graph, path, lookup).collect(tree)
+    links = lookup('documentLink', ZERO) or []
+    graph.reachable.update(link.get('target') for link in links)
+    collector = Collector(graph, path, lookup)
+    collector.collect(tree)
+    if graph.domains:
+        DomainCollector(collector).collect(tree, links)
 
 
 class Collector:
@@ -297,9 +385,16 @@ class Collector:
         self.path = path
         self.text = graph.ctx.sources[path]
         self.clean = COMMENT.sub(lambda m: re.sub(r'[^\n]', ' ', m[0]), self.text)
-        self.lookup = lookup
+        self.lookup_rpc = lookup
+        self.lookups = {}
         self.ids = {}
         self.marked_spans = {}
+
+    def lookup(self, method, pos):
+        key = method, pos_key(pos)
+        if key not in self.lookups:
+            self.lookups[key] = self.lookup_rpc(method, pos)
+        return self.lookups[key]
 
     def collect(self, tree):
         for m in (*FORWARD.finditer(self.clean), *ALIAS.finditer(self.clean)):
@@ -309,6 +404,7 @@ class Collector:
                 key = ((self.root / self.path).as_uri(), *pos_key(self.position(m.start(1))))
                 self.graph.forward[key] = (target, ref['uri'], *pos_key(ref['range']['start']))
         names = list(symbols(self.lookup('documentSymbol', ZERO) or []))
+        self.symbols = names
 
         def visit(node):
             if node['kind'] == 'Var' and 'C02' in self.graph.ctx.checks:
@@ -384,19 +480,60 @@ class Collector:
         return refs[0] if len(refs) == 1 else None
 
     def trusted(self, pos, name):
-        header = 'Async.hpp' if name.startswith('bbt_co_') else 'SyntaxMacro.hpp'
+        header = SYNTAX + ('Async.hpp' if name.startswith('bbt_co_') else 'SyntaxMacro.hpp')
         if name.startswith('BBTCO_MAIN'):
-            header = 'RuntimeMacros.hpp'
+            header = SYNTAX + 'RuntimeMacros.hpp'
+        if name in ('bbt_co_domain_only', 'bbt_co_native_only', 'BBT_CO_DOMAIN_CLASS_ATTR'):
+            header = CO_MARKER
         ref = self.definition(pos, name)
-        if ref and ref['uri'] == (self.root / SYNTAX / header).as_uri():
+        if ref and ref['uri'] == (self.graph.header_root / header).as_uri():
             line, col = pos_key(ref['range']['start'])
-            return SYNTAX + header, line + 1, col + 1
+            return header, line + 1, col + 1
         return None
 
     def token(self, pos):
         suffix = self.clean[len(self.prefix(pos)):]
         match = re.match(r'\w+', suffix)
         return match[0] if match else ''
+
+    def callee_position(self, ref):
+        if not ref or not ref.get('range') or not (name := ref.get('detail')):
+            return None
+        span = ref['range']
+        spelled = source_range(self.clean, span)
+        if name.startswith('operator') and spelled.rstrip().endswith(name.removeprefix('operator')):
+            return self.position(len(self.prefix(span['end'])) - len(name.removeprefix('operator')))
+        match = re.search(r'(?<!\w)' + re.escape(name) + r'(?=\s*(?:<|$))', spelled)
+        if match:
+            return self.position(len(self.prefix(span['start'])) + match.start())
+        return None
+
+    @staticmethod
+    def is_c_stdio_alias(name, infos):
+        return name in ('printf', 'puts') and {i.get('usr') for i in infos} == {f'c:@N@std@UD@{name}', f'c:@F@{name}'}
+
+    def task_callback(self, node, ref):
+        """Return the callback argument index only for a resolved runtime API."""
+        name = ref.get('detail', '') if ref else ''
+        if name.startswith('RegistCoroutineTask'):
+            owner, header = 'bbt::coroutine::detail::Scheduler::', SCHEDULER
+        elif name.startswith('Submit'):
+            owner, header = 'bbt::coroutine::pool::CoPool::', CO_POOL
+        elif name == 'OnMainTaskDone':
+            owner, header = 'bbt::coroutine::HostHookContext::', RUNTIME_MAIN
+        else:
+            return None
+        pos = self.callee_position(ref)
+        if not pos or not self.origin(pos, header) or not any(
+                i.get('containerName') == owner for i in self.lookup('symbolInfo', pos) or []):
+            return None
+        args = children(node)[1:]
+        # The leading operands are routing/stack options; the rest are status/description.
+        first = 1 if name == 'RegistCoroutineTaskOn' else 0
+        if first < len(args) and any(t in ('bbt::coroutine::StackRequest', 'StackRequest', 'size_t',
+                                           'std::size_t', 'unsigned long', 'unsigned int') for t in types(args[first])):
+            first += 1
+        return first + 1
 
     def declare(self, node, names):
         g = self.graph
@@ -471,7 +608,7 @@ class Collector:
                     self.graph.yield_sites[id(item)] = site
                     self.anchor('bbtco_yield', origin, caller, site, True)
 
-    def visit(self, node, caller, entry=False):
+    def visit(self, node, caller, entry=False, generated=False):
         kind = node['kind']
         if kind in ('CXXRecord', 'Record', 'UnaryExprOrTypeTrait', 'CXXNoexcept') or node.get('role') == 'type':
             return
@@ -493,17 +630,27 @@ class Collector:
             if id(node) not in self.graph.yield_sites:
                 self.graph.gap(self.graph.decls[caller][-1].site, 'cannot locate expanded do statement', caller)
             return
-        if kind in ('Do', 'DeclStmt') and 'range' in node:
+        if kind in ('Do', 'Decl', 'DeclStmt') and 'range' in node:
             start = node['range']['start']
             macro = self.token(start)
             if macro in ('bbtco_yield', 'bbtco_wait_for') and (origin := self.trusted(start, macro)):
                 self.anchor(macro, origin, caller, self.site(node), True)
                 if macro == 'bbtco_yield':
                     return
-        if kind in ('Call', 'CXXMemberCall', 'CXXOperatorCall'):
+                generated = True
+            elif macro == 'bbtco_defer' and self.trusted(start, macro):
+                generated = True
+        callback = None
+        if kind in CALL_KINDS and (not generated or 'range' in node):
             entry = self.call(node, caller)
-        for child in children(node):
-            self.visit(child, caller, entry and child is children(node)[-1])
+            callback = self.graph.task_operands.get(id(node)) if entry else None
+            if 'range' in node:
+                start = node['range']['start']
+                token = self.token(start)
+                if ((token in TASK_MACROS or token.startswith('bbtco_ev_')) and self.trusted(start, token)):
+                    generated = True
+        for i, child in enumerate(children(node)):
+            self.visit(child, caller, i == callback if callback is not None else entry and child is children(node)[-1], generated)
 
     def marker(self, node, caller, site):
         # Preorder visits the full call before a nested receiver with the
@@ -543,7 +690,7 @@ class Collector:
 
     def origin(self, pos, header):
         locations = self.lookup('declaration', pos) or []
-        if len(locations) == 1 and locations[0]['uri'] == (self.root / header).as_uri():
+        if len(locations) == 1 and locations[0]['uri'] == (self.graph.header_root / header).as_uri():
             line, col = pos_key(locations[0]['range']['start'])
             return header, line + 1, col + 1
         return None
@@ -551,15 +698,16 @@ class Collector:
     def call(self, node, caller):
         site, ref = self.site(node), call_ref(node)
         if not ref or 'range' not in node:
-            self.graph.gap(site, 'call without direct target/range', caller)
+            self.graph.gap(site, 'call without direct target/range', caller, indirect_call='range' in node)
             return False
         start, name = node['range']['start'], ref.get('detail', '')
         token = self.token(start)
-        if name in ('operator-', 'operator+') and token in ('bbtco', 'bbtco_ref', 'bbtco_desc', 'bbtco_noexcept'):
+        if name in ('operator-', 'operator+') and (token in TASK_MACROS or token.startswith('bbtco_ev_')):
             if self.trusted(start, token):
                 if not any(c['kind'] == 'Lambda' for c in walk(children(node)[-1])):
                     self.graph.gap(site, 'unsupported entry', caller)
                 self.graph.task_events[id(node)] = 'entry'
+                self.graph.task_operands[id(node)] = len(children(node)) - 1
                 return True
         if name == 'BindAsyncOperation' and self.trusted(start, 'bbt_co_bind'):
             self.graph.task_events[id(node)] = 'bind'
@@ -567,7 +715,7 @@ class Collector:
         if name == 'operator->*' and self.trusted(start, 'bbt_co_fire'):
             self.graph.task_events[id(node)] = 'fire'
             return False
-        if name == 'Create' and self.trusted(start, 'bbtco_make_comutex'):
+        if name == 'Create' and token in ('bbtco_make_comutex', 'bbtco_make_copool') and self.trusted(start, token):
             return False
         if name == 'Hook_Sleep' and (origin := self.trusted(start, 'bbtco_sleep')):
             self.anchor('bbtco_sleep', origin, caller, site, self.marker(node, caller, site))
@@ -586,18 +734,23 @@ class Collector:
             return False
         if name == 'operator=' and any(t.startswith('bbt::coroutine::detail::AsyncOperation<') for t in types(receiver)):
             return False
-        # Locate a spelled identifier, including qualified calls with explicit template arguments.
-        spelled = source_range(self.text, ref['range'])
-        callee = re.search(r'\b' + re.escape(name) + r'(?:\s*<[^<>]*>)?$', spelled)
-        if not callee:
+        if name == 'operator=' and any(t in ('std::optional<bbt::coroutine::StackRequest>',
+                                            'std::optional<bbt::coroutine::StackConfig>') for t in types(receiver)):
+            return False
+        if index := self.task_callback(node, ref):
+            if name != 'OnMainTaskDone':
+                self.graph.task_events[id(node)] = 'entry'
+                self.graph.task_operands[id(node)] = index
+                return True
+        pos = self.callee_position(ref)
+        if pos is None:
             self.graph.gap(site, 'callee not spelled directly', caller)
             return False
-        pos = self.position(len(self.prefix(ref['range']['start'])) + callee.start())
         infos = self.lookup('symbolInfo', pos) or []
-        if name == 'printf' and {i.get('usr') for i in infos} == {'c:@N@std@UD@printf', 'c:@F@printf'}:
+        if self.is_c_stdio_alias(name, infos):
             return False
         if len(infos) != 1 or 'ParmVar ' in ref['arcana']:
-            self.graph.gap(site, 'indirect or ambiguous call: ' + name, caller)
+            self.graph.gap(site, 'indirect or ambiguous call: ' + name, caller, indirect_call=True)
             return False
         usr = infos[0]['usr']
         if usr.startswith('c:@N@std@'):
@@ -608,8 +761,12 @@ class Collector:
         if name == 'Chan' and usr.startswith('c:@N@bbt@N@coroutine@FT@'):
             if self.origin(pos, 'bbt/coroutine/coroutine.hpp'):
                 return False
+        if name == 'GetLocalCoroutineStackSize' and self.origin(pos, 'bbt/coroutine/coroutine.hpp'):
+            return False
+        if name == 'Release' and '@S@CoPool@F@Release#' in usr and self.origin(pos, CO_POOL):
+            return False
         if '@F@' not in usr:
-            self.graph.gap(site, 'indirect or unsupported callee: ' + name, caller)
+            self.graph.gap(site, 'indirect or unsupported callee: ' + name, caller, indirect_call=True)
             return False
         marked = self.marker(node, caller, site)
         if usr.startswith('c:@N@bbt@N@coroutine@N@sync@') and '@Chan@F@' in usr:
@@ -1284,7 +1441,8 @@ class _TaskFlow:
             elif any(self.typed(node, p) for p in (_TASK_VIEW_TYPE, _TASK_REF_TYPE, _TASK_POINTER_TYPE)):
                 self.handles[key] = self.handle(self.init(node), node)
         if event == 'entry':
-            operand = self.unwrap(parts[-1], construct=True) if len(parts) >= 2 else None
+            index = self.graph.task_operands[id(node)]
+            operand = self.unwrap(parts[index], construct=True) if index < len(parts) else None
             if operand is not None and operand['kind'] == 'Lambda':
                 span = node.get('range')
                 macro_ref = bool(span and re.match(r'bbtco_ref\b', source_range(self.text, span)))
@@ -1312,3 +1470,1092 @@ class _TaskFlow:
             key = self.key(parts[0])
             if key in self.operations:
                 self.forget(key)
+
+
+CO, NATIVE = 1, 2
+BOTH = CO | NATIVE
+CO_TYPE = 'bbt::coroutine::CoRuntimeOnly'
+DOMAIN_ATTRS = {
+    'bbt_co_domain_only': ('bbt.domain.co_only', CO),
+    'bbt_co_native_only': ('bbt.domain.native_only', NATIVE),
+    'bbt_co_async': ('bbt.may_suspend', CO),
+}
+NATIVE_ENTRIES = {'main', 'setup_runtime', 'bbtco_main_thread_hook', 'bbtco_main_host_hook'}
+CALL_KINDS = {'Call', 'CXXMemberCall', 'CXXOperatorCall'}
+CONSTRUCT_KINDS = {'CXXConstruct', 'CXXTemporaryObject'}
+SMART_POINTER = re.compile(r'^(?:const )?std::(?:__\w+::)*(?:unique_ptr|shared_ptr|weak_ptr)<')
+ERASURE_TYPE = re.compile(r'^(?:const )?std::(?:__\w+::)*(?:function<|any\b|promise<|(?:shared_)?future<)')
+CALLABLE_ERASURE = re.compile(r'\bstd::(?:__\w+::)*(?:(?:move_only_|copyable_)?function|function_ref|any)\b')
+PLAIN_TYPE = re.compile(r'(?:(?:const|volatile|unsigned|signed|short|long)\s+)*(?:bool|char(?:8_t|16_t|32_t)?|'
+                        r'wchar_t|int|short|long|float|double|void|std::nullptr_t|std::byte)\b')
+THREAD_TYPE = re.compile(r'std::(?:__\w+::)*j?thread')
+TYPE_NAMES = re.compile(r'(?<![\w:])(?:::)?[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*')
+AST_TYPE = re.compile(r"'([^'\n]+)'(?::'([^'\n]+)')?")
+OVERRIDES = re.compile(r"(0x[0-9a-f]+) ([^\s]+) '[^']+'")
+DEFAULT_ARG = 'CXXDefaultArg'
+DEFAULT_INIT = {'CXXDefaultInit', 'CXXDefaultInitExpr'}
+
+
+def canonical_type(node):
+    match = AST_TYPE.search(node.get('arcana', ''))
+    return (match[2] or match[1]).removeprefix('::') if match else ''
+
+
+def domain_exprs(node):
+    return tuple(c for c in children(node) if c.get('role') == 'expression' and c['kind'] != DEFAULT_ARG)
+
+
+def constructor_signature(ty):
+    return ty.split(' noexcept', 1)[0] if ty.startswith('void (') else ''
+
+
+def sccs(outgoing, vertices):
+    """Iterative Tarjan; components are yielded with their callees already closed."""
+    indices, low, open_nodes, opened = {}, {}, [], set()
+
+    def enter(node):
+        indices[node] = low[node] = len(indices)
+        open_nodes.append(node)
+        opened.add(node)
+        return node, iter(e.target for e in outgoing.get(node, ()))
+
+    for vertex in sorted(vertices):
+        if vertex in indices:
+            continue
+        frames = [enter(vertex)]
+        while frames:
+            node, edges = frames[-1]
+            target = next(edges, None)
+            if target is not None:
+                if target not in indices:
+                    frames.append(enter(target))
+                elif target in opened:
+                    low[node] = min(low[node], indices[target])
+                continue
+            frames.pop()
+            if frames:
+                parent = frames[-1][0]
+                low[parent] = min(low[parent], low[node])
+            if low[node] == indices[node]:
+                component = []
+                while True:
+                    member = open_nodes.pop()
+                    opened.remove(member)
+                    component.append(member)
+                    if member == node:
+                        break
+                yield component
+
+
+@dataclass(frozen=True)
+class DomainDecl:
+    site: tuple
+    owner: str
+    signature: tuple
+    scope: str
+    declared: int
+    async_marked: bool
+    defined: bool
+    public: bool
+    exported: bool
+    overrides: tuple
+
+
+@dataclass(frozen=True)
+class DomainMember:
+    name: str
+    ty: str
+    default: str | None
+
+
+@dataclass(frozen=True)
+class DomainLayout:
+    members: tuple
+    aggregate: bool
+    union: bool
+
+
+@dataclass(frozen=True)
+class DomainConstructor:
+    uid: str
+    site: tuple
+    defined: bool
+    uses_defaults: bool
+    overridden: frozenset
+
+
+class DomainGraph:
+    def __init__(self, graph):
+        self.graph = graph
+        self.gaps = set()
+        self.decls = defaultdict(list)
+        self.records = defaultdict(set)
+        self.co_types = {CO_TYPE}
+        self.roots = defaultdict(dict)
+        self.seeds = {CO: {}, NATIVE: {}}
+        self.async_seeds = set()
+        self.outgoing = defaultdict(list)
+        self.incoming = defaultdict(list)
+        self.indirect = []
+        self.external = []
+        self.inspected = set()
+        # Collect typed operations first. Header ASTs may arrive after their users.
+        self.operations = []
+        self.storage = []
+        self.upcasts = []
+        self.payloads = []
+        self.stored_values = defaultdict(list)
+        self.returned_values = defaultdict(list)
+        self.callable_records = set()
+        self.plain_records = set()
+        self.defaults = {}
+        self.default_uses = []
+        self.layouts = {}
+        self.constructors = defaultdict(dict)
+        self.constructor_uses = []
+        self.aggregate_uses = []
+
+    def gap(self, site, detail):
+        file, line, col = site
+        self.gaps.add(f'{file}:{line}:{col}: {detail}')
+
+    def edge(self, caller, target, site):
+        edge = Call(caller, target, site, None)
+        self.outgoing[caller].append(edge)
+        self.incoming[target].append(edge)
+
+    def seed(self, uid, mask, site, *, async_only=False):
+        for bit, seeds in self.seeds.items():
+            if mask & bit:
+                seeds.setdefault(uid, site)
+        if mask & CO:
+            if async_only:
+                self.async_seeds.add(uid)
+            else:
+                self.async_seeds.discard(uid)
+
+    def anchor(self, caller, label, origin, site, bit, *, async_only=False):
+        uid = f'{label}:{origin!r}'
+        self.graph.names[uid] = label
+        self.seed(uid, bit, origin, async_only=async_only)
+        self.edge(caller, uid, site)
+
+    def type_name(self, name, scope):
+        if name in self.records or name in self.co_types:
+            return name
+        while scope:
+            candidate = scope + '::' + name
+            if candidate in self.records or candidate in self.co_types:
+                return candidate
+            scope = scope.rpartition('::')[0]
+        return name
+
+    def restricted(self, ty, scope):
+        if 'bbt::coroutine::detail::AsyncOperation<' in ty and re.search(r',\s*false\s*>', ty):
+            return True
+        if ty.startswith(('(lambda at ', 'const (lambda at ')):
+            return False
+        return any(self.type_name(m[0].removeprefix('::'), scope) in self.co_types for m in TYPE_NAMES.finditer(ty))
+
+    def close_types(self):
+        derived = defaultdict(set)
+        for name, bases in self.records.items():
+            for base in bases:
+                derived[self.type_name(base, name.rpartition('::')[0])].add(name)
+        queue = deque(self.co_types)
+        while queue:
+            for name in sorted(derived[queue.popleft()] - self.co_types):
+                self.co_types.add(name)
+                queue.append(name)
+
+    def shortest(self, seeds):
+        # Keep predecessors, not whole path copies at every vertex.
+        routes = dict.fromkeys(seeds)
+        queue = deque(sorted(seeds, key=lambda uid: (seeds[uid], uid)))
+        while queue:
+            target = queue.popleft()
+            for edge in self.incoming.get(target, ()):
+                if edge.caller not in routes:
+                    routes[edge.caller] = edge
+                    queue.append(edge.caller)
+        return routes
+
+    def witness(self, uid, bit, routes):
+        path = []
+        while edge := routes[bit][uid]:
+            path.append((uid, edge.site))
+            uid = edge.target
+        return path + [(uid, self.seeds[bit][uid])]
+
+    def finish(self):
+        emit = self.graph.emit
+        self.close_types()
+        self.connect_initializers()
+        for uid, declarations in self.decls.items():
+            for d in declarations:
+                member = d.owner in self.co_types
+                if d.declared & NATIVE and member:
+                    emit('D03', d.site, uid, [(uid, d.site)])
+                self.seed(uid, d.declared | (CO if member or d.async_marked else 0), d.site,
+                          async_only=d.async_marked and not (member or d.declared & CO))
+                if d.declared & NATIVE or member or d.declared & CO or d.async_marked:
+                    for bit in (CO, NATIVE):
+                        if (d.declared | (CO if member or d.async_marked else 0)) & bit:
+                            self.roots[uid].setdefault(bit, d.site)
+        for uid, label, site, candidates, scope in self.operations:
+            if any(self.restricted(t, scope) for t in candidates):
+                self.anchor(uid, label, site, site, CO)
+        for uid, declarations in self.decls.items():
+            for d in declarations:
+                if d.owner in self.co_types and any(
+                        not (self.type_name(owner, d.scope) in self.co_types or target in self.seeds[CO])
+                        for target, owner in d.overrides):
+                    emit('D03', d.site, uid, [(uid, d.site)])
+                if d.public and uid not in self.seeds[CO] and CO not in self.roots.get(uid, {}) and any(
+                        self.restricted(t, d.scope) for t in d.signature):
+                    emit('D04', d.site, uid, [(uid, d.site)])
+        for label, site, ty, scope, owner in self.storage:
+            if owner not in self.co_types and self.restricted(ty, scope):
+                emit('D04', site, label, [(label, site)])
+        for label, site, source, target, scope in self.upcasts:
+            if self.restricted(source, scope) and not self.restricted(target, scope):
+                emit('D03', site, label, [(source, site), (target, site)])
+
+        required = {}
+        vertices = self.decls.keys() | self.roots.keys() | self.outgoing.keys() | self.incoming.keys()
+        for group in sccs(self.outgoing, vertices):
+            mask = 0
+            for uid in group:
+                for bit, seeds in self.seeds.items():
+                    if uid in seeds:
+                        mask |= bit
+                for edge in self.outgoing.get(uid, ()):
+                    mask |= required.get(edge.target, 0)
+            required.update(dict.fromkeys(group, mask))
+        routes = {bit: self.shortest(seeds) for bit, seeds in self.seeds.items()}
+        non_async = self.shortest({u: s for u, s in self.seeds[CO].items() if u not in self.async_seeds})
+
+        for uid, mask in sorted(required.items()):
+            entries = self.roots.get(uid, {})
+            wrong = [b for b, opposite in ((CO, NATIVE), (NATIVE, CO)) if mask & b and opposite in entries]
+            if wrong:
+                for bit in wrong:
+                    path = self.witness(uid, bit, routes)
+                    entry = entries[NATIVE if bit == CO else CO]
+                    emit('D01', path[0][1], uid, [(uid, entry)] + path)
+            elif mask == CO | NATIVE and self.outgoing.get(uid):
+                path = self.witness(uid, CO, routes) + self.witness(uid, NATIVE, routes)
+                d = next((d for d in self.decls.get(uid, ()) if d.defined), None)
+                emit('D01', d.site if d else path[0][1], uid, path)
+
+        for uid, declarations in self.decls.items():
+            mask = required[uid]
+            for d in (d for d in declarations if d.defined):
+                for other in declarations:
+                    if d.declared != other.declared:
+                        emit('D02', d.site, uid, [(uid, d.site), (uid, other.site)])
+                if (d.owner in self.co_types or mask not in (CO, NATIVE)
+                        or not (d.exported or any(x.exported for x in declarations))
+                        or uid in self.graph.entries or self.graph.names[uid] in NATIVE_ENTRIES):
+                    continue
+                # An explicit async disagreement belongs to A04, not inferred D02.
+                if any(d.async_marked != other.async_marked for other in declarations):
+                    continue
+                # A01 already reports this same missing contract for suspension-only
+                # inference. Keep its legacy diagnostic and evidence in combined runs.
+                if mask == CO and uid not in non_async and ('A01', d.site) in self.graph.seen:
+                    continue
+                for other in declarations:
+                    if other.exported and not (other.declared or other.async_marked):
+                        emit('D02', other.site, uid, [(uid, other.site)] + self.witness(uid, mask, routes))
+
+        checked = self.checked_contexts(required)
+        # Any selected legacy rule can carry A07 coverage gaps.
+        reported = self.graph.indirect_call_gaps if self.graph.ctx.checks - DOMAIN_RULES else set()
+        for uid, site, why in self.indirect:
+            if uid in checked and site not in reported:
+                self.gap(site, why)
+        for uid, site, uri in self.external:
+            if uid in checked and uri not in self.inspected:
+                self.gap(site, 'declaration or type was not inspected: ' + uri)
+        for file in sorted(self.graph.ctx.partial):
+            self.gap((file, 1, 1), 'missing compilation command or usable AST')
+        self.check_payloads()
+
+    def checked_contexts(self, required):
+        checked = {uid for uid, mask in required.items() if mask} | self.roots.keys()
+        queue = deque(checked)
+        while queue:
+            for edge in self.outgoing.get(queue.popleft(), ()):
+                if edge.target not in checked:
+                    checked.add(edge.target)
+                    queue.append(edge.target)
+        return checked
+
+    def connect_initializers(self):
+        # clangd may expose only the written initializer list. Track which
+        # layouts can transitively run a default before resolving use sites.
+        affected = {name for name, layout in self.layouts.items() if any(m.default for m in layout.members)}
+        parents = defaultdict(set)
+        for name, layout in self.layouts.items():
+            for m in layout.members:
+                parents[self.member_type(m.ty, name)].add(name)
+        queue = deque(affected)
+        while queue:
+            for parent in sorted(parents[queue.popleft()] - affected):
+                affected.add(parent)
+                queue.append(parent)
+
+        for caller, target, index, site in self.default_uses:
+            if default := self.defaults.get((target, index)):
+                self.edge(caller, default, site)
+            else:
+                self.indirect.append((caller, site, f'no inspected default argument for parameter {index + 1}'))
+
+        for owner in sorted(affected):
+            layout = self.layouts[owner]
+            for ctor in self.constructors.get(owner, {}).values():
+                if not ctor.defined or not ctor.uses_defaults:
+                    continue
+                omitted = [m for m in layout.members if m.name not in ctor.overridden]
+                if layout.union:
+                    omitted = [] if ctor.overridden else [m for m in omitted if m.default]
+                self.connect_members(ctor.uid, ctor.site, owner, omitted, affected, aggregate=False)
+
+        for caller, ty, scope, signature, site, indexes in self.constructor_uses:
+            owner = self.type_name(ty, scope)
+            ctor = self.constructors.get(owner, {}).get(signature)
+            if ctor:
+                self.edge(caller, ctor.uid, site)
+            if owner in affected and (not ctor or not ctor.defined):
+                self.gap(site, f'cannot prove default member initialization for {owner}')
+            for index in indexes:
+                if ctor and (default := self.defaults.get((ctor.uid, index))):
+                    self.edge(caller, default, site)
+                elif owner in self.layouts:
+                    self.indirect.append((caller, site, f'no inspected constructor default argument for {owner}'))
+
+        for caller, ty, scope, site, args in self.aggregate_uses:
+            owner = self.type_name(ty, scope)
+            if owner not in affected:
+                if any(kind in DEFAULT_INIT for kind, _ in args):
+                    self.indirect.append((caller, site, f'cannot resolve aggregate default initializer for {ty}'))
+                continue
+            layout = self.layouts[owner]
+            if layout.union:
+                omitted = [m for m in layout.members if m.default] if not args else []
+            else:
+                omitted = self.omitted_aggregate_members(layout.members, owner, args)
+            if omitted is None:
+                self.gap(site, f'cannot map aggregate default initializers for {owner}')
+            else:
+                self.connect_members(caller, site, owner, omitted, affected, aggregate=True)
+
+    def member_type(self, ty, scope):
+        raw = re.sub(r'^(?:(?:const|volatile)\s+)+|(?:\s*\[\d*\])+$', '', ty)
+        return self.type_name(raw, scope)
+
+    def omitted_aggregate_members(self, members, scope, args):
+        if len(args) > len(members):
+            return None
+        omitted = list(members[len(args):])
+        for member, (kind, ty) in zip(members, args):
+            if kind in DEFAULT_INIT:
+                omitted.append(member)
+            elif kind == 'DesignatedInit':
+                return None
+            elif kind != 'InitList' and (
+                    '[' in member.ty or self.member_type(member.ty, scope) in self.layouts
+            ) and ty != member.ty:
+                # Brace elision can make a member consume several clauses.
+                return None
+        return omitted
+
+    def connect_members(self, caller, site, owner, members, affected, *, aggregate):
+        pending = [(owner, member) for member in members]
+        expanded = {owner}
+        while pending:
+            owner, member = pending.pop()
+            if member.default:
+                self.edge(caller, member.default, site)
+            elif (ty := self.member_type(member.ty, owner)) in affected:
+                layout = self.layouts[ty]
+                ctor = self.constructors.get(ty, {}).get('void ()')
+                if aggregate and layout.aggregate:
+                    if ty not in expanded:
+                        expanded.add(ty)
+                        pending.extend((ty, m) for m in layout.members if m.default or not layout.union)
+                elif ctor and ctor.defined:
+                    self.edge(caller, ctor.uid, site)
+                else:
+                    self.indirect.append((caller, site, f'cannot prove implicit initialization of {member.name} in {owner}'))
+
+    def check_payloads(self):
+        for label, site, payload in self.payloads:
+            pending, seen, unknown = list(payload), set(), set()
+            while pending:
+                ty, scope, origin, slot, kind = pending.pop()
+                if self.restricted(ty, scope):
+                    self.graph.emit('D05', site, label, [(ty, origin), (label, site)])
+                    break
+                values = self.returned_values if kind == 'return' else self.stored_values
+                evidence = values.get(slot)
+                # A return summary can prove an escape, but not that a particular
+                # returned callable has unrestricted ownership at the call site.
+                if kind == 'return' or (kind != 'known' and not evidence):
+                    if self.opaque_payload(ty, scope):
+                        unknown.add(ty or '<unknown>')
+                if evidence and (kind, slot) not in seen:
+                    seen.add((kind, slot))
+                    pending.extend(evidence)
+            else:
+                for ty in sorted(unknown):
+                    self.gap(site, f'cannot prove captured payload ownership at {label}: {ty}')
+
+    def opaque_payload(self, ty, scope):
+        if not ty or '(lambda at ' in ty or CALLABLE_ERASURE.search(ty) or re.search(r'\(\s*[*&]', ty):
+            return True
+        raw = re.sub(r'^(?:(?:const|volatile)\s+)+|[\s*&]+$', '', ty)
+        name = self.type_name(raw, scope)
+        if name in self.callable_records:
+            return True
+        if name in self.plain_records or PLAIN_TYPE.fullmatch(raw):
+            return False
+        if SMART_POINTER.match(raw):
+            inner = raw[raw.index('<') + 1:raw.rfind('>')]
+            return self.opaque_payload(inner, scope)
+        return not re.match(r'(?:std::(?:__\w+::)*(?:basic_string<|string\b)|bbt::coroutine::(?:sync::)?Chan<)', raw)
+
+
+class DomainCollector:
+    """Convert one live clangd document into stable call, type, and boundary evidence."""
+
+    def __init__(self, collector):
+        self.c = collector
+        self.g = collector.graph.domains
+        self.path = collector.path
+        self.uri = (collector.root / self.path).as_uri()
+        self.ids = dict(collector.ids)
+        self.records = {}
+        self.lambdas = {}
+        self.variables = set()
+        self.initializers = {}
+        self.modified = set()
+        self.functions = []
+        self.globals = []
+        self.field_defaults = []
+        self.pinned = collector.graph.pinned
+
+    def site_at(self, pos):
+        return self.path, pos['line'] + 1, pos['character'] + 1
+
+    def collect(self, tree, links):
+        self.g.inspected.add(self.uri)
+        for link in links:
+            target = link.get('target', '')
+            spelled = source_range(self.c.text, link['range']).strip('<>"')
+            for header, uri in self.pinned.items():
+                if (spelled == header or unquote(urlsplit(target).path).endswith('/' + header)) and target != uri:
+                    self.g.gap(self.site_at(link['range']['start']), 'untrusted header: ' + header)
+        self.index(tree)
+        for init, uid, scope, site in self.field_defaults:
+            self.visit(init, uid, scope, at=site)
+        for node, scope, owner, public, uid, pos in self.functions:
+            self.declare(node, scope, owner, public, uid, pos)
+        for node, scope, owner in self.globals:
+            self.variable(node, scope, owner, static=True)
+            if init := _TaskFlow.init(node):
+                uid = self.context(node.get('detail', 'initializer'), self.c.site(node))
+                self.g.roots[uid][NATIVE] = self.c.site(node)
+                self.visit(init, uid, scope, at=self.c.site(node))
+
+    def context(self, label, site):
+        uid = f'{label}:{site!r}'
+        self.c.graph.names[uid] = label
+        return uid
+
+    def symbol(self, pos, name):
+        infos = [i for i in self.c.lookup('symbolInfo', pos) or [] if i.get('name') == name and i.get('usr')]
+        if len(infos) == 1:
+            return infos[0]
+        return {}
+
+    def location(self, node):
+        if not (span := node.get('range')):
+            return None
+        arc = node.get('arcana', '')
+        name = node.get('detail') or (re.search(r" (~?\w+) '", arc) or ('', ''))[1]
+        start, end = pos_key(span['start']), pos_key(span['end'])
+        for label, pos in self.c.symbols:
+            if label.rsplit('::', 1)[-1] == name and start <= pos_key(pos) < end:
+                return pos
+        return span['start']
+
+    def verify_type(self, node):
+        span = node.get('range')
+        if not span:
+            return
+        start = len(self.c.prefix(span['start']))
+        spelled = source_range(self.c.clean, span)
+        for match in re.finditer(r'\bCoRuntimeOnly\b', spelled):
+            pos = self.c.position(start + match.start())
+            uri = (self.c.graph.header_root / CO_MARKER).as_uri()
+            if not any(i.get('usr') == 'c:@N@bbt@N@coroutine@S@CoRuntimeOnly'
+                       and i.get('definitionRange', {}).get('uri') == uri
+                       for i in self.c.lookup('symbolInfo', pos) or []):
+                self.g.gap(self.site_at(pos), 'untrusted CoRuntimeOnly definition; use ' + CO_MARKER)
+
+    def index(self, node, scope='', owner='', public=True, local=False):
+        kind, name = node['kind'], node.get('detail', '')
+        arc = node.get('arcana', '')
+        if kind in _TASK_UNEVALUATED:
+            return
+        if kind == 'Namespace':
+            scope = '::'.join(filter(None, (scope, name)))
+        elif kind == 'CXXRecord' and name and ' implicit ' not in arc:
+            self.verify_type({'range': {'start': self.location(node), 'end': self.c.position(
+                len(self.c.prefix(self.location(node))) + len(name))}} if name == 'CoRuntimeOnly' and self.location(node) else {})
+            owner = scope = '::'.join(filter(None, (scope, name)))
+            self.records[address(node)] = owner
+            bases = self.g.records[owner]
+            traits = arc.partition('DefinitionData ')[2].partition('\n')[0].split()
+            if 'trivially_copyable' in traits:
+                self.g.plain_records.add(owner)
+            if any(c.get('detail') == 'operator()' for c in children(node)):
+                self.g.callable_records.add(owner)
+            public = bool(re.search(r'\bstruct ' + re.escape(name) + r'\b', arc))
+            for base in (c for c in children(node) if c.get('role') == 'base'):
+                ty = next(iter(children(base)), {})
+                self.verify_type(ty)
+                pos = self.callee_pos_for_type(ty)
+                info = self.symbol(pos, ty.get('detail', '') or canonical_type(ty).rsplit('::', 1)[-1]) if pos else {}
+                resolved = (info.get('containerName') or '') + info.get('name', '')
+                base_name = canonical_type(ty)
+                if (base_name == 'CoRuntimeOnly' or resolved == CO_TYPE) and pos and any(
+                        i.get('definitionRange', {}).get('uri') == (self.c.graph.header_root / CO_MARKER).as_uri()
+                        for i in self.c.lookup('symbolInfo', pos) or []):
+                    base_name = CO_TYPE
+                bases.add(resolved if info.get('usr', '').split('@')[-2:-1] == ['S'] else base_name)
+            if ' definition ' in arc:
+                self.layout(node, owner, 'aggregate' in traits, bool(re.search(r'\bunion ' + re.escape(name) + r'\b', arc)))
+            for child in children(node):
+                if child['kind'] == 'AccessSpec':
+                    public = child.get('detail', '') == 'public' or child.get('arcana', '').endswith(' public')
+                else:
+                    self.index(child, scope, owner, public, local)
+            return
+        elif function(node):
+            local = True
+            uid, pos = self.ids.get(address(node)), self.location(node)
+            if kind == 'CXXConstructor' and ' implicit ' in arc and owner and pos:
+                self.constructor(node, owner, self.site_at(pos), defined=True, implicit=True)
+            if ' implicit ' not in arc and pos:
+                if not name:
+                    name = (re.search(r" (~?\w+) '", arc) or ('', ''))[1]
+                info = self.symbol(pos, name) if name else {}
+                uid = uid or info.get('usr')
+                if not uid and kind in ('CXXConstructor', 'CXXDestructor', 'CXXConversion'):
+                    # The AST does not always expose a symbol name for a special member.
+                    uid = self.context(name or kind, self.site_at(pos))
+                enclosing = re.search(r'\bparent (0x[0-9a-f]+)', arc)
+                owner = self.records.get(enclosing[1], owner) if enclosing else owner
+                if not owner and kind != 'Function':
+                    owner = (info.get('containerName') or '').removesuffix('::')
+                if uid or name == 'main':
+                    uid = uid or self.context(name, self.site_at(pos))
+                    self.ids[address(node)] = uid
+                    self.c.graph.names.setdefault(uid, name or kind)
+                    self.functions.append((node, owner or scope, owner, public, uid, pos))
+        elif kind == 'Lambda':
+            site = self.c.site(node if node.get('range') else body(node) or node)
+            self.lambdas[canonical_type(node)] = self.context('lambda', site)
+            local = True
+        elif kind in ('Var', 'ParmVar'):
+            if key := address(node):
+                self.variables.add(key)
+            if kind == 'Var':
+                if init := _TaskFlow.init(node):
+                    self.initializers[key] = init
+                if not local:
+                    self.globals.append((node, scope, owner))
+        elif kind == 'Field':
+            self.variable(node, scope, owner, field=True)
+        elif (node.get('role') == 'type' and kind in ('Record', 'Using')) or kind == 'Using':
+            self.verify_type(node)
+        for child in children(node):
+            self.index(child, scope, owner, public, local)
+
+    def layout(self, node, owner, aggregate, union):
+        members = []
+        for child in children(node):
+            if child.get('role') == 'base':
+                ty = canonical_type(next(iter(children(child)), {}))
+                members.append(DomainMember(ty, ty, None))
+            elif child['kind'] == 'Field' and child.get('detail') != '(anonymous)':
+                name = child.get('detail', '')
+                default = None
+                if init := _TaskFlow.init(child):
+                    site = self.c.site(child)
+                    default = self.context(f'default member initializer {name}', site)
+                    self.field_defaults.append((init, default, owner, site))
+                members.append(DomainMember(name, canonical_type(child), default))
+        self.g.layouts[owner] = DomainLayout(tuple(members), aggregate, union)
+
+    def constructor(self, node, owner, site, *, defined, implicit=False):
+        signature = constructor_signature(canonical_type(node))
+        if not signature or not owner:
+            return None
+        label = f'{owner}::{owner.rsplit("::", 1)[-1]} {signature}'
+        uid = f'constructor:{label}'
+        self.c.graph.names[uid] = label
+        inits = [c for c in children(node) if c.get('role') == 'constructor initializer']
+        defaulted = implicit or ' default ' in node.get('arcana', '')
+        overridden = frozenset(c.get('detail') or canonical_type(c) for c in inits
+                               if not any(e['kind'] in DEFAULT_INIT for e in domain_exprs(c)))
+        delegates = any(c['kind'] == 'DelegatingInitializer' for c in inits)
+        ctor = DomainConstructor(uid, site, defined or defaulted, not delegates and (not defaulted or signature == 'void ()'),
+                                 overridden)
+        table = self.g.constructors[owner]
+        if signature not in table or ctor.defined:
+            table[signature] = ctor
+        return uid
+
+    def callee_pos_for_type(self, node):
+        if span := node.get('range'):
+            spelled = source_range(self.c.clean, span)
+            if m := re.search(r'\b\w+\s*$', spelled):
+                return self.c.position(len(self.c.prefix(span['start'])) + m.start())
+        return None
+
+    def annotations(self, node, pos):
+        attrs = [c.get('arcana', '') for c in children(node) if c['kind'] == 'Annotate']
+        prefix = re.search(r'[^;{}]*$', self.c.prefix(pos))
+        declared, async_marked = 0, False
+        for macro, (tag, bit) in DOMAIN_ATTRS.items():
+            explicit = any(f'"{tag}"' in a and ' Inherited ' not in a for a in attrs)
+            marker = list(re.finditer(r'\b' + macro + r'\b', prefix[0])) if prefix else []
+            verified = False
+            if marker:
+                at = self.c.position(prefix.start() + marker[-1].start())
+                verified = bool(self.c.trusted(at, macro))
+                if not verified:
+                    self.g.gap(self.site_at(at), 'untrusted annotation: ' + macro)
+            if explicit != verified:
+                self.g.gap(self.site_at(pos), 'cannot verify the source of ' + macro)
+            if explicit and verified:
+                if macro == 'bbt_co_async':
+                    async_marked = True
+                else:
+                    declared |= bit
+        return declared, async_marked
+
+    def declare(self, node, scope, owner, public, uid, pos):
+        arc = node.get('arcana', '')
+        label = self.c.graph.names[uid]
+        site = self.site_at(pos)
+        start = node['range']['start']
+        macro = self.c.token(start)
+        if label == 'main' and macro.startswith('BBTCO_MAIN'):
+            if not self.c.trusted(start, macro):
+                self.g.gap(site, 'untrusted managed main: ' + macro)
+            else:
+                targets = {self.ids[reference(c)] for c in walk(node) if c['kind'] == 'DeclRef'
+                           and c.get('detail') == 'bbtco_main' and reference(c) in self.ids}
+                if len(targets) == 1:
+                    self.g.roots[targets.pop()][CO] = site
+                else:
+                    self.g.gap(site, 'unresolved managed main')
+                self.g.roots[uid][NATIVE] = site
+                # The options factory runs on the native entry before submission.
+                if block := body(node):
+                    for c in self.evaluated(block):
+                        if c['kind'] == 'Lambda':
+                            self.visit(c, uid, scope, at=site, entry=NATIVE)
+                return
+        if not owner and not scope and label in NATIVE_ENTRIES:
+            self.g.roots[uid][NATIVE] = site
+        declared, async_marked = self.annotations(node, pos)
+        block = next((c for c in children(node) if c['kind'] in ('Compound', 'CXXTry')), None)
+        signature = tuple(canonical_type(c) for part in children(node) if part['kind'] == 'FunctionProto'
+                          for c in children(part))
+        overridden = tuple((self.ids.get(m[1]), m[2].rpartition('::')[0])
+                           for m in OVERRIDES.finditer(arc.partition('Overrides:')[2]))
+        decl = DomainDecl(site, owner, signature, scope, declared, async_marked, bool(block),
+                          public and (bool(owner) or ' external-linkage' in arc),
+                          ' external-linkage' in arc or self.path in self.c.graph.ctx.declarations, overridden)
+        if decl not in self.g.decls[uid]:
+            self.g.decls[uid].append(decl)
+        default_owner = uid
+        if node['kind'] == 'CXXConstructor':
+            if ctor := self.constructor(node, owner, site, defined=bool(block)):
+                default_owner = ctor
+                self.g.edge(ctor, uid, site)
+                if declared or async_marked:
+                    self.g.edge(uid, ctor, site)
+        params = (p for proto in children(node) if proto['kind'] == 'FunctionProto'
+                  for p in children(proto) if p['kind'] == 'ParmVar')
+        self.declare_defaults(params, default_owner, scope, site)
+        for child in children(node):
+            if child is block or child.get('role') == 'constructor initializer':
+                self.visit(child, uid, scope, at=site)
+
+    def declare_defaults(self, params, owner, scope, site):
+        for index, param in enumerate(params):
+            if init := _TaskFlow.init(param):
+                default_site = self.c.site(init) if init.get('range') else site
+                default = self.context(f'default argument {index + 1}', default_site)
+                self.g.defaults[(owner, index)] = default
+                self.visit(init, default, scope, at=default_site)
+
+    def variable(self, node, scope, owner, *, static=False, field=False):
+        ty, site = canonical_type(node), self.c.site(node)
+        label = node.get('detail', 'storage')
+        if static or field:
+            self.g.storage.append((label, site, ty, scope, owner if field else ''))
+        if init := _TaskFlow.init(node):
+            payload = self.payload(init, scope, site)
+            self.g.stored_values[(self.path, address(node))].extend(payload)
+            if (static or field) and ERASURE_TYPE.match(ty):
+                self.g.payloads.append((label, site, payload))
+
+    def unwrap(self, node, *, closure=False):
+        while node:
+            kind, parts = node['kind'], domain_exprs(node)
+            if len(parts) != 1:
+                break
+            if kind in _TASK_WRAPPERS | {'CXXFunctionalCast', 'CXXStaticCast'} or (
+                    closure and kind in CONSTRUCT_KINDS and (
+                        ERASURE_TYPE.match(canonical_type(node)) or CALLABLE_ERASURE.search(canonical_type(node))
+                        or '(lambda at ' in canonical_type(node))):
+                node = parts[0]
+            else:
+                break
+        if node and node['kind'] == 'Call' and _TaskFlow.std_call(node) in ('move', 'forward', 'ref', 'cref'):
+            parts = domain_exprs(node)
+            if len(parts) == 2:
+                return self.unwrap(parts[1], closure=closure)
+        return node
+
+    def payload(self, node, scope, at):
+        if node is None:
+            return []
+        site = self.c.site(node) if node.get('range') else at
+        ty = canonical_type(node)
+        value = self.unwrap(node, closure=True)
+        slot = self.slot(value)
+        kind = 'value'
+        if value['kind'] in CALL_KINDS:
+            uid = self.ids.get(reference(call_ref(value) or {}))
+            slot, kind = uid, 'return'
+        elif value['kind'] == 'Lambda' or self.function_ref(value):
+            kind = 'known'
+        if value['kind'] == 'Var':  # init-capture (the declaration can also be referenced in the body)
+            init = _TaskFlow.init(value)
+            if init:
+                return self.payload(init, scope, site)
+        elif value['kind'] in ('ConditionalOperator', 'BinaryConditionalOperator'):
+            return [(ty, scope, site, None, 'known'), *(
+                item for arm in domain_exprs(value)[-2:] for item in self.payload(arm, scope, site))]
+        payload = [(ty, scope, site, slot, kind)]
+        if value is not node:
+            payload.append((canonical_type(value), scope, site, slot, kind))
+        if value['kind'] == 'Lambda':
+            for capture in children(value):
+                if capture['kind'] != 'ParmVar' and capture.get('role') in ('expression', 'declaration'):
+                    payload.extend(self.payload(capture, scope, site))
+            # clangd may omit implicit captures, including those needed only by a nested lambda.
+            nodes = tuple(self.evaluated(value, descend_lambdas=True))
+            local = {address(c) for c in nodes if c['kind'] in ('Var', 'ParmVar')} - {''}
+            for use in nodes:
+                arc = use.get('arcana', '')
+                if use['kind'] == 'CXXThis':
+                    payload.extend(self.payload(use, scope, site))
+                elif (use['kind'] == 'DeclRef' and 'refers_to_enclosing_variable_or_capture' in arc
+                      and 'non_odr_use' not in arc):
+                    key = reference(use)
+                    if key in local:
+                        continue
+                    if key in self.variables:
+                        payload.extend(self.payload(use, scope, site))
+                    else:
+                        payload.append(('', scope, site, None, 'value'))
+        elif value['kind'] == 'CXXMemberCall' and (ref := call_ref(value)) and ref.get('detail') in ('get_future', 'share'):
+            if receiver := next(iter(children(ref)), None):
+                if ERASURE_TYPE.match(canonical_type(receiver)):
+                    payload.extend(self.payload(receiver, scope, site))
+        return payload
+
+    @staticmethod
+    def evaluated(node, *, descend_lambdas=False):
+        yield node
+        kind = node['kind']
+        if (kind in _TASK_UNEVALUATED | {'CXXRecord', 'ParmVar'} or function(node)
+                or (kind == 'Lambda' and not descend_lambdas)):
+            return
+        for child in children(node):
+            if child.get('role') in ('expression', 'statement', 'declaration'):
+                yield from DomainCollector.evaluated(child, descend_lambdas=descend_lambdas)
+
+    def slot(self, node):
+        if node and node['kind'] in ('DeclRef', 'Member') and (key := reference(node)):
+            return self.path, key
+        return None
+
+    def resolve_ref(self, ref, caller, site):
+        if key := self.ids.get(reference(ref)):
+            return key, {}
+        if pos := self.c.callee_position(ref):
+            info = self.symbol(pos, ref.get('detail', ''))
+            if usr := info.get('usr'):
+                self.c.graph.names.setdefault(usr, info['name'])
+                uri = info.get('declarationRange', {}).get('uri', '')
+                if uri and not uri.startswith(('file:///usr/', 'file:///lib/')) and uri not in self.pinned.values():
+                    self.g.external.append((caller, site, uri))
+                return usr, info
+        return None, {}
+
+    @staticmethod
+    def function_ref(node):
+        if node['kind'] == 'UnaryOperator' and node.get('detail') == '&':
+            node = next(iter(domain_exprs(node)), node)
+        return node['kind'] == 'DeclRef' and re.search(r"\bFunction 0x[0-9a-f]+ '", node.get('arcana', ''))
+
+    def callable(self, node, caller, site):
+        value = self.unwrap(node, closure=True)
+        if value['kind'] == 'Lambda':
+            return self.lambdas[canonical_type(value)]
+        if value['kind'] == 'UnaryOperator' and value.get('detail') == '&' and domain_exprs(value):
+            value = self.unwrap(domain_exprs(value)[0])
+        if value['kind'] == 'DeclRef' and re.search(r"\bFunction 0x[0-9a-f]+ '", value.get('arcana', '')):
+            return self.resolve_ref(value, caller, site)[0]
+        return None
+
+    def invocation_arity(self, args):
+        if any(arg.get('role') != 'expression' or self.unwrap(arg)['kind'] in (
+                'PackExpansion', 'Recovery', DEFAULT_ARG) for arg in args):
+            return None
+        return len(args)
+
+    def lambda_defaults(self, node, target, arity, site, *, caller=None, bit=0, label='lambda'):
+        if arity is None:
+            self.g.gap(site, 'cannot determine callback invocation arity at ' + label)
+            return
+        if node['kind'] != 'Lambda':
+            return
+        params = (c for c in children(node) if c['kind'] == 'ParmVar')
+        omitted = [i for i, p in enumerate(params) if i >= arity and _TaskFlow.init(p)]
+        if omitted and caller is None:
+            # Defaults run at this invocation, not in the shared lambda body.
+            caller = self.context('callback defaults for ' + label, site)
+            for domain in (CO, NATIVE):
+                if bit & domain:
+                    self.g.roots[caller][domain] = site
+        self.g.default_uses.extend((caller, target, index, site) for index in omitted)
+
+    def boundary(self, args, index, bit, label, caller, scope, site, *, arity, named=False):
+        if index >= len(args):
+            self.g.gap(site, 'missing callback for ' + label)
+            return None
+        cb = self.unwrap(args[index], closure=True)
+        target = self.callable(cb, caller, site)
+        if target:
+            for domain in (CO, NATIVE):
+                if bit & domain:
+                    self.g.roots[target][domain] = site
+        if not target or (not named and cb['kind'] != 'Lambda'):
+            self.g.gap(site, 'callback is not a direct lambda at ' + label)
+        self.lambda_defaults(cb, target, arity, site, bit=bit, label=label)
+        payload = [item for arg in args[index:] for item in self.payload(arg, scope, site)]
+        self.g.payloads.append((label, site, payload))
+        return cb
+
+    def bind_parts(self, node):
+        op = self.unwrap(node)
+        if op['kind'] == 'DeclRef' and reference(op) not in self.modified:
+            op = self.unwrap(self.initializers.get(reference(op)))
+        if op and op.get('range') and op['kind'] == 'Call':
+            pos = op['range']['start']
+            if self.c.token(pos) == 'bbt_co_bind' and self.c.trusted(pos, 'bbt_co_bind'):
+                return children(op)[1:]
+        return ()
+
+    def visit(self, node, uid, scope, *, at, generated=False, entry=None):
+        k = node['kind']
+        if (node.get('role') in ('type', 'specifier', 'attribute')
+                or k in _TASK_UNEVALUATED | {'CXXRecord', DEFAULT_ARG} | DEFAULT_INIT or function(node)):
+            return
+        span = node.get('range')
+        site = self.c.site(node) if span else at
+        token = self.c.token(span['start']) if span else ''
+        parts = children(node)
+        args = domain_exprs(node)
+        if k == 'Lambda':
+            target = self.lambdas[canonical_type(node)]
+            if entry:
+                self.g.roots[target][entry] = site
+                self.lambda_defaults(node, target, 0, site, bit=entry)
+            self.declare_defaults((c for c in parts if c['kind'] == 'ParmVar'), target, scope, site)
+            for child in parts:
+                if child['kind'] != 'ParmVar':
+                    self.visit(child, target if child is body(node) else uid, scope, at=site)
+            return
+        if k == 'Do' and id(node) in self.c.graph.yield_sites:
+            site = self.c.graph.yield_sites[id(node)]
+            self.g.anchor(uid, 'bbtco_yield', site, site, CO, async_only=True)
+            return
+        if k in ('Decl', 'DeclStmt') and token in ('bbtco_wait_for', 'bbtco_defer'):
+            if origin := self.c.trusted(span['start'], token):
+                generated = True
+                if token == 'bbtco_wait_for':
+                    self.g.anchor(uid, token, origin, site, CO, async_only=True)
+                else:
+                    for arg in self.evaluated(node):
+                        if arg['kind'] == 'Lambda':
+                            self.g.edge(uid, self.lambdas[canonical_type(arg)], site)
+        if k == 'Var':
+            static = _TaskFlow.storage(node)
+            self.variable(node, scope, '', static=static)
+            ty = canonical_type(node)
+            if not ty.rstrip().endswith(('*', '&')):
+                self.g.operations.append((uid, node.get('detail', 'local object'), site, (ty,), scope))
+        if k == 'Return' and args:
+            payload = self.payload(args[0], scope, site)
+            self.g.returned_values[uid].extend(payload)
+            if ERASURE_TYPE.match(canonical_type(args[0])):
+                self.g.payloads.append(('erased return', site, payload))
+        if k in CONSTRUCT_KINDS | {'InitList', 'CXXDelete', 'CXXBindTemporary'}:
+            ty = canonical_type(node)
+            if k in CONSTRUCT_KINDS:
+                signature = next((m[2] or m[1] for m in AST_TYPE.finditer(node.get('arcana', ''))
+                                  if (m[2] or m[1]).startswith('void (')), '')
+                indexes = tuple(i for i, c in enumerate(p for p in parts if p.get('role') == 'expression')
+                                if c['kind'] == DEFAULT_ARG)
+                self.g.constructor_uses.append((uid, ty, scope, constructor_signature(signature), site, indexes))
+            if k == 'InitList':
+                self.g.aggregate_uses.append((uid, ty, scope, site, tuple((c['kind'], canonical_type(c)) for c in args)))
+            if args and THREAD_TYPE.fullmatch(ty):
+                if not THREAD_TYPE.fullmatch(canonical_type(args[0]).removesuffix(' &&')):
+                    # jthread may prepend a stop token, unlike thread.
+                    arity = None if ty.endswith('jthread') else self.invocation_arity(args[1:])
+                    self.boundary(args, 0, NATIVE, ty, uid, scope, site, arity=arity)
+            if k == 'CXXDelete' and args:
+                ty = canonical_type(args[0])
+            self.g.operations.append((uid, k, site, (ty,), scope))
+            if args and SMART_POINTER.match(ty):
+                source = canonical_type(args[0])
+                if SMART_POINTER.match(source):
+                    self.g.upcasts.append(('smart-pointer conversion', site, source, ty, scope))
+        if k.endswith('Cast') and 'DerivedToBase' in node.get('detail', '') and args:
+            self.g.upcasts.append(('derived-to-base conversion', site, canonical_type(args[0]), canonical_type(node), scope))
+        if k == 'BinaryOperator' and node.get('detail') == '=' and len(args) == 2:
+            self.store(args[0], args[1], scope, site)
+        if k in CALL_KINDS and (span or not generated):
+            generated = self.call(node, uid, scope, site, token) or generated
+        for child in parts:
+            self.visit(child, uid, scope, at=site, generated=generated)
+
+    def store(self, lhs, rhs, scope, site):
+        lhs = self.unwrap(lhs)
+        if slot := self.slot(lhs):
+            self.modified.add(slot[1])
+            self.g.stored_values[slot].extend(self.payload(rhs, scope, site))
+
+    def default_arguments(self, caller, target, site, parts):
+        args = (c for c in parts if c.get('role') == 'expression')
+        for index, arg in enumerate(args):
+            if arg['kind'] == DEFAULT_ARG:
+                self.g.default_uses.append((caller, target, index, site))
+
+    def call(self, node, uid, scope, site, token):
+        ref, parts = call_ref(node), children(node)
+        if not ref:
+            self.g.indirect.append((uid, site, 'call without a resolvable target'))
+            return False
+        name = ref.get('detail', '')
+        arc = ref.get('arcana', '')
+        operand = parts[1] if node['kind'] == 'CXXOperatorCall' and len(parts) > 1 else next(iter(children(ref)), {})
+        ty = canonical_type(operand)
+        if token in TASK_MACROS or token.startswith('bbtco_ev_') or token in ('bbt_co_fire', 'bbt_co_bind'):
+            if not self.c.trusted(node['range']['start'], token):
+                self.g.gap(site, 'untrusted task boundary: ' + token)
+            elif name in ('operator-', 'operator+') and ty in ('bbt::coroutine::_CoHelper', 'bbt::coroutine::_EventHelper'):
+                arity = 2 if ty == 'bbt::coroutine::_EventHelper' else 0
+                self.boundary(parts, len(parts) - 1, CO, token, uid, scope, site, arity=arity)
+                return True
+            elif name == 'BindAsyncOperation' and token == 'bbt_co_bind':
+                # Binding only stores the arguments. Run or fire applies omitted defaults.
+                self.g.operations.append((uid, token, site, (canonical_type(node),), scope))
+                return True
+            elif name == 'operator->*' and token == 'bbt_co_fire':
+                args = self.bind_parts(parts[-1])
+                if args:
+                    self.boundary(args, 0, CO, token, uid, scope, site, arity=self.invocation_arity(args[1:]))
+                else:
+                    self.g.gap(site, 'unresolved bound operation at fire')
+                    self.g.payloads.append((token, site, self.payload(parts[-1], scope, site)))
+                return True
+        if token in ('bbtco_sleep', 'bbtco_make_copool', 'bbtco_make_comutex', 'bbtco_make_corwmutex', 'bbtco_make_cocond'):
+            if origin := self.c.trusted(node['range']['start'], token):
+                if token == 'bbtco_sleep':
+                    self.g.anchor(uid, token, origin, site, CO, async_only=True)
+                return True
+        if index := self.c.task_callback(node, ref):
+            bit = BOTH if name == 'OnMainTaskDone' else CO
+            self.boundary(parts, index, bit, name, uid, scope, site, arity=0, named=bit == BOTH)
+            return False
+        if name == 'operator()' and ty:
+            closure_type = ty.removeprefix('const ')
+            if target := self.lambdas.get(closure_type):
+                self.g.edge(uid, target, site)
+                self.default_arguments(uid, target, site, parts[2:])
+                return False
+            if ERASURE_TYPE.match(ty):
+                self.g.indirect.append((uid, site, 'type-erased callable has no proven target'))
+                return False
+        if name in ('operator=', 'set_value', 'emplace') and len(parts) > 1 and ERASURE_TYPE.match(ty):
+            self.store(operand, parts[-1], scope, site)
+        if ref['kind'] == 'DeclRef' and not re.search(r"\b(?:Function|CXXMethod) 0x[0-9a-f]+ '", arc) or (
+                ref['kind'] == 'Member' and "'<bound member function type>'" not in arc):
+            self.g.indirect.append((uid, site, 'indirect call: ' + name))
+            return False
+        if name in ('printf', 'puts') and (pos := self.c.callee_position(ref)) and self.c.is_c_stdio_alias(
+                name, self.c.lookup('symbolInfo', pos) or []):
+            return False
+        target, info = self.resolve_ref(ref, uid, site)
+        location = info.get('declarationRange', {})
+        uri = location.get('uri')
+        owner = (info.get('containerName') or '').removesuffix('::')
+        if not uri or not uri.startswith(('file:///usr/', 'file:///lib/')):
+            start = 2 if node['kind'] == 'CXXOperatorCall' and ' CXXMethod ' in arc else 1
+            self.default_arguments(uid, target, site, parts[start:])
+        if target:
+            self.g.edge(uid, target, site)
+        elif ref['kind'] == 'DeclRef' and ref.get('range') and not name.startswith('operator'):
+            self.g.indirect.append((uid, site, 'cannot resolve declaration for ' + name))
+        if (location and name == 'pthread_create' and owner == '' and uri.startswith('file:///usr/')):
+            self.boundary(parts, 3, NATIVE, name, uid, scope, site, arity=1, named=True)
+        if uri == (self.c.graph.header_root / RUNTIME_MAIN).as_uri() and owner == 'bbt::coroutine::RuntimeMain' and name.startswith('Run'):
+            self.g.seed(target, NATIVE, self.header_site(RUNTIME_MAIN, location))
+        if uri == (self.c.graph.header_root / SYNTAX / 'Async.hpp').as_uri() and name == 'Run' and 'AsyncOperation<' in owner:
+            self.g.seed(target, CO, self.header_site(SYNTAX + 'Async.hpp', location), async_only=True)
+            args = self.bind_parts(operand)
+            if args and (callback := self.callable(args[0], uid, site)):
+                self.g.edge(uid, callback, site)
+                self.lambda_defaults(self.unwrap(args[0], closure=True), callback, self.invocation_arity(args[1:]),
+                                     site, caller=uid, label='Run')
+            else:
+                self.g.indirect.append((uid, site, 'unresolved operation target at Run'))
+        chan_header = 'bbt/coroutine/sync/Chan.hpp'
+        if uri == (self.c.graph.header_root / chan_header).as_uri() and (
+                name in ('Read', 'Write', 'ReadAll') or (name in ('TryRead', 'TryWrite') and len(parts) > 2)):
+            self.g.seed(target, CO, self.header_site(chan_header, location), async_only=True)
+        candidates = [owner, canonical_type(node)]
+        if ref['kind'] == 'Member' or node['kind'] == 'CXXOperatorCall':
+            candidates.append(ty)
+        self.g.operations.append((uid, name, site, tuple(candidates), scope))
+        return False
+
+    @staticmethod
+    def header_site(header, location):
+        line, col = pos_key(location['range']['start'])
+        return header, line + 1, col + 1

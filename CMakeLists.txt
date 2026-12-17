@@ -38,6 +38,7 @@ option(NEED_VALGRIND
 
 option(BBT_COROUTINE_STACK_DIAGNOSTICS
     "可选协程栈采样诊断（GCC -finstrument-functions，仅 Linux x86_64 + GNU，默认OFF）" OFF)
+option(BBT_COROUTINE_ENABLE_SAFETY_CHECK "启用严格协程静态安全检查门禁" OFF)
 
 message(
     "RELEASE: "         ${BUILD_TYPE_UPPER}
@@ -187,6 +188,10 @@ endif()
 
 if (NEED_EXAMPLE)
     add_subdirectory_with_build_type(examples "Debug")
+endif()
+
+if (BBT_COROUTINE_ENABLE_SAFETY_CHECK)
+    include(cmake/CoSafetyCheck.cmake)
 endif()
 
 if (NEED_DEBUG)

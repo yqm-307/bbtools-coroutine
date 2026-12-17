@@ -12,12 +12,15 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <type_traits>
+#include <utility>
 #include <vector>
 #include <bbt/core/clock/Clock.hpp>
 #include <bbt/core/thread/Lock.hpp>
 #include <bbt/coroutine/utils/lockfree/blockingconcurrentqueue.h>
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/detail/Coroutine.hpp>
+#include <bbt/coroutine/object/CoRuntimeOnly.hpp>
 
 namespace bbt::coroutine::detail {
 
@@ -74,6 +77,18 @@ struct ProcesserScalingBounds;
  */
 class Scheduler {
 private:
+    template <class F>
+    using EnableTaskCallback = std::enable_if_t<
+        !std::is_same_v<std::decay_t<F>, CoroutineCallback>
+            && (std::is_convertible_v<F&&, CoroutineCallback> || HasCoDomainRestriction_v<std::decay_t<F>>),
+        int>;
+
+    template <class F> static CoroutineCallback _CheckedTaskCallback(F&& handle)
+    {
+        static_assert(!HasCoDomainRestriction_v<std::decay_t<F>>, "Coroutine tasks cannot carry Co-only types");
+        return std::forward<F>(handle);
+    }
+
     /**
      * 扩容批次启动门：全部 worker 线程创建成功并完成 registry 提交后
      * 才一次放行；失败只取消/join 未公开批次。
@@ -175,6 +190,48 @@ public:
     void RegistCoroutineTaskOn(ProcesserId target, const CoroutineCallback& handle, const char* desc = nullptr);
     void RegistCoroutineTaskOn(
         ProcesserId target, size_t stack_size, const CoroutineCallback& handle, const char* desc = nullptr);
+
+    template <class F, EnableTaskCallback<F> = 0> void RegistCoroutineTask(F&& handle, const char* desc = nullptr)
+    {
+        RegistCoroutineTask(_CheckedTaskCallback(std::forward<F>(handle)), desc);
+    }
+
+    template <class F, EnableTaskCallback<F> = 0>
+    void RegistCoroutineTask(F&& handle, bool& succ) noexcept(std::is_nothrow_constructible_v<CoroutineCallback, F&&>)
+    {
+        RegistCoroutineTask(_CheckedTaskCallback(std::forward<F>(handle)), succ);
+    }
+
+    template <class F, EnableTaskCallback<F> = 0>
+    void RegistCoroutineTask(size_t stack_size, F&& handle, const char* desc = nullptr)
+    {
+        RegistCoroutineTask(stack_size, _CheckedTaskCallback(std::forward<F>(handle)), desc);
+    }
+
+    template <class F, EnableTaskCallback<F> = 0>
+    void RegistCoroutineTask(size_t stack_size, F&& handle, bool& succ) noexcept(
+        std::is_nothrow_constructible_v<CoroutineCallback, F&&>)
+    {
+        RegistCoroutineTask(stack_size, _CheckedTaskCallback(std::forward<F>(handle)), succ);
+    }
+
+    template <class F, EnableTaskCallback<F> = 0>
+    void RegistCoroutineTask(StackRequest request, F&& handle, const WaitOptions& wait = {}, const char* desc = nullptr)
+    {
+        RegistCoroutineTask(request, _CheckedTaskCallback(std::forward<F>(handle)), wait, desc);
+    }
+
+    template <class F, EnableTaskCallback<F> = 0>
+    void RegistCoroutineTaskOn(ProcesserId target, F&& handle, const char* desc = nullptr)
+    {
+        RegistCoroutineTaskOn(target, _CheckedTaskCallback(std::forward<F>(handle)), desc);
+    }
+
+    template <class F, EnableTaskCallback<F> = 0>
+    void RegistCoroutineTaskOn(ProcesserId target, size_t stack_size, F&& handle, const char* desc = nullptr)
+    {
+        RegistCoroutineTaskOn(target, stack_size, _CheckedTaskCallback(std::forward<F>(handle)), desc);
+    }
 
     /**
      * ---- processer driver adapter（运行时契约，见 IProcesserDriver.hpp）----

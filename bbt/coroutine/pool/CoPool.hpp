@@ -6,6 +6,7 @@
 #include <boost/noncopyable.hpp>
 #include <bbt/core/thread/Lock.hpp>
 #include <bbt/coroutine/detail/Define.hpp>
+#include <bbt/coroutine/object/CoRuntimeOnly.hpp>
 #include <bbt/coroutine/pool/CoPoolTypes.hpp>
 #include <bbt/coroutine/runtime/RuntimeOptions.hpp>
 #include <bbt/coroutine/utils/lockfree/concurrentqueue.h>
@@ -17,6 +18,8 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace bbt::coroutine::pool {
@@ -47,6 +50,15 @@ namespace bbt::coroutine::pool {
  * - 异常回调自身抛出异常同样被隔离（记录后继续）。
  */
 class CoPool : boost::noncopyable {
+    template <class F>
+    using EnableWorkCallback = std::enable_if_t<!std::is_same_v<std::decay_t<F>, CoPoolWorkCallback>, int>;
+
+    template <class F> static CoPoolWorkCallback _CheckedWorkCallback(F&& workfunc)
+    {
+        static_assert(!HasCoDomainRestriction_v<std::decay_t<F>>, "CoPool tasks cannot carry Co-only types");
+        return std::forward<F>(workfunc);
+    }
+
 public:
     /**
      * @brief 创建池并注册 max_co 个 work 协程；须在 runtime 初始化后调用，max_co 须 > 0（断言）。
@@ -106,6 +118,21 @@ public:
      * @brief 同上，接受右值回调
      */
     virtual std::future<void> SubmitWithFuture(CoPoolWorkCallback&& workfunc);
+
+    template <class F, EnableWorkCallback<F> = 0> int Submit(F&& workfunc)
+    {
+        return Submit(_CheckedWorkCallback(std::forward<F>(workfunc)));
+    }
+
+    template <class F, EnableWorkCallback<F> = 0> CoPoolSubmitStatus Submit(StackRequest request, F&& workfunc)
+    {
+        return Submit(request, _CheckedWorkCallback(std::forward<F>(workfunc)));
+    }
+
+    template <class F, EnableWorkCallback<F> = 0> std::future<void> SubmitWithFuture(F&& workfunc)
+    {
+        return SubmitWithFuture(_CheckedWorkCallback(std::forward<F>(workfunc)));
+    }
 
     /**
      * @brief 设置任务异常回调（不再仅计数），传 nullptr 恢复默认；回调在捕获异常的 work 协程里就地执行，

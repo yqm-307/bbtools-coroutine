@@ -99,7 +99,7 @@ sequenceDiagram
 
 每个应用定义 `int bbtco_main()`。`BBTCO_MAIN_WITH_OPTIONS(expr)` 在启动前取一次 `bbt::coroutine::RuntimeOptions` 值：`initial_workers`、`default_stack`（`StackRequest{usable_bytes, protect}`）和 `stacks` 可选；不用的字段保持默认。完整配置在 `void setup_runtime()` 中设置，返回后冻结，不是运行期调参入口。
 
-`BBTCO_MAIN_WITH_SETUP_AND_HOST_HOOK()` 需要 `void setup_runtime()` 和 `int bbtco_main_host_hook(bbt::coroutine::HostHookContext&)`。host hook 在原生主线程运行，可阻塞但不可使用协程等待原语；不能假定主任务已经就绪。需要主任务完成通知时用 `OnMainTaskDone(callback)`；回调可能在登记时同步执行，不能抛异常、阻塞或借用可能失效的栈变量。
+`BBTCO_MAIN_WITH_SETUP_AND_HOST_HOOK()` 需要 `void setup_runtime()` 和 `int bbtco_main_host_hook(bbt::coroutine::HostHookContext&)`。host hook 在原生主线程运行，可阻塞但不可使用协程等待原语；不能假定主任务已经就绪。需要主任务完成通知时用 `OnMainTaskDone(callback)`；回调可能在主协程上执行，也可能由登记线程立即执行。回调必须不受执行域限制，不能捕获 `CoRuntimeOnly` 对象、抛异常、阻塞或借用可能失效的栈变量。
 
 以下 `Scheduler` 接口供接入自有运行循环或测试；常规应用不需要手动调用 `Start()` 或 `LoopOnce()`。
 
@@ -248,6 +248,7 @@ bbt_co_fire std::move(other);                          // 提交独立协程，�
 
 - `bbt_co_await std::move(task)` **不会执行任务**。执行动作是 `.Run()`，保存的操作只能移动、消费一次。`fire` 不等待结果，但提交失败仍可在调用点抛异常，后台异常按独立任务契约处理。不要把 `fire` 用在已立即求值的普通返回值上。
 - 指针、视图、`std::ref` 和引用捕获都不延长对象寿命。返回引用不能指向随操作销毁的内部对象。不要把原生锁或工作线程局部状态带过挂起点。
+- `bbt_co_bind` 根据可调用对象、保存的实参和结果类型保留 [Co-only 限制](#coruntimeonly)。受限操作在当前协程内用 `bbt_co_await std::move(task).Run()` 消费；`bbt_co_fire std::move(task)` 编译失败。独立任务只传普通数据，把 Co-only 对象放在任务体内。
 - **不兼容变更**：把 `bbt_co_async(T)` 改为 `bbt_co_async T`，把 `bbt_co_return*` 改为原生 `return`（`void` 可自然返回）。逐个核对保存、等待和提交位置。用同一版头、库和检查插件，重新编译全部调用方；不混用新旧二进制。保留 `-Werror=return-type -Werror=unused-result`，直接丢弃带 `[[nodiscard]]` 的绑定操作仍应失败。
 
 ### `bbtco`
@@ -320,17 +321,23 @@ bbt_co_fire std::move(other);                          // 提交独立协程，�
 ### `CoRuntimeOnly`
 
 - 头文件：`bbt/coroutine/object/CoRuntimeOnly.hpp`
-- 无状态、无虚函数的 mixin 标记；静态成员只转调同名 namespace 函数：
+- 无状态、无虚函数、可平凡复制的基类。继承它限制整个类型，包括构造、复制/移动、析构、静态工厂和不挂起的 getter。可以在协程栈上直接构造，无需统一工厂；原生宿主需要读取状态时，在协程内读取 getter，再传不含 Co-only 句柄的普通值快照。
 
 ```cpp
-class CoRuntimeOnly {
-public:
-    static bool IsInCoroutineContext();
-    static void RequireCoroutineContext();
+struct Session : bbt::coroutine::CoRuntimeOnly {
+    int Id() const { return 42; }  // 不挂起，但仍只在协程内调用。
 };
+
+bbt_co_domain_only int GetSessionId()
+{
+    Session session;             // 直接在协程栈上构造和析构。
+    return session.Id();         // int 不带域限制。
+}
 ```
 
-- 不删除复制/移动，不在构造/析构自动检查，不保存 TLS、线程 id、对象 owner 或计数。继承它只是给类型贴上「方法应按 Co-only 约定使用」的可识别标记；真正拒绝在重要入口副作用前显式 gate。
+- `bbt_co_domain_only` / `bbt_co_native_only` 放在函数返回类型前，声明调用域前提（如 `RuntimeMain::Run*` 仅限原生宿主），不切换执行域，也不表示挂起。非 Clang 编译时注解为空。`CoRuntimeOnly` 不自动检查构造/析构，已有动态入口 guard 保留；原生端查询当前上下文时用自由函数 `IsInCoroutineContext()`，不要借 Co-only 类型的静态成员查询。
+- `IsCoRuntimeOnly_v<T>` 查类型或继承关系；`HasCoDomainRestriction_v<T>` 还递归检查指针、引用、常用所有权包装和容器元素；`IsCrossDomainSafe_v<Ts...>` 只表示这些类型中没有发现限制。任务提交、池、事件和主任务完成回调会在擦除类型前拒绝已知受限类型；普通编译看不到任意闭包捕获或类型擦除后的目标。可通过 `BBT_COROUTINE_ENABLE_SAFETY_CHECK=ON` 为 `async`、`coroutine`、`copool` 和 `waitfor` 示例启用严格构建门禁，须用与头文件匹配的仓外工具和插件（见[检查指南](safety-check.md)），并打开 `CMAKE_EXPORT_COMPILE_COMMANDS`。
+- 任务体的局部对象和闭包捕获有不同的析构域：局部对象随实际执行的任务在协程中退出，正常返回、异常展开或协作取消返回时都适用；闭包可在 worker 切回原生调度栈之后释放，也可能在首投失败时直接由提交侧释放（任务体根本不执行）。不要捕获 Co-only 对象、指针、引用或可升级的弱引用交给跨域任务，除非能证明所有副本的释放域及借用寿命。
 
 ### 取消
 

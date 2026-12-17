@@ -5,18 +5,23 @@
 #define BOOST_TEST_MAIN
 #include <boost/test/included/unit_test.hpp>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <exception>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <bbt/coroutine/coroutine.hpp>
@@ -72,6 +77,79 @@ private:
 
 struct OnlyObject : Object, CoRuntimeOnly {
     using Object::Object;
+};
+
+template <class T, bool IsOnly, bool IsRestricted>
+constexpr bool kDomainTraitsMatch = IsCoRuntimeOnly_v<T> == IsOnly && HasCoDomainRestriction_v<T> == IsRestricted
+                                    && IsCrossDomainSafe_v<T> == !IsRestricted;
+
+static_assert(kDomainTraitsMatch<CoRuntimeOnly, true, true>);
+static_assert(kDomainTraitsMatch<OnlyObject, true, true>);
+static_assert(kDomainTraitsMatch<const OnlyObject&, true, true>);
+static_assert(kDomainTraitsMatch<OnlyObject*, false, true>);
+static_assert(kDomainTraitsMatch<std::reference_wrapper<OnlyObject>, false, true>);
+static_assert(kDomainTraitsMatch<std::unique_ptr<OnlyObject>, false, true>);
+static_assert(kDomainTraitsMatch<std::shared_ptr<OnlyObject>, false, true>);
+static_assert(kDomainTraitsMatch<std::weak_ptr<OnlyObject>, false, true>);
+static_assert(kDomainTraitsMatch<std::optional<OnlyObject>, false, true>);
+static_assert(kDomainTraitsMatch<std::pair<int, OnlyObject>, false, true>);
+static_assert(kDomainTraitsMatch<std::tuple<int, OnlyObject*, bool>, false, true>);
+static_assert(kDomainTraitsMatch<std::variant<int, OnlyObject>, false, true>);
+static_assert(kDomainTraitsMatch<std::array<OnlyObject, 2>, false, true>);
+static_assert(kDomainTraitsMatch<std::vector<OnlyObject>, false, true>);
+static_assert(kDomainTraitsMatch<int, false, false>);
+static_assert(kDomainTraitsMatch<std::string, false, false>);
+static_assert(kDomainTraitsMatch<std::vector<std::optional<int>>, false, false>);
+static_assert(IsCrossDomainSafe_v<int, std::string>);
+static_assert(!IsCrossDomainSafe_v<int, std::optional<std::shared_ptr<OnlyObject>>>);
+
+struct Job {
+    using value_type = Job*;
+};
+
+static_assert(kDomainTraitsMatch<Job, false, false>);
+
+struct MutualLeft;
+struct MutualRight;
+
+struct MutualLeft {
+    using key_type = MutualRight*;
+};
+
+struct MutualRight {
+    using mapped_type = MutualLeft*;
+};
+
+static_assert(!HasCoDomainRestriction_v<MutualLeft>);
+static_assert(!HasCoDomainRestriction_v<MutualRight>);
+
+template <class T> using RecursiveAliasValue = typename T::value_type;
+struct AliasLeft;
+struct AliasRight;
+
+struct AliasLeft {
+    using value_type = AliasRight*;
+};
+
+struct AliasRight {
+    using value_type = AliasLeft*;
+};
+
+static_assert(kDomainTraitsMatch<RecursiveAliasValue<AliasLeft>, false, false>);
+static_assert(kDomainTraitsMatch<RecursiveAliasValue<AliasRight>, false, false>);
+
+struct NestedRestricted {
+    using value_type = NestedRestricted*;
+    using mapped_type = std::optional<OnlyObject>*;
+};
+
+static_assert(HasCoDomainRestriction_v<NestedRestricted>);
+static_assert(!IsCrossDomainSafe_v<NestedRestricted>);
+
+struct StackOnly : CoRuntimeOnly {
+    bool& destroyed_in_coroutine;
+
+    ~StackOnly() { destroyed_in_coroutine = bbt::coroutine::IsInCoroutineContext(); }
 };
 
 struct ThrowingObject : CoObject {
@@ -143,7 +221,7 @@ void CheckStats(
     BOOST_CHECK_EQUAL(stats.peak_alive, peak);
 }
 
-} // namespace
+} /* namespace */
 
 BOOST_FIXTURE_TEST_SUITE(RuntimeObjects, RuntimeFixture)
 
@@ -376,6 +454,37 @@ BOOST_AUTO_TEST_CASE(co_only_gate_precedes_creator_and_destruction_is_native_saf
     BOOST_CHECK_EQUAL(probe->destroyed.load(), 1);
     BOOST_CHECK(probe->native.load());
     CheckStats(GetCoObjectStats("objects.co-only"), 1, 1, 0, 1);
+}
+
+BOOST_AUTO_TEST_CASE(co_only_stack_and_managed_object_complete_lifecycle_in_coroutine)
+{
+    const std::string kind = "objects.co-only-local";
+    CheckStats(GetCoObjectStats(kind), 0, 0, 0, 0);
+    auto probe = std::make_shared<Probe>();
+    auto done = std::make_shared<std::promise<std::pair<bool, CoObjectStats>>>();
+    auto future = done->get_future();
+    g_scheduler->RegistCoroutineTask(128 * 1024, [probe, done, kind] {
+        try {
+            bool stack_destroyed_in_coroutine = false;
+            CoObjectStats while_alive;
+            {
+                StackOnly stack{{}, stack_destroyed_in_coroutine};
+                auto object =
+                    MakeCoObject<OnlyObject>(kind, "co", [probe] { return std::make_unique<OnlyObject>(probe); });
+                while_alive = GetCoObjectStats(kind);
+            }
+            done->set_value({stack_destroyed_in_coroutine, while_alive});
+        } catch (...) {
+            done->set_exception(std::current_exception());
+        }
+    });
+    BOOST_REQUIRE(future.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    const auto [stack_destroyed_in_coroutine, while_alive] = future.get();
+    BOOST_CHECK(stack_destroyed_in_coroutine);
+    BOOST_CHECK_EQUAL(probe->destroyed.load(), 1);
+    BOOST_CHECK(!probe->native.load());
+    CheckStats(while_alive, 1, 0, 1, 1);
+    CheckStats(GetCoObjectStats(kind), 1, 1, 0, 1);
 }
 
 BOOST_AUTO_TEST_CASE(concurrent_create_snapshot_and_destroy_preserve_totals_and_peak)
