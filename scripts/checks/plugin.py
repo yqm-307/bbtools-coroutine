@@ -186,7 +186,7 @@ class Graph:
         self.ctx = ctx
         self.header_root = getattr(ctx, 'header_root', ctx.root)
         self.pinned = verified_header_uris(ctx, self.header_root) if ctx.checks & DOMAIN_RULES else {}
-        self.reachable = {(ctx.root / path).as_uri() for path in ctx.sources}
+        self.reachable = {source_uri(ctx.root, path) for path in ctx.sources}
         self.decls = defaultdict(list)
         self.calls = []
         self.entries = set()
@@ -332,12 +332,20 @@ def symbols(items):
 INCLUDE = re.compile(r'^\s*#\s*include\s*(?:"([^"\n]+)"|<([^>\n]+)>)', re.M)
 
 
+def source_uri(root, path):
+    candidate = Path(path)
+    return (candidate if candidate.is_absolute() else (root / candidate)).as_uri()
+
+
 def prepare(ctx):
-    """Only propose local headers; clangd must confirm each include before use."""
+    """Only propose local and explicit --dep-root headers; clangd must confirm each include before use."""
     graph = ctx.state['graph'] = Graph(ctx)
+    dep_roots = tuple(getattr(ctx, 'dep_roots', ()))
     todo = list(ctx.sources.items())
     while todo:
         path, text = todo.pop()
+        path_obj = Path(path)
+        base_dir = path_obj.parent if path_obj.is_absolute() else (ctx.root / path_obj.parent)
         for quoted, angled in INCLUDE.findall(text):
             include = quoted or angled
             if Path(include).is_absolute() or '..' in Path(include).parts:
@@ -345,27 +353,38 @@ def prepare(ctx):
                 if graph.domains:
                     graph.domains.gap((path, 1, 1), 'expected a project-local header: ' + include)
                 continue
-            header = ctx.root / (Path(path).parent if quoted else Path()) / include
-            if header.suffix not in {'.h', '.hh', '.hpp', '.hxx'} or not header.is_file():
+            header = None
+            key = None
+            candidates = [(base_dir / include, True)] if quoted else []
+            candidates.append((ctx.root / include, True))
+            for dep_root in dep_roots:
+                candidates.append((dep_root / include, False))
+            for cand, is_local in candidates:
+                if cand.suffix in {'.h', '.hh', '.hpp', '.hxx'} and cand.is_file():
+                    if cand.resolve() != cand:
+                        graph.gap((path, 1, 1), 'non-canonical header path: ' + include)
+                        if graph.domains:
+                            graph.domains.gap((path, 1, 1), 'non-canonical header path: ' + include)
+                        header = None
+                        break
+                    header = cand
+                    key = header.relative_to(ctx.root).as_posix() if is_local and header.is_relative_to(ctx.root) else str(header)
+                    break
+            if header is None or key is None:
                 continue
-            if header.resolve() != header:
-                graph.gap((path, 1, 1), 'non-canonical header path: ' + include)
-                if graph.domains:
-                    graph.domains.gap((path, 1, 1), 'non-canonical header path: ' + include)
-                continue
-            relative = header.relative_to(ctx.root).as_posix()
             if (header.is_relative_to(graph.header_root / 'bbt/coroutine')
-                    or relative in ctx.declarations):
+                    or key in ctx.declarations):
                 continue
-            if len(ctx.declarations) >= 64:
-                raise ValueError('more than 64 local headers; narrow the selection')
-            ctx.declarations.add(relative)
-            todo.append((relative, header.read_text(encoding='utf-8')))
+            limit = 256 if dep_roots else 64
+            if len(ctx.declarations) >= limit:
+                raise ValueError(f'more than {limit} declaration headers; narrow the selection')
+            ctx.declarations.add(key)
+            todo.append((key, header.read_text(encoding='utf-8')))
 
 
 def inspect(ctx, path, tree, lookup):
     graph = ctx.state['graph']
-    if path in ctx.declarations and (ctx.root / path).as_uri() not in graph.reachable:
+    if path in ctx.declarations and source_uri(ctx.root, path) not in graph.reachable:
         graph.gap((path, 1, 1), 'unconfirmed include path')
         if graph.domains:
             graph.domains.gap((path, 1, 1), 'unconfirmed include path')
@@ -401,7 +420,7 @@ class Collector:
             target = (m[4] if m.re is FORWARD else None) or 'bbt_co_await'
             ref = self.definition(self.position(m.start(2 if m.re is ALIAS else 3)), target)
             if ref:
-                key = ((self.root / self.path).as_uri(), *pos_key(self.position(m.start(1))))
+                key = (source_uri(self.root, self.path), *pos_key(self.position(m.start(1))))
                 self.graph.forward[key] = (target, ref['uri'], *pos_key(ref['range']['start']))
         names = list(symbols(self.lookup('documentSymbol', ZERO) or []))
         self.symbols = names
