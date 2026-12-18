@@ -716,8 +716,6 @@ class Collector:
                 if macro == 'bbtco_yield':
                     return
                 generated = True
-            elif macro == 'bbtco_defer' and self.trusted(start, macro):
-                generated = True
         callback = None
         if kind in CALL_KINDS and (not generated or 'range' in node):
             entry = self.call(node, caller)
@@ -2601,15 +2599,10 @@ class DomainCollector:
             site = self.c.graph.yield_sites[id(node)]
             self.g.anchor(uid, 'bbtco_yield', site, site, CO, async_only=True)
             return
-        if k in ('Decl', 'DeclStmt') and token in ('bbtco_wait_for', 'bbtco_defer'):
+        if k in ('Decl', 'DeclStmt') and token == 'bbtco_wait_for':
             if origin := self.c.trusted(span['start'], token):
                 generated = True
-                if token == 'bbtco_wait_for':
-                    self.g.anchor(uid, token, origin, site, CO, async_only=True)
-                else:
-                    for arg in self.evaluated(node):
-                        if arg['kind'] == 'Lambda':
-                            self.g.edge(uid, self.lambdas[canonical_type(arg)], site)
+                self.g.anchor(uid, token, origin, site, CO, async_only=True)
         if k == 'Var':
             static = _TaskFlow.storage(node)
             self.variable(node, scope, '', static=static)

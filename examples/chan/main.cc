@@ -8,14 +8,11 @@ template <int Capacity> bool ReceiveJobs()
 {
     auto jobs = sync::Chan<int, Capacity>::Create();
     bbtco [jobs]() {
-        bbtco_defer
-        {
-            jobs->Close();
-        };
         for (int value : {10, 20, 30}) {
             if (jobs->Write(value) != 0)
-                return;
+                break;
         }
+        jobs->Close();
     };
 
     int value = 0;

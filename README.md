@@ -11,7 +11,7 @@
 
 ## 核心能力
 
-- **有栈协程与多线程调度**：基于 Boost.Context（`fcontext`）切换上下文，工作线程维护本地就绪队列并配合全局队列完成负载均衡与任务窃取，支持协程内 `bbtco_yield`、`bbtco_sleep` 与 `bbtco_defer`。
+- **有栈协程与多线程调度**：基于 Boost.Context（`fcontext`）切换上下文，工作线程维护本地就绪队列并配合全局队列完成负载均衡与任务窃取，支持协程内 `bbtco_yield` 与 `bbtco_sleep`。
 - **结构化入口与显式挂起标注**：提供 `BBTCO_MAIN*` 应用入口、`bbtco` 任务派发，以及 `bbt_co_async` / `bbt_co_bind` / `bbt_co_await` / `bbt_co_fire` 显式标注并组合可能挂起的操作。
 - **并发原语与协程池**：提供有缓冲/无缓冲通道 `Chan` 与多路选择 `CoSelect`，以及协程感知的 `CoMutex`、`CoRWMutex`、`CoCond`、`CoSignal` 和固定并发路由池 `CoPool`。
 - **事件等待与系统调用 Hook**：通过 `CoPoller` / `bbt::pollevent::EventLoop` 驱动 fd 与定时器事件，并在受管协程中将受支持的阻塞系统调用（socket、定时等待、`poll`/`select`、DNS）转为协程挂起让出线程。
@@ -108,11 +108,11 @@ BBTCO_MAIN()
 
 ## 示例与核心特性展示
 
-仓库的 [`examples/`](examples/README.md) 目录按特性提供了独立可运行程序；除了 `BBTCO_MAIN` + `Chan` 最小入口，还涵盖以下核心能力（含 [`bbt_co_async` / `bbt_co_bind` / `bbt_co_fire`](examples/async/main.cc) 显式挂起组合、[`bbtco_defer`](examples/chan/main.cc) 作用域收口与 [`CoPool`](examples/copool/main.cc) 栈路由）：
+仓库的 [`examples/`](examples/README.md) 目录按特性提供了独立可运行程序；除了 `BBTCO_MAIN` + `Chan` 最小入口，还涵盖以下核心能力（含 [`bbt_co_async` / `bbt_co_bind` / `bbt_co_fire`](examples/async/main.cc) 显式挂起组合、[`Chan`](examples/chan/main.cc) 有/零缓冲交接与 [`CoPool`](examples/copool/main.cc) 栈路由）：
 
 | 核心特性 | 示例目标与源码 | 演示内容 |
 | --- | --- | --- |
-| 协程派发与挂起 | `coroutine` · [examples/coroutine/main.cc](examples/coroutine/main.cc) | `bbtco_desc`、`bbtco_defer`、`bbtco_yield` 与 `bbtco_sleep` |
+| 协程派发与挂起 | `coroutine` · [examples/coroutine/main.cc](examples/coroutine/main.cc) | `bbtco_desc`、`bbtco_yield` 与 `bbtco_sleep` |
 | 显式异步与延迟投递 | `async` · [examples/async/main.cc](examples/async/main.cc) | `bbt_co_async`、`bbt_co_await`、`bbt_co_bind` 与 `bbt_co_fire` |
 | 缓冲 / 零缓冲通道 | `chan` · [examples/chan/main.cc](examples/chan/main.cc) | `Chan` 有/无缓冲交接、`Close()` 后 `Read()` 排空 |
 | 多路复用选择 | `select` · [examples/select/main.cc](examples/select/main.cc) | `CoSelect` 多通道 `CaseRead` 与超时 `CaseTimeout` |

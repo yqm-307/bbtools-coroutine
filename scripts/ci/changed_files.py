@@ -120,7 +120,7 @@ FOCUSED_MAP = {
     ),
     "bbt/coroutine/syntax/": (
         "coroutine\\.async_syntax$", "coroutine\\.g_co$",
-        "coroutine\\.macro_wrap$", "coroutine\\.defer$",
+        "coroutine\\.macro_wrap$",
     ),
     "bbt/coroutine/sync/Chan": ("coroutine\\.chan$", "coroutine\\.coselect$"),
     "bbt/coroutine/sync/CoSelect": ("coroutine\\.coselect$",),

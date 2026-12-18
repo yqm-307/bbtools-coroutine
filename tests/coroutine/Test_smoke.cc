@@ -361,33 +361,3 @@ BOOST_AUTO_TEST_CASE(smoke_hook_sleep)
 }
 
 BOOST_AUTO_TEST_SUITE_END()
-
-/**
- * =========================================================================
- * Defer — 延迟执行
- * =========================================================================
- */
-BOOST_AUTO_TEST_SUITE(Smoke_Defer)
-
-BOOST_AUTO_TEST_CASE(smoke_defer_execute)
-{
-    EnsureRuntime();
-
-    std::atomic_bool defer_executed{false};
-
-    bbtco [&]() {
-        bbtco_defer
-        {
-            defer_executed = true;
-        };
-
-        /**
-         * defer fires when this coroutine exits
-         */
-    };
-
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    BOOST_CHECK(defer_executed);
-}
-
-BOOST_AUTO_TEST_SUITE_END()

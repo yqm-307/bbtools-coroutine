@@ -552,11 +552,6 @@ class LocalThread;
  */
 class DebugMgr;
 
-/**
- * Defer helper
- */
-class Defer;
-
 typedef uint64_t CoroutineId;
 #define BBT_COROUTINE_INVALID_COROUTINE_ID 0
 
@@ -590,11 +585,6 @@ typedef std::function<void()> CoroutineFinalCallback;
  * 协程挂起后执行回调
  */
 typedef std::function<bool()> CoroutineOnYieldCallback;
-
-/**
- * defer 执行函数
- */
-typedef std::function<void()> DeferCallback;
 
 /**
  * poller 事件完成回调，参数依次为：本次完成的 CoPollEvent；触发掩码（EventOpt 口径，由 Trigger 锁存）；

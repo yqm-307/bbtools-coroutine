@@ -9,12 +9,22 @@
 
 using namespace bbt::co;
 
+struct ScopedFd {
+    int fd{-1};
+
+    ~ScopedFd()
+    {
+        if (fd >= 0)
+            ::close(fd);
+    }
+
+    ScopedFd(const ScopedFd&) = delete;
+    ScopedFd& operator=(const ScopedFd&) = delete;
+};
+
 void Echo(int fd)
 {
-    bbtco_defer
-    {
-        ::close(fd);
-    };
+    const ScopedFd close_guard{fd};
     char buffer[512];
     for (;;) {
         const auto count = ::recv(fd, buffer, sizeof(buffer), 0);
@@ -40,10 +50,7 @@ int bbtco_main()
         std::perror("socket");
         return 1;
     }
-    bbtco_defer
-    {
-        ::close(listener);
-    };
+    const ScopedFd listener_guard{listener};
 
     sockaddr_in address{};
     address.sin_family = AF_INET;

@@ -36,7 +36,7 @@ c++ -std=c++17 -Werror=return-type -Werror=unused-result -I. build/app.cc -Lbuil
 
 > **迁移说明（命名空间与统一工厂）：**
 > - 对外命名空间已从 `bbt::coroutine` 统一为 `bbt::co`（不再保留 `bbt::coroutine` 别名），`#include <bbt/coroutine/...>` 头文件路径保持不变；
-> - 移除 `bbtco_make_*` 宏及自由函数 `Chan<T, N>()`，统一改用 `sync::<Type>::Create()`（如 `sync::Chan<int, 1>::Create()`、`sync::CoMutex::Create()`、`sync::CoSignal::Create()`）与 `pool::CoPool::Create(...)`；
+> - 移除 `bbtco_make_*` 宏、自由函数 `Chan<T, N>()`，以及 `bbtco_defer` / `detail::Defer`（常规 C++ 清理请直接用 RAII 类型）；同步与池改用 `sync::<Type>::Create()`（如 `sync::Chan<int, 1>::Create()`、`sync::CoMutex::Create()`、`sync::CoSignal::Create()`）与 `pool::CoPool::Create(...)`；
 > - 命名空间变更为外部链接符号带来不兼容 ABI 变化，依赖方升级后须全量重编译，不得混用旧版二进制产物。
 
 ## 调用方看到的架构
@@ -93,9 +93,9 @@ sequenceDiagram
 | 传值、等完成、从多路取一条 | [Chan](#4-chan)、[CoSelect](#5-coselect) | 通道关闭后用 `Read` 排空；select 命中不一定取得了值 |
 | 保护共享状态、通知等待者 | [锁与 RAII](#6-comutex--读写锁--raii)、[CoCond](#7-cocond) | `CoCond` 不保存早到通知，也不代你释放业务锁 |
 | 限制任务并发 | [CoPool](#8-copool) | 用通道收齐结果，再由池外调用 `Release()`；队列中未开始的任务会被丢弃 |
-| 等 fd 或定时器、使用阻塞式客户端 | [事件等待](#9-事件等待)、[Hook / I/O](#11-hook--io) | Hook 不保证第三方库线程安全；同一连接的读写和关闭要有明确的所有者 |
-| 使用特定栈、共享 executor 或对象观测 | [配置](#12-配置)、[共享 executor](#13-io-共享-executor)、[对象身份与观测](#14-对象身份与创建观测) | 协程创建后不扩栈；`Close()` 不等于对象已析构 |
-| 读取运行时基础统计 | [基础统计](#15-运行时基础统计) | 累计计数不因读取或排空而清零；并发快照不作为排空收据 |
+| 等 fd 或定时器、使用阻塞式客户端 | [事件等待](#9-事件等待)、[Hook / I/O](#10-hook--io) | Hook 不保证第三方库线程安全；同一连接的读写和关闭要有明确的所有者 |
+| 使用特定栈、共享 executor 或对象观测 | [配置](#11-配置)、[共享 executor](#12-io-共享-executor)、[对象身份与观测](#13-对象身份与创建观测) | 协程创建后不扩栈；`Close()` 不等于对象已析构 |
+| 读取运行时基础统计 | [基础统计](#14-运行时基础统计) | 累计计数不因读取或排空而清零；并发快照不作为排空收据 |
 
 时间未另写时为毫秒。返回码以各接口表为准；尤其不要将 `1`（超时）或 `CoSelect::Run()` 的分支下标当成通用成功码。下文同时列出供框架集成的调度器和 driver 接口，不是常规应用必须走的步骤。想运行完整场景时查[示例目录](../../examples/README.md)。
 
@@ -538,16 +538,7 @@ int idx = sync::CoSelect()
 
 ---
 
-## 10. Defer
-
-### `bbtco_defer`
-
-- 映射：`detail::Defer`，后声明的先执行。
-- 用法：`bbtco_defer { cleanup(); };` 在协程内。
-
----
-
-## 11. Hook / I/O
+## 10. Hook / I/O
 
 头文件：`bbt/coroutine/detail/Hook.hpp`（随 `coroutine.hpp` 引入）。
 
@@ -570,7 +561,7 @@ int idx = sync::CoSelect()
 
 ---
 
-## 12. 配置
+## 11. 配置
 
 - 头文件：`bbt/coroutine/detail/GlobalConfig.hpp`
 - 访问：`g_bbt_coroutine_config`
@@ -607,7 +598,7 @@ int idx = sync::CoSelect()
 
 ---
 
-## 13. io 共享 executor
+## 12. io 共享 executor
 
 ### `io::GetExecutor`
 
@@ -617,7 +608,7 @@ int idx = sync::CoSelect()
 - 约束（仅限定共享 executor 的使用方式）：不得为它创建新线程或独立 io_context 驱动；句柄不暴露原始 io_context，无法 stop/restart/run。生命周期由 CoPoller 单例保证，与运行时一样随进程存活。
 - 边界：上层网络域使用自有 context，不经本句柄投递；当前已确认的消费者目标通过 Processer driver 在 P 的非业务协程边界推进，不额外创建网络 I/O 线程。详见契约 §11.3–§11.6；目标说明不是消费者实现或联调证据。
 
-## 14. 对象身份与创建观测
+## 13. 对象身份与创建观测
 
 对象观测与 Co-only 是两个维度：任何「有身份、有生命周期」的运行时实体都可以走这条路径，而是否只允许在协程域使用由 `CoRuntimeOnly` 各自决定。统计只记真实创建/实际析构，`Close`/`Stop` 不减 `alive`，也不是业务收口或物理资源释放的凭据。
 
@@ -668,7 +659,7 @@ CoObjectStats GetCoObjectStats(std::string_view kind) noexcept;
 
 工厂自身构造/登记失败不留下活记录；外部安装（framework `Registry`/infra 绑定）是另一笔事务，其失败只应释放已经成功创建的对象，形成一对 created/destroyed 后 `alive` 回基线，不撤销历史 `created_total`。进程寿命的 runtime 内核对象沿既有原生入口接观测，存活基线单列，不把它们改为 Co-only 或在 `main` 返回时销毁。
 
-## 15. 运行时基础统计
+## 14. 运行时基础统计
 
 包含 `<bbt/coroutine/coroutine.hpp>`，或从 `<bbt/coroutine/stats/RuntimeStats.hpp>` 直接使用 `bbt::co` 下的全局查询。这些统计常驻采集，不依赖 `BBT_COROUTINE_PROFILE`（构建选项 `PROFILE`）。全局查询和下面的成员查询均为 `noexcept`，可在任意原生线程或受管协程中读取，不会启动运行时。调用成员查询时，须持有仍存活的池或通道；查询的执行域不改变业务操作本身的限制。部分查询会短暂持锁，不保证无锁。
 
@@ -704,7 +695,6 @@ CoObjectStats GetCoObjectStats(std::string_view kind) noexcept;
 | `bbtco_noexcept(&succ)` | 注册协程，失败时置 `succ=false` 而不抛异常 | `bool succ; bbtco_noexcept(&succ) [](){};` |
 | `bbtco_yield` | 协程让出 CPU | `bbtco_yield;` |
 | `bbtco_sleep(ms)` | 协程睡眠指定毫秒 | `bbtco_sleep(1000);` |
-| `bbtco_defer` | 延迟执行语句 | `bbtco_defer { cleanup(); };` |
 | `GetLocalCoroutineId()` | 获取当前协程 ID | `auto id = GetLocalCoroutineId();` |
 
 ### 同步原语

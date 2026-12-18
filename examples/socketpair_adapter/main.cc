@@ -17,11 +17,16 @@ bool ReceiveFd()
         std::perror("socketpair");
         return false;
     }
-    bbtco_defer
-    {
-        ::close(fds[0]);
-        ::close(fds[1]);
-    };
+
+    struct SocketPairGuard {
+        int (&fds)[2];
+
+        ~SocketPairGuard()
+        {
+            ::close(fds[0]);
+            ::close(fds[1]);
+        }
+    } close_guard{fds};
 
     sync::CombinedWaitOptions options;
     options.want_readable = true;

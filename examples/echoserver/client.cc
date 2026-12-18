@@ -17,10 +17,16 @@ int bbtco_main()
         std::perror("socket");
         return 1;
     }
-    bbtco_defer
-    {
-        ::close(fd);
-    };
+
+    struct ScopedFd {
+        int fd{-1};
+
+        ~ScopedFd()
+        {
+            if (fd >= 0)
+                ::close(fd);
+        }
+    } close_guard{fd};
 
     sockaddr_in address{};
     address.sin_family = AF_INET;

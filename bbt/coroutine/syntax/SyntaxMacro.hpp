@@ -1,7 +1,6 @@
 #pragma once
 #include <bbt/coroutine/syntax/Async.hpp>
 #include <bbt/coroutine/syntax/_CoHelper.hpp>
-#include <bbt/coroutine/syntax/_DeferHelper.hpp>
 #include <bbt/coroutine/syntax/_EventHelper.hpp>
 #include <bbt/coroutine/syntax/_WaitForHelper.hpp>
 
@@ -22,7 +21,6 @@
  *   启动并带诊断描述     bbtco_desc("name") [=]() {...};        RegistCoroutineTask(cb, desc)
  *   休眠（协程内）       bbtco_sleep(ms)                        Hook_Sleep
  *   让出执行权（协程内） bbtco_yield;                           Coroutine::YieldAndPushGCoQueue
- *   作用域结束时执行     bbtco_defer {...};                     detail::Defer（RAII 对象）
  *   等 fd 事件（协程内） bbtco_wait_for(fd, event, ms);         Coroutine::YieldUntilFdEx
  *   事件触发后起协程     bbtco_ev_r(fd) [=](int fd, short ev){} _EventHelper + CoPoller::CreateEvent
  *   绑定待执行操作       bbt_co_bind(callable, args...)
@@ -104,19 +102,6 @@
 #define __bbtco_concat_impl(x, y) x##y
 #define __bbtco_concat(x, y) __bbtco_concat_impl(x, y)
 #define __bbtco_joint_suffix(name, suffix) __bbtco_concat(name, suffix)
-
-#define __bbtco_defer_ex                                                                                               \
-    bbt::co::detail::Defer __bbtco_joint_suffix(bbtco_defer_, __COUNTER__) = bbt::co::_DeferHelper() -
-
-/**
- * @brief 作用域结束时执行：`bbtco_defer { ... };`
- *
- * 展开为一个局部 `detail::Defer` 对象，lambda 默认引用捕获 `[&]`；在对象所在作用域结束
- * （包括 return、异常展开）时执行，顺序与 C++ 析构一致：后声明的先执行。
- * 这是作用域级而不是“协程结束时”：写在函数里就是函数返回时执行。
- * 已有类型的析构能表达的清理仍用 RAII 对象，不必为了用宏再包一层 lambda。
- */
-#define bbtco_defer __bbtco_defer_ex[&]()
 
 /**
  * @brief 让出执行权：`bbtco_yield;`
