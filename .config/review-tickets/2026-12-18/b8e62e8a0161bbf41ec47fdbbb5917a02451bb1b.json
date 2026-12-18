@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-18",
+  "commit": "b8e62e8a0161bbf41ec47fdbbb5917a02451bb1b",
+  "base": "3f7cf32211a818957ab7e8f86615ea6374bd3af6",
+  "result": "pass",
+  "reviewer": "reviewer (GPT-6.3 Astra)",
+  "summary": "增量复核 b8e62e8 通过：test_stack_domain.py 复用 test_plugin_cli.boost_include_args() 并与 test_domain.py/test_plugin_cli.py 的 CDB 参数、路径解析及 60s 超时对齐，独立 Boost 前缀与默认未设置 BOOST_ROOT 场景下 5/5 全部通过（此前全量插件测试 37/37 通过），未改动产品代码。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "独立只读 reviewer 复核 scripts/checks/tests/test_stack_domain.py 变更并实测无 BOOST_ROOT 与独立 BOOST_ROOT 前缀均 5/5 通过，PASS。",
+      "evidence": {
+        "reviewer": "reviewer (GPT-6.3 Astra)",
+        "scope": "3f7cf32211a818957ab7e8f86615ea6374bd3af6..b8e62e8a0161bbf41ec47fdbbb5917a02451bb1b: scripts/checks/tests/test_stack_domain.py"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}
