@@ -18,15 +18,25 @@ int bbtco_main()
         return 1;
     }
 
-    struct ScopedFd {
-        int fd{-1};
+    class ScopedFd {
+    public:
+        explicit ScopedFd(int fd)
+            : m_fd(fd)
+        {
+        }
 
         ~ScopedFd()
         {
-            if (fd >= 0)
-                ::close(fd);
+            if (m_fd >= 0)
+                ::close(m_fd);
         }
-    } close_guard{fd};
+
+        ScopedFd(const ScopedFd&) = delete;
+        ScopedFd& operator=(const ScopedFd&) = delete;
+
+    private:
+        int m_fd{-1};
+    } close_guard(fd);
 
     sockaddr_in address{};
     address.sin_family = AF_INET;

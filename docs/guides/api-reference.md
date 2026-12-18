@@ -36,7 +36,7 @@ c++ -std=c++17 -Werror=return-type -Werror=unused-result -I. build/app.cc -Lbuil
 
 > **迁移说明（命名空间与统一工厂）：**
 > - 对外命名空间已从 `bbt::coroutine` 统一为 `bbt::co`（不再保留 `bbt::coroutine` 别名），`#include <bbt/coroutine/...>` 头文件路径保持不变；
-> - 移除 `bbtco_make_*` 宏、自由函数 `Chan<T, N>()`，以及 `bbtco_defer` / `detail::Defer`（常规 C++ 清理请直接用 RAII 类型）；同步与池改用 `sync::<Type>::Create()`（如 `sync::Chan<int, 1>::Create()`、`sync::CoMutex::Create()`、`sync::CoSignal::Create()`）与 `pool::CoPool::Create(...)`；
+> - 移除 `bbtco_make_*` 宏、自由函数 `Chan<T, N>()`，以及通用作用域退出回调语法（常规 C++ 清理统一使用 RAII 类型）；同步与池改用 `sync::<Type>::Create()`（如 `sync::Chan<int, 1>::Create()`、`sync::CoMutex::Create()`、`sync::CoSignal::Create()`）与 `pool::CoPool::Create(...)`；
 > - 命名空间变更为外部链接符号带来不兼容 ABI 变化，依赖方升级后须全量重编译，不得混用旧版二进制产物。
 
 ## 调用方看到的架构

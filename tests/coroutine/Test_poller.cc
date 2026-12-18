@@ -627,15 +627,27 @@ BOOST_AUTO_TEST_CASE(t_wait_deadline_after_fd_destruction_flush)
     int fds[2] = {-1, -1};
     BOOST_REQUIRE_EQUAL(::pipe(fds), 0);
 
-    struct PipeGuard {
-        int (&fds)[2];
+    class PipeGuard {
+    public:
+        PipeGuard(int fd0, int fd1)
+            : m_fd0(fd0)
+            , m_fd1(fd1)
+        {
+        }
 
         ~PipeGuard()
         {
-            ::close(fds[0]);
-            ::close(fds[1]);
+            ::close(m_fd0);
+            ::close(m_fd1);
         }
-    } close_fds{fds};
+
+        PipeGuard(const PipeGuard&) = delete;
+        PipeGuard& operator=(const PipeGuard&) = delete;
+
+    private:
+        int m_fd0{-1};
+        int m_fd1{-1};
+    } close_fds(fds[0], fds[1]);
 
     std::atomic<int> fired{0};
     auto pending = MakeReadableEvent(poller, fds[0], fired);

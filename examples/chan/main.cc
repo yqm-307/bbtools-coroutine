@@ -8,11 +8,25 @@ template <int Capacity> bool ReceiveJobs()
 {
     auto jobs = sync::Chan<int, Capacity>::Create();
     bbtco [jobs]() {
+        using ChanSPtr = typename sync::Chan<int, Capacity>::SPtr;
+        class ChanCloseGuard {
+        public:
+            explicit ChanCloseGuard(const ChanSPtr& ch)
+                : m_ch(ch)
+            {
+            }
+            ~ChanCloseGuard() { m_ch->Close(); }
+            ChanCloseGuard(const ChanCloseGuard&) = delete;
+            ChanCloseGuard& operator=(const ChanCloseGuard&) = delete;
+
+        private:
+            ChanSPtr m_ch;
+        } close_guard(jobs);
+
         for (int value : {10, 20, 30}) {
             if (jobs->Write(value) != 0)
-                break;
+                return;
         }
-        jobs->Close();
     };
 
     int value = 0;

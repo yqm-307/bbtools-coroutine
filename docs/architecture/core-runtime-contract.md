@@ -34,7 +34,7 @@
 
 工具层优先保持兼容，但重大变化允许破坏；变化必须同步更新契约、测试和迁移说明。
 
-迁移说明（命名空间、统一工厂与 `defer` 移除）：公共命名空间已从 `bbt::coroutine` 统一收口为 `bbt::co`（不保留旧别名），`#include <bbt/coroutine/...>` 头文件路径保持不变；同步与池原语移除 `bbtco_make_*` 宏及自由函数 `Chan<T, N>()`，统一通过 `sync::<Type>::Create()`（含 `sync::Chan<T, Max>::Create()` 与 `sync::CoSignal::Create()`）及 `pool::CoPool::Create(...)` 创建共享句柄，并保留 `Chan` / `CoSignal` / `CoWaiter` 原有直接构造能力；移除非协程绑定的 `bbtco_defer` / `detail::Defer`（统一使用常规 C++ RAII）。命名空间更改会改变外部链接符号，依赖方升级须随库全量重编译，不得跨新旧二进制混用。
+迁移说明（命名空间、统一工厂与作用域退出清理）：公共命名空间已从 `bbt::coroutine` 统一收口为 `bbt::co`（不保留旧别名），`#include <bbt/coroutine/...>` 头文件路径保持不变；同步与池原语移除 `bbtco_make_*` 宏及自由函数 `Chan<T, N>()`，统一通过 `sync::<Type>::Create()`（含 `sync::Chan<T, Max>::Create()` 与 `sync::CoSignal::Create()`）及 `pool::CoPool::Create(...)` 创建共享句柄，并保留 `Chan` / `CoSignal` / `CoWaiter` 原有直接构造能力；已移除通用作用域退出回调语法，资源清理统一使用常规 C++ RAII。命名空间更改会改变外部链接符号，依赖方升级须随库全量重编译，不得跨新旧二进制混用。
 
 ### 广播信号契约（工具层）
 
