@@ -309,4 +309,96 @@ BOOST_AUTO_TEST_CASE(host_failure)
     BOOST_CHECK_EQUAL(Count(threw.output, "cb=0\n") + Count(threw.output, "cb=1\n"), 1u);
 }
 
+ProcessResult RunArgsChild(int variant, const char* arg1, const char* arg2 = nullptr)
+{
+    int channel[2];
+    BOOST_REQUIRE_EQUAL(pipe(channel), 0);
+    const auto executable = std::string(BBT_ARGS_CHILD_BASE) + std::to_string(variant);
+    const auto child = fork();
+    BOOST_REQUIRE(child >= 0);
+    if (child == 0) {
+        alarm(10);
+        close(channel[0]);
+        dup2(channel[1], STDOUT_FILENO);
+        dup2(channel[1], STDERR_FILENO);
+        close(channel[1]);
+        if (arg2 != nullptr) {
+            execl(executable.c_str(), executable.c_str(), arg1, arg2, nullptr);
+        } else {
+            execl(executable.c_str(), executable.c_str(), arg1, nullptr);
+        }
+        std::_Exit(127);
+    }
+    close(channel[1]);
+    std::string output;
+    char buffer[4096];
+    for (;;) {
+        const auto size = read(channel[0], buffer, sizeof(buffer));
+        if (size > 0) {
+            output.append(buffer, static_cast<std::size_t>(size));
+        } else if (size < 0 && errno == EINTR) {
+            continue;
+        } else {
+            BOOST_REQUIRE(size == 0);
+            break;
+        }
+    }
+    close(channel[0]);
+    int status = 0;
+    pid_t waited;
+    do {
+        waited = waitpid(child, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    BOOST_REQUIRE_EQUAL(waited, child);
+    BOOST_REQUIRE_MESSAGE(WIFEXITED(status), "args child did not exit normally: " << output);
+    BOOST_REQUIRE(output.find("ARGS_FAIL") == std::string::npos);
+    return {WEXITSTATUS(status), output};
+}
+
+BOOST_AUTO_TEST_CASE(args)
+{
+    const auto v0 = RunArgsChild(0, "--mode", "ok");
+    BOOST_CHECK_EQUAL(v0.exit_code, 42);
+    BOOST_CHECK_MESSAGE(
+        v0.output.find("ARGS argc=3 arg1=--mode arg2=ok setup=0 host=0 factory=0\n") != std::string::npos, v0.output);
+
+    const auto v0_other = RunArgsChild(0, "--mode", "bad");
+    BOOST_CHECK_EQUAL(v0_other.exit_code, 5);
+    BOOST_CHECK_MESSAGE(
+        v0_other.output.find("ARGS argc=3 arg1=--mode arg2=bad setup=0 host=0 factory=0\n") != std::string::npos,
+        v0_other.output);
+
+    const auto v1 = RunArgsChild(1, "--mode", "ok");
+    BOOST_CHECK_EQUAL(v1.exit_code, 42);
+    BOOST_CHECK_MESSAGE(
+        v1.output.find("ARGS argc=3 arg1=--mode arg2=ok setup=1 host=0 factory=0\n") != std::string::npos, v1.output);
+
+    const auto v2 = RunArgsChild(2, "--mode", "ok");
+    BOOST_CHECK_EQUAL(v2.exit_code, 42);
+    BOOST_CHECK_MESSAGE(
+        v2.output.find("ARGS argc=3 arg1=--mode arg2=ok setup=1 host=") != std::string::npos, v2.output);
+    BOOST_CHECK_MESSAGE(v2.output.find(" factory=0\n") != std::string::npos, v2.output);
+    BOOST_CHECK_EQUAL(Count(v2.output, "ARGS_HOST_DONE\n"), 1u);
+
+    const auto v3 = RunArgsChild(3, "--mode", "ok");
+    BOOST_CHECK_EQUAL(v3.exit_code, 42);
+    BOOST_CHECK_MESSAGE(
+        v3.output.find("ARGS argc=3 arg1=--mode arg2=ok setup=1 host=0 factory=1\n") != std::string::npos, v3.output);
+
+    const auto neg = RunArgsChild(4, "neg");
+    BOOST_CHECK_EQUAL(neg.exit_code, 1);
+    BOOST_CHECK_MESSAGE(
+        neg.output.find("INVALID terminal=" + std::to_string(static_cast<int>(Terminal::StartFailed)) + " code=1\n")
+            != std::string::npos,
+        neg.output);
+
+    const auto null_argv = RunArgsChild(4, "null");
+    BOOST_CHECK_EQUAL(null_argv.exit_code, 1);
+    BOOST_CHECK_MESSAGE(
+        null_argv.output.find(
+            "INVALID terminal=" + std::to_string(static_cast<int>(Terminal::StartFailed)) + " code=1\n")
+            != std::string::npos,
+        null_argv.output);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

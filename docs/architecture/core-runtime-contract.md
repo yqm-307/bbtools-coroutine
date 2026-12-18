@@ -388,6 +388,20 @@ public:
     int main() { return ::bbt::co::RuntimeMain::RunWithSetupHostHookAndOptions( \
         &setup_runtime, &bbtco_main, &bbtco_main_host_hook, \
         [] { return (options_expr); }).exit_code; }
+// 透传命令行参数：定义 int bbtco_main(int argc, char* argv[])。
+#define BBTCO_MAIN_WITH_ARGS() \
+    int main(int argc, char* argv[]) { return ::bbt::co::RuntimeMain::RunWithArgs( \
+        argc, argv, &bbtco_main).exit_code; }
+#define BBTCO_MAIN_WITH_SETUP_AND_ARGS() \
+    int main(int argc, char* argv[]) { return ::bbt::co::RuntimeMain::RunWithSetupAndArgs( \
+        argc, argv, &setup_runtime, &bbtco_main).exit_code; }
+#define BBTCO_MAIN_WITH_SETUP_ARGS_AND_HOST_HOOK() \
+    int main(int argc, char* argv[]) { return ::bbt::co::RuntimeMain::RunWithSetupArgsAndHostHook( \
+        argc, argv, &setup_runtime, &bbtco_main, &bbtco_main_host_hook).exit_code; }
+#define BBTCO_MAIN_WITH_SETUP_ARGS_AND_OPTIONS(options_expr) \
+    int main(int argc, char* argv[]) { return ::bbt::co::RuntimeMain::RunWithSetupArgsAndOptions( \
+        argc, argv, &setup_runtime, &bbtco_main, nullptr, \
+        [] { return (options_expr); }).exit_code; }
 ```
 
 `setup_runtime()` 先在原生主线程同步设置既有 GlobalConfig；随后 RuntimeOptions 工厂在同一运行时异常边界内最多求值一次，显式字段覆盖三类便捷输入。Start 前将全部 scheduler/stack pool 配置固化为 `RuntimeConfigSnapshot`，运行期组件只读取该快照；兼容保留的公开字段即使被后续代码改写，也不改变已启动运行时的配置。配置门冻结后固定执行 Start（单次）→ 提交前原生回调 → 提交主任务 → 提交后 host hook → 等主任务与 host hook 都结束 → 返回。配置阶段构造、校验或应用失败均为非零失败，不调用 Start/hook、不提交主任务；先完整校验再应用，不留下半份可重试配置。没有 setup_runtime 的旧 `Run`/`BBTCO_MAIN*` 仍兼容，直接 Start 时由 Scheduler 完成冻结。

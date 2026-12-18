@@ -135,10 +135,57 @@ public:
     bbt_co_native_only static Completion RunWithSetupHostHookAndOptions(
         void (*setup_runtime)(), int (*main_task)(), HostHook host_hook, OptionsFactory&& make_options) noexcept;
 
+    /**
+     * @brief 无 setup_runtime，将原生 main 的 argc/argv 透传给主协程入口。
+     */
+    bbt_co_native_only static Completion RunWithArgs(
+        int argc,
+        char** argv,
+        int (*main_task)(int, char**),
+        int (*native_hook)() = nullptr,
+        const RuntimeOptions& options = {}) noexcept;
+
+    /**
+     * @brief 执行 setup_runtime 并将原生 main 的 argc/argv 透传给主协程入口。
+     */
+    bbt_co_native_only static Completion RunWithSetupAndArgs(
+        int argc,
+        char** argv,
+        void (*setup_runtime)(),
+        int (*main_task)(int, char**),
+        int (*native_hook)() = nullptr,
+        const RuntimeOptions& options = {}) noexcept;
+
+    /**
+     * @brief setup_runtime、argc/argv 透传与提交后 host hook 组合入口。
+     */
+    bbt_co_native_only static Completion RunWithSetupArgsAndHostHook(
+        int argc,
+        char** argv,
+        void (*setup_runtime)(),
+        int (*main_task)(int, char**),
+        HostHook host_hook,
+        const RuntimeOptions& options = {}) noexcept;
+
+    /**
+     * @brief setup_runtime、argc/argv 透传与 RuntimeOptions 工厂组合入口。
+     */
+    template <class OptionsFactory>
+    bbt_co_native_only static Completion RunWithSetupArgsAndOptions(
+        int argc,
+        char** argv,
+        void (*setup_runtime)(),
+        int (*main_task)(int, char**),
+        int (*native_hook)(),
+        OptionsFactory&& make_options) noexcept;
+
 private:
     bbt_co_native_only static Completion RunWithFactory(
         void (*setup_runtime)(),
         int (*main_task)(),
+        int (*main_args_task)(int, char**),
+        int argc,
+        char** argv,
         int (*pre_submit_native_callback)(),
         HostHook host_hook,
         const void* factory,
