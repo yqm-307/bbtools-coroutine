@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-18",
+  "commit": "cbacc312837fb6bd2d0569b849617d69e4ad09c8",
+  "base": "34cd9927c545efd53acc233fcabb7ac886881872",
+  "result": "pass",
+  "reviewer": "acpx reviewer",
+  "summary": "独立只读复审 PASS（0 P0/P1/P2/P3）：README.md（137 行）增补 Badges、工程质量/安全保障、设计边界与在线 Doxygen/AI 文档入口；上轮 4 项问题全部闭环，与 workflows/CMakeLists/CoSafetyCheck/契约一致。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "复审关闭上轮全部 4 项（P2-01/P2-02/P2-03/P3-01），确认 check_docs、git diff --check、相对链接与锚点均通过，无新增缺陷。",
+      "evidence": {
+        "reviewer": "acpx reviewer",
+        "scope": "34cd9927c545efd53acc233fcabb7ac886881872..cbacc312837fb6bd2d0569b849617d69e4ad09c8: README.md"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}
