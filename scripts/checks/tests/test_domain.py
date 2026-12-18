@@ -197,7 +197,7 @@ class Project(cli.Project):
         if not compiler:
             raise RuntimeError('c++ must be on PATH for the acceptance CDB')
         self.arguments = [str(Path(compiler).absolute()), '-std=c++17', '-I', str(self.headers),
-                          '-fsyntax-only', str(self.root / TU)]
+                          '-fsyntax-only', *cli.boost_include_args(), str(self.root / TU)]
         self.write_command()
 
     def write_command(self, tu=TU):
