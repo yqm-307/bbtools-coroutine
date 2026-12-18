@@ -59,12 +59,17 @@ void CoMutex::Lock()
     AssertWithInfo(g_bbt_tls_helper->EnableUseCo(), "must use in coroutine!");
     AssertWithInfo(m_locked_co != CurrentCoroutine(g_bbt_tls_processer), "comutex deadlock!");
 
-    const bool contended = m_status == CoMutexStatus::COMUTEX_LOCKED;
-    RecordBaseStat(contended ? Counter::MutexContended : Counter::MutexFastAcquired);
+    if (bbt_likely(m_status != CoMutexStatus::COMUTEX_LOCKED)) {
+        RecordBaseStat(Counter::MutexFastAcquired);
+        _OnLocked();
+        _SysUnLock();
+        return;
+    }
+
+    RecordBaseStat(Counter::MutexContended);
 #ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
     diagnostics::detail::ScopedLockWait logical_wait;
-    if (contended)
-        _RecordContention(logical_wait);
+    _RecordContention(logical_wait);
 #endif
     while (m_status == CoMutexStatus::COMUTEX_LOCKED) {
 #if defined(BBT_COROUTINE_PROFILE)
@@ -343,7 +348,7 @@ void CoMutex::_OnLocked()
     m_status = CoMutexStatus::COMUTEX_LOCKED;
 #ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
     m_diag_holder_co = m_locked_co ? m_locked_co->GetId() : 0;
-    if (bbt_unlikely(diagnostics::detail::ActiveGeneration() != 0) && m_diag_resource_gen != 0)
+    if (bbt_unlikely(m_diag_resource_gen != 0) && bbt_unlikely(diagnostics::detail::ActiveGeneration() != 0))
         _PublishDiagHolder();
 #endif
     RecordBaseStat(Counter::MutexAcquired);
@@ -354,7 +359,7 @@ void CoMutex::_OnUnLocked()
     m_status = CoMutexStatus::COMUTEX_FREE;
 #ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
     m_diag_holder_co = 0;
-    if (bbt_unlikely(diagnostics::detail::ActiveGeneration() != 0) && m_diag_resource_gen != 0)
+    if (bbt_unlikely(m_diag_resource_gen != 0) && bbt_unlikely(diagnostics::detail::ActiveGeneration() != 0))
         _PublishDiagHolder();
 #endif
     _NotifyOne();

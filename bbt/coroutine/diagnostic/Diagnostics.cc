@@ -44,9 +44,10 @@ struct WaitSlot {
 
 struct WaitShard {
     std::mutex mu;
-    std::uint64_t admitted_count{0};
+    std::atomic<std::uint64_t> admitted_count{0};
+    std::atomic<std::uint64_t> dropped_count{0};
     std::uint64_t sample_count{0};
-    bool dropped{false};
+    std::atomic<bool> dropped{false};
     std::array<WaitSlot, kWaitSlots> slots{};
 };
 
@@ -58,8 +59,9 @@ struct ResourceSlot {
 
 struct ResourceShard {
     std::mutex mu;
-    std::uint64_t admitted_count{0};
-    bool dropped{false};
+    std::atomic<std::uint64_t> admitted_count{0};
+    std::atomic<std::uint64_t> dropped_count{0};
+    std::atomic<bool> dropped{false};
     std::array<ResourceSlot, kResourceSlots> slots{};
 };
 
@@ -70,10 +72,11 @@ struct PoolTaskSlot {
 
 struct ScheduleShard {
     std::mutex mu;
-    std::uint64_t admitted_count{0};
+    std::atomic<std::uint64_t> admitted_count{0};
+    std::atomic<std::uint64_t> dropped_count{0};
     std::uint32_t ring_head{0};
     std::uint32_t ring_count{0};
-    bool dropped{false};
+    std::atomic<bool> dropped{false};
     std::array<RunSliceSample, kRunSlices> ring{};
     std::array<PoolTaskSlot, kTaskSlots> tasks{};
 };
@@ -98,7 +101,6 @@ std::atomic<std::uint64_t> g_window_deadline_ns{0};
 bool g_expired{false};
 bool g_explicitly_disabled{false};
 std::atomic<std::uint64_t> g_window_quota{0};
-std::atomic<std::uint64_t> g_dropped_total{0};
 std::atomic<std::uint32_t> g_active_readers{0};
 std::atomic<std::uint64_t> g_next_resource_gen{1};
 std::atomic<std::uint64_t> g_next_wait_gen{1};
@@ -120,9 +122,34 @@ std::size_t ShardIndex(std::uint64_t id) noexcept
     return (id ^ (id >> 33)) & (kShards - 1);
 }
 
-void DropSample() noexcept
+template <typename Shard> void DropOnShard(Shard& shard) noexcept
 {
-    g_dropped_total.fetch_add(1, std::memory_order_relaxed);
+    shard.dropped_count.fetch_add(1, std::memory_order_relaxed);
+    if (!shard.dropped.load(std::memory_order_relaxed))
+        shard.dropped.store(true, std::memory_order_relaxed);
+}
+
+template <typename Shard> bool FastRejectQuota(Shard& shard) noexcept
+{
+    if (shard.admitted_count.load(std::memory_order_relaxed) >= g_window_quota.load(std::memory_order_relaxed)) {
+        DropOnShard(shard);
+        return true;
+    }
+    return false;
+}
+
+std::uint64_t TotalDropped() noexcept
+{
+    if (!g_workspace)
+        return 0;
+    std::uint64_t total = 0;
+    for (const auto& shard : g_workspace->waits)
+        total += shard.dropped_count.load(std::memory_order_relaxed);
+    for (const auto& shard : g_workspace->resources)
+        total += shard.dropped_count.load(std::memory_order_relaxed);
+    for (const auto& shard : g_workspace->schedule)
+        total += shard.dropped_count.load(std::memory_order_relaxed);
+    return total;
 }
 
 bool CheckWindow(std::uint64_t gen, std::uint64_t deadline_ns, std::uint64_t now_ns) noexcept
@@ -158,23 +185,23 @@ void ClearWorkspace(DiagWorkspace& workspace) noexcept
 {
     for (auto& shard : workspace.waits) {
         std::lock_guard lock{shard.mu};
-        shard.admitted_count = 0;
+        shard.admitted_count.store(0, std::memory_order_relaxed);
         shard.sample_count = 0;
-        shard.dropped = false;
+        shard.dropped.store(false, std::memory_order_relaxed);
         shard.slots = {};
     }
     for (auto& shard : workspace.resources) {
         std::lock_guard lock{shard.mu};
-        shard.admitted_count = 0;
-        shard.dropped = false;
+        shard.admitted_count.store(0, std::memory_order_relaxed);
+        shard.dropped.store(false, std::memory_order_relaxed);
         shard.slots = {};
     }
     for (auto& shard : workspace.schedule) {
         std::lock_guard lock{shard.mu};
-        shard.admitted_count = 0;
+        shard.admitted_count.store(0, std::memory_order_relaxed);
         shard.ring_head = 0;
         shard.ring_count = 0;
-        shard.dropped = false;
+        shard.dropped.store(false, std::memory_order_relaxed);
         shard.ring = {};
         shard.tasks = {};
     }
@@ -184,15 +211,15 @@ template <typename Shard> bool AdmitSample(Shard& shard, std::uint64_t gen, std:
 {
     if (gen == 0 || ActiveGeneration() != gen)
         return false;
-    if (shard.admitted_count >= g_window_quota.load(std::memory_order_relaxed)) {
-        DropSample();
-        shard.dropped = true;
+    const auto admitted = shard.admitted_count.load(std::memory_order_relaxed);
+    if (admitted >= g_window_quota.load(std::memory_order_relaxed)) {
+        DropOnShard(shard);
         return false;
     }
     now_ns = NowNs();
     if (!CheckWriteWindow(gen, now_ns))
         return false;
-    ++shard.admitted_count;
+    shard.admitted_count.store(admitted + 1, std::memory_order_relaxed);
     return true;
 }
 
@@ -228,8 +255,7 @@ ResourceSlot* GetOrAddResource(
             free_slot = &slot;
     }
     if (!free_slot) {
-        DropSample();
-        shard.dropped = true;
+        DropOnShard(shard);
         return nullptr;
     }
     free_slot->generation = gen;
@@ -334,7 +360,7 @@ struct ReadWindow {
 template <typename Report>
 ReadWindow OpenRead(const ReaderSlot& reader, const QueryOptions& opts, Report& report) noexcept
 {
-    report.dropped_total = g_dropped_total.load(std::memory_order_relaxed);
+    report.dropped_total = TotalDropped();
     if (!reader.Acquired()) {
         report.status = SwitchStatus::Busy;
         return {};
@@ -386,7 +412,7 @@ template <typename Report> void FinishRead(const ReadWindow& window, Report& rep
     } else {
         CheckReadBudget(window, report, now);
     }
-    report.dropped_total = g_dropped_total.load(std::memory_order_relaxed);
+    report.dropped_total = TotalDropped();
 }
 
 struct WaitCopy {
@@ -415,7 +441,7 @@ void CopyWaits(
         }
         if (ActiveGeneration() != window.gen)
             return;
-        report.partial |= shard.dropped;
+        report.partial |= shard.dropped.load(std::memory_order_relaxed);
         if (sample_count)
             *sample_count += shard.sample_count;
         for (std::size_t i = 0; i < shard.slots.size(); ++i) {
@@ -524,7 +550,7 @@ void CopyHotspots(const ReadWindow& window, WaitAnalysisReport& report)
             }
             if (ActiveGeneration() != window.gen)
                 return;
-            report.partial |= shard.dropped;
+            report.partial |= shard.dropped.load(std::memory_order_relaxed);
             for (const auto& slot : shard.slots) {
                 if (slot.generation == window.gen && slot.record.completed_wait_count != 0) {
                     if (copied + count == kMaxAnalysisResources) {
@@ -678,7 +704,7 @@ void CopySchedule(const ReadWindow& window, ScheduleWindowSnapshot& report)
             }
             if (ActiveGeneration() != window.gen)
                 return;
-            report.partial |= shard.dropped;
+            report.partial |= shard.dropped.load(std::memory_order_relaxed);
             slice_count = shard.ring_count;
             std::copy_n(shard.ring.begin(), slice_count, slices.begin());
             for (const auto& slot : shard.tasks) {
@@ -751,7 +777,7 @@ ControlStatus Status() noexcept
         g_window_deadline_ns.load(std::memory_order_relaxed),
         kMemoryBudget,
         g_workspace ? sizeof(DiagWorkspace) : 0,
-        g_dropped_total.load(std::memory_order_relaxed)};
+        TotalDropped()};
 }
 
 WaitSnapshot QueryWaitSnapshot(const QueryOptions& opts) noexcept
@@ -846,6 +872,8 @@ WaitToken RecordWaitBegin(
         return {};
     const auto index = ShardIndex(co_id);
     auto& shard = g_workspace->waits[index];
+    if (FastRejectQuota(shard))
+        return {};
     std::lock_guard lock{shard.mu};
     std::size_t free_idx = shard.slots.size();
     for (std::size_t i = 0; i < shard.slots.size(); ++i) {
@@ -855,8 +883,7 @@ WaitToken RecordWaitBegin(
         }
     }
     if (free_idx == shard.slots.size()) {
-        DropSample();
-        shard.dropped = true;
+        DropOnShard(shard);
         return {};
     }
     std::uint64_t now = 0;
@@ -939,6 +966,8 @@ std::uint64_t RecordLockContended(
     if (expected_gen == 0 || ActiveGeneration() != expected_gen || resource_id == 0)
         return 0;
     auto& shard = g_workspace->resources[ShardIndex(resource_id)];
+    if (FastRejectQuota(shard))
+        return 0;
     std::lock_guard lock{shard.mu};
     ResourceSlot* target = nullptr;
     for (auto& slot : shard.slots) {
@@ -953,8 +982,7 @@ std::uint64_t RecordLockContended(
             target = &slot;
     }
     if (!target) {
-        DropSample();
-        shard.dropped = true;
+        DropOnShard(shard);
         return 0;
     }
     std::uint64_t now = 0;
@@ -1008,6 +1036,8 @@ bool TryAdmitSample(std::uint64_t co_id, std::uint64_t expected_gen) noexcept
     if (expected_gen == 0 || ActiveGeneration() != expected_gen)
         return false;
     auto& shard = g_workspace->schedule[ShardIndex(co_id)];
+    if (FastRejectQuota(shard))
+        return false;
     std::lock_guard lock{shard.mu};
     std::uint64_t now = 0;
     return AdmitSample(shard, expected_gen, now);
@@ -1029,8 +1059,7 @@ void RecordRunSlice(
     if (!CheckWriteWindow(expected_gen, end_ns))
         return;
     if (shard.ring_count == kRunSlices) {
-        DropSample();
-        shard.dropped = true;
+        DropOnShard(shard);
     } else {
         ++shard.ring_count;
     }
@@ -1058,8 +1087,7 @@ WaitToken RecordPoolTaskBegin(
         }
     }
     if (free_idx == shard.tasks.size()) {
-        DropSample();
-        shard.dropped = true;
+        DropOnShard(shard);
         return {};
     }
     const auto now = NowNs();
