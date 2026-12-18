@@ -79,7 +79,7 @@ RoundResult RunRound(int waiters)
     using bbt::co::WaitStatus;
     using bbt::co::sync::CoSignal;
 
-    auto signal = std::make_shared<CoSignal>();
+    auto signal = CoSignal::Create();
     std::atomic<int> entered{0};
     std::atomic<int> completed{0};
     std::atomic<int> errors{0};

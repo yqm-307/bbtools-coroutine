@@ -17,7 +17,7 @@ export BBT_CHECK="$CHECK_HOME/toolkit/tools/lint/bbt_check.py"
 export BBTCO_PLUGIN="$CHECK_HOME/coroutine/scripts/checks/plugin.json"
 ```
 
-**仓内检查**可直接使用 `bbtools-pub` 固定的 `bbt-agent-toolkit`。插件和 `bbt/` 头必须来自同一协程库修订；v2.0 插件默认从扫描根校验 `bbt/coroutine/` 下的 13 个契约头。
+**仓内检查**可直接使用 `bbtools-pub` 固定的 `bbt-agent-toolkit`。插件和 `bbt/` 头必须来自同一协程库修订；v2.0 插件默认从扫描根校验 `bbt/coroutine/` 下的 17 个契约头。
 
 **外部消费方**如需 `--header-root PACKAGE=DIR` 或 `--dep-root DIR`，须使用支持这些参数的可信 toolkit（例如 `44dda6f`）。若固定版本不支持，可从匹配的可信检出单独归档 `tools/lint`，无需更改本仓的子模块固定版本。
 

@@ -256,10 +256,11 @@ void RunChanFanOut()
     LatchSPtr writer_latch = std::make_shared<CountDownLatch>(kChanNum * kWriterPerChan);
     LatchSPtr done_latch = std::make_shared<CountDownLatch>(kChanNum);
 
-    std::vector<std::shared_ptr<bbt::co::sync::Chan<int, kChanCapacity>>> chans;
+    using ChanSPtr = bbt::co::sync::Chan<int, kChanCapacity>::SPtr;
+    std::vector<ChanSPtr> chans;
     chans.reserve(kChanNum);
     for (int c = 0; c < kChanNum; ++c) {
-        chans.push_back(std::make_shared<bbt::co::sync::Chan<int, kChanCapacity>>());
+        chans.push_back(bbt::co::sync::Chan<int, kChanCapacity>::Create());
         RunOneChan(c, chans.back(), writer_latch, done_latch);
     }
 

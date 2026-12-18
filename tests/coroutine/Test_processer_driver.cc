@@ -1795,7 +1795,7 @@ void CaseReentrancy()
      * 共享场景对象：先建好再绑定，全部活到同步解绑之后
      */
     auto waiter = std::make_shared<CoWaiterProbe>();
-    auto chan = std::make_shared<sync::Chan<int, 4>>();
+    auto chan = sync::Chan<int, 4>::Create();
     auto chan_park = std::make_shared<ChanReadParkProbe>();
     CleanupAction close_reader([chan] { chan->Close(); });
     auto stage = std::make_shared<std::atomic<int>>(0);
@@ -2199,7 +2199,7 @@ void CaseNoDriverDirected()
     EnsureRuntime(1);
     auto ids = sche.GetWorkerProcesserIds();
     PD_REQUIRE(ids.size() == 1u);
-    auto chan = std::make_shared<sync::Chan<int, 1>>();
+    auto chan = sync::Chan<int, 1>::Create();
     CleanupAction close_chan([chan] { chan->Close(); });
 
     struct Result {

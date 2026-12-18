@@ -34,6 +34,11 @@ c++ -std=c++17 -Werror=return-type -Werror=unused-result -I. build/app.cc -Lbuil
 
 预期输出 `result: 42`，退出码 `0`。接入其他工程时，编译器需要能找到 `<bbt/coroutine/coroutine.hpp>`，链接 `bbt_coroutine`。若使用 `scripts/install/install.sh`，头文件和库分别安装到 `$BBT_INSTALL_PREFIX/include`、`$BBT_INSTALL_PREFIX/lib`（前缀默认 `~/.local`）；下游使用 async 宏时也开启上述两项诊断。
 
+> **迁移说明（命名空间与统一工厂）：**
+> - 对外命名空间已从 `bbt::coroutine` 统一为 `bbt::co`（不再保留 `bbt::coroutine` 别名），`#include <bbt/coroutine/...>` 头文件路径保持不变；
+> - 移除 `bbtco_make_*` 宏及自由函数 `Chan<T, N>()`，统一改用 `sync::<Type>::Create()`（如 `sync::Chan<int, 1>::Create()`、`sync::CoMutex::Create()`、`sync::CoSignal::Create()`）与 `pool::CoPool::Create(...)`；
+> - 命名空间变更为外部链接符号带来不兼容 ABI 变化，依赖方升级后须全量重编译，不得混用旧版二进制产物。
+
 ## 调用方看到的架构
 
 ```mermaid

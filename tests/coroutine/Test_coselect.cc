@@ -347,8 +347,8 @@ struct RaceResult {
 RaceResult RunFirstWinRace(bool cancel_first, int timeout_ms)
 {
     RaceResult r;
-    auto ch_zb = std::make_shared<sync::Chan<int, 0>>();
-    auto ch_buf = std::make_shared<sync::Chan<int, 1>>();
+    auto ch_zb = sync::Chan<int, 0>::Create();
+    auto ch_buf = sync::Chan<int, 1>::Create();
     ch_buf->TryWrite(0);
 
     bbt::core::thread::CountDownLatch latch{2};
@@ -412,9 +412,9 @@ BOOST_AUTO_TEST_CASE(t_select_zero_complementary_selects_pair)
 {
     EnsureRuntime();
 
-    auto ch = std::make_shared<sync::Chan<int, 0>>();
-    auto r_never = std::make_shared<sync::Chan<int, 0>>();
-    auto w_never = std::make_shared<sync::Chan<int, 0>>();
+    auto ch = sync::Chan<int, 0>::Create();
+    auto r_never = sync::Chan<int, 0>::Create();
+    auto w_never = sync::Chan<int, 0>::Create();
     bbt::core::thread::CountDownLatch latch{2};
     int read_idx = -999, read_value = 0, write_idx = -999;
 
@@ -453,7 +453,7 @@ BOOST_AUTO_TEST_CASE(t_select_zero_pairs_plain_read_write)
     for (const auto& c : cases) {
         BOOST_TEST_CONTEXT("select_reads=" << c.select_reads)
         {
-            auto ch = std::make_shared<sync::Chan<int, 0>>();
+            auto ch = sync::Chan<int, 0>::Create();
             bbt::core::thread::CountDownLatch latch{2};
             int sel_idx = -999, plain_ret = -999, delivered = 0;
 
@@ -496,7 +496,7 @@ BOOST_AUTO_TEST_CASE(t_select_zero_no_self_pairing_within_run)
 {
     EnsureRuntime();
 
-    auto ch = std::make_shared<sync::Chan<int, 0>>();
+    auto ch = sync::Chan<int, 0>::Create();
     bbt::core::thread::CountDownLatch latch{2};
     int read_idx = -999, read_value = 0, probe_ret = -999;
 
@@ -530,8 +530,8 @@ BOOST_AUTO_TEST_CASE(t_select_zero_assign_throw_caught_by_reader)
 {
     EnsureRuntime();
 
-    auto ch = std::make_shared<sync::Chan<UboThrowOnAssign, 0>>();
-    auto ch_never = std::make_shared<sync::Chan<UboThrowOnAssign, 0>>();
+    auto ch = sync::Chan<UboThrowOnAssign, 0>::Create();
+    auto ch_never = sync::Chan<UboThrowOnAssign, 0>::Create();
     bbt::core::thread::CountDownLatch latch{2};
     int read_idx = -999, read_caught = 0, write_ret = -999;
 
@@ -590,7 +590,7 @@ BOOST_AUTO_TEST_CASE(t_select_zero_pair_first_then_cancel_cannot_retract)
 {
     EnsureRuntime();
 
-    auto ch = std::make_shared<sync::Chan<int, 0>>();
+    auto ch = sync::Chan<int, 0>::Create();
     bbt::core::thread::CountDownLatch latch{2};
     detail::Coroutine* r_co = nullptr;
     int write_ret = -999, read_idx = -999, delivered = 0;

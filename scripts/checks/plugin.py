@@ -889,7 +889,7 @@ class Collector:
         if name == 'Create':
             if usr.startswith('c:@N@bbt@N@co@N@pool@S@CoPool@F@Create#') and self.origin(pos, CO_POOL):
                 return False
-            if usr.startswith('c:@N@bbt@N@co@N@sync@') and '@Chan@F@Create#' in usr and self.origin(
+            if usr.startswith('c:@N@bbt@N@co@N@sync@') and ('@Chan@F@Create#' in usr or '@Chan>' in usr and '@F@Create#' in usr) and self.origin(
                     pos, 'bbt/coroutine/sync/Chan.hpp'):
                 return False
             sync_factories = {
@@ -907,7 +907,7 @@ class Collector:
         if self.graph.collect_stack_domains:
             self.stack_boundary(name, usr, pos, caller, site, node)
         marked = self.marker(node, caller, site)
-        if usr.startswith('c:@N@bbt@N@co@N@sync@') and '@Chan@F@' in usr:
+        if usr.startswith('c:@N@bbt@N@co@N@sync@') and ('@Chan@F@' in usr or '@Chan>' in usr):
             origin = self.origin(pos, 'bbt/coroutine/sync/Chan.hpp')
             if origin and name in ('Read', 'Write', 'ReadAll', 'TryRead', 'TryWrite'):
                 if not name.startswith('Try') or len(children(node)) > 2:

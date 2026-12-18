@@ -156,6 +156,30 @@ bbt_co_async void FreshOperationAndOrdinaryCalls()
     bbt_co_await Suspend(6); // Ordinary ordered calls are not operations.
 }
 
+bbt_co_async void CreateSyncAndPoolPrimitives()
+{
+    auto chan_buf = bbt::co::sync::Chan<int, 1>::Create();
+    auto chan_zb = bbt::co::sync::Chan<int, 0>::Create();
+    auto mtx = bbt::co::sync::CoMutex::Create();
+    auto rwmtx = bbt::co::sync::CoRWMutex::Create();
+    auto cond = bbt::co::sync::CoCond::Create();
+    auto sig = bbt::co::sync::CoSignal::Create();
+    auto waiter = bbt::co::sync::CoWaiter::Create();
+    auto pool_compat = bbt::co::pool::CoPool::Create(1);
+    const bbt::co::pool::CoPoolOptions options{{{{4096, true}, 1, 2}}};
+    auto pool_routed = bbt::co::pool::CoPool::Create(options);
+    (void)chan_buf;
+    (void)chan_zb;
+    (void)mtx;
+    (void)rwmtx;
+    (void)cond;
+    (void)sig;
+    (void)waiter;
+    (void)pool_compat;
+    (void)pool_routed;
+    (void)bbtco_sleep(1);
+}
+
 // Local bodies establish that these calls do not suspend.
 void Suspend(double) {}
 

@@ -935,7 +935,7 @@ BOOST_AUTO_TEST_CASE(t_new_operators)
          * shared_ptr << >>
          */
         {
-            auto c = std::make_shared<sync::Chan<int, 10>>();
+            auto c = sync::Chan<int, 10>::Create();
             BOOST_CHECK(c << 42);
             int val;
             BOOST_CHECK(c >> val);
@@ -2012,7 +2012,7 @@ BOOST_AUTO_TEST_CASE(t_shared_ptr_shift_write)
     BOOST_TEST_MESSAGE("enter t_shared_ptr_shift_write");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = std::make_shared<sync::Chan<int, 10>>();
+        auto c = sync::Chan<int, 10>::Create();
         BOOST_CHECK(c << 42);
         int val;
         BOOST_ASSERT(c->Read(val) == 0);
@@ -2030,7 +2030,7 @@ BOOST_AUTO_TEST_CASE(t_shared_ptr_shift_read)
     BOOST_TEST_MESSAGE("enter t_shared_ptr_shift_read");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = std::make_shared<sync::Chan<int, 10>>();
+        auto c = sync::Chan<int, 10>::Create();
         c << 99;
         int val;
         BOOST_CHECK(c >> val);
