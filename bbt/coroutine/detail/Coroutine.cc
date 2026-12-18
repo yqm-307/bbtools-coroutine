@@ -102,6 +102,11 @@ Coroutine::Coroutine(StackLease stack, const CoroutineCallback& co_func)
 
 Coroutine::~Coroutine()
 {
+    if (m_stats_scheduler != nullptr) {
+        if (m_base_parked)
+            m_stats_scheduler->m_base_blocked_coroutines.fetch_sub(1, std::memory_order_relaxed);
+        m_stats_scheduler->m_base_live_coroutines.fetch_sub(1, std::memory_order_relaxed);
+    }
 
     /**
      * Assert(m_bind_processer_id != BBT_COROUTINE_INVALID_PROCESSER_ID);
@@ -628,6 +633,15 @@ CoroutineYieldDisposition Coroutine::CommitYield(ProcesserId processer_id)
         m_wait_processer_id = processer_id;
         const auto event = m_await_event;
         Assert(event != nullptr);
+
+        /**
+         * 注册与放弃等待的回滚发生在 CommitYield 之前。必须在 CommitPark 发布前记账，
+         * 因为它既可能同步消费早到的唤醒，也可能把协程交给另一个 worker。
+         */
+        if (m_stats_scheduler != nullptr) {
+            m_base_parked = true;
+            m_stats_scheduler->m_base_blocked_coroutines.fetch_add(1, std::memory_order_relaxed);
+        }
         event->CommitPark();
     }
 
@@ -716,6 +730,10 @@ void Coroutine::OnCoPollEvent(const CoPollEvent& ev, int event, int custom_key)
      */
     if (ev.HasPollerSource())
         g_bbt_poller->FlushDeferredEvents();
+    if (m_base_parked) {
+        m_base_parked = false;
+        m_stats_scheduler->m_base_blocked_coroutines.fetch_sub(1, std::memory_order_relaxed);
+    }
     g_scheduler->OnActiveCoroutine(priority, this, m_wait_processer_id);
 }
 

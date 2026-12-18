@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <future>
@@ -23,6 +24,48 @@
 #include <vector>
 
 namespace bbt::coroutine::pool {
+
+/**
+ * @brief 一个精确栈规格的 worker、队列与任务统计；request 已规范化。
+ */
+struct CoPoolClassStats {
+    StackRequest request{0, false};
+    uint64_t workers_total{0};
+    uint64_t workers_active{0};
+    uint64_t running{0};
+    uint64_t queued{0};
+    uint64_t queue_capacity{0};
+    uint64_t submitted_total{0};
+    uint64_t completed_total{0};
+    uint64_t rejected_full_total{0};
+    uint64_t rejected_closed_total{0};
+    uint64_t cancelled_on_drain_total{0};
+    uint64_t unhandled_exception_total{0};
+};
+
+/**
+ * @brief 池的任务统计；无界队列的 queue_capacity 为 0，路由容量之和饱和于字段上限。
+ *
+ * submitted 只计已接纳的任务；completed 包含执行后抛异常的任务，不含排空取消。
+ * active worker 包含空闲 worker；running 包含执行中挂起的任务。
+ */
+struct CoPoolStats {
+    bool routed_mode{false};
+    bool closed{false};
+    uint64_t workers_total{0};
+    uint64_t workers_active{0};
+    uint64_t running{0};
+    uint64_t queued{0};
+    uint64_t queue_capacity{0};
+    uint64_t submitted_total{0};
+    uint64_t completed_total{0};
+    uint64_t rejected_full_total{0};
+    uint64_t rejected_closed_total{0};
+    uint64_t rejected_no_class_total{0};
+    uint64_t cancelled_on_drain_total{0};
+    uint64_t unhandled_exception_total{0};
+    std::vector<CoPoolClassStats> classes;
+};
 
 /**
  * @brief 协程池，池子会创建固定数量的协程来处理任务。
@@ -146,6 +189,12 @@ public:
     virtual uint64_t GetUnhandledExceptionCount() const noexcept;
 
     /**
+     * @brief 读取池统计；字段可来自不同观察点，无界队列的长度在并发时为估计值。
+     * @return 路由明细分配失败时仍返回池级统计，classes 为空。
+     */
+    CoPoolStats GetStats() const noexcept;
+
+    /**
      * @brief 停止接收新任务（Submit* 返回 -1/拒绝），等待池中协程退出，
      *        并取消式排空队列滞留任务（不执行；带 future 的任务以
      *        broken_promise 兑现，调用方不会永挂）。幂等，可重复调用。
@@ -218,7 +267,7 @@ private:
     /**
      * 执行单个任务并隔离其异常；future 路径同时兑现结果
      */
-    void _RunWork(class Work* work) noexcept;
+    void _RunWork(class Work* work, WaitSignal& signal) noexcept;
 
     /**
      * 封口后销毁滞留任务；释放 promise 形成 broken_promise
@@ -228,12 +277,13 @@ private:
     /**
      * 处理单个任务的异常（统一隔离入口）：future 路径优先，其次回调，最后只计数
      */
-    void _HandleWorkException(class Work* work, const std::exception_ptr& eptr) noexcept;
+    void _HandleWorkException(class Work* work, const std::exception_ptr& eptr, WaitSignal& signal) noexcept;
 
     /**
      * 基础设施异常不能按任务异常继续运行：封口、计数并唤醒所有等待 worker。
      */
-    void _HandleWorkerException(const std::exception_ptr& eptr) noexcept;
+    void _HandleWorkerException(const std::exception_ptr& eptr, WaitSignal& signal) noexcept;
+    void _RecordUnhandledException(WaitSignal& signal) noexcept;
 
     /**
      * Release 置 false 后，worker 协程在下一轮循环条件处退出
@@ -286,6 +336,7 @@ private:
      * 只由 fetch_add 递增，供 GetUnhandledExceptionCount 读取
      */
     std::atomic_uint64_t m_unhandled_exception_count{0};
+    std::atomic_uint64_t m_rejected_no_class{0};
 };
 
-}; // namespace bbt::coroutine::pool
+} // namespace bbt::coroutine::pool

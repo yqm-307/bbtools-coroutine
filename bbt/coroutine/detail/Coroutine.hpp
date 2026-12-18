@@ -21,6 +21,8 @@ class CoMutex;
 
 namespace bbt::coroutine::detail {
 
+class Scheduler;
+
 enum FollowEventStatus {
     DEFAULT = 0,
     TIMEOUT = 1,
@@ -314,6 +316,13 @@ private:
      * 本次让出的去向，由 Coroutine::Yield* 写入、CommitYield 读出后交给 Processer。
      */
     CoroutineYieldDisposition m_yield_disposition{CoroutineYieldDisposition::MANUAL};
+
+    /* 仅首投绑定，独立驱动的 Coroutine 不计入调度器存量。 */
+    Scheduler* m_stats_scheduler{nullptr};
+    bool m_base_parked{false};
+
+    /* 只有持有协程执行权的 worker 读写，首次 Resume 不算迁移。 */
+    ProcesserId m_last_processer_id{BBT_COROUTINE_INVALID_PROCESSER_ID};
 
     /**
      * 挂起方在 CommitPark 发布前写入，完成方经事件状态的 acquire 读取。

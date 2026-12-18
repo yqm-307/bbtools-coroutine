@@ -90,6 +90,7 @@ sequenceDiagram
 | 限制任务并发 | [CoPool](#8-copool) | 用通道收齐结果，再由池外调用 `Release()`；队列中未开始的任务会被丢弃 |
 | 等 fd 或定时器、使用阻塞式客户端 | [事件等待](#9-事件等待)、[Hook / I/O](#11-hook--io) | Hook 不保证第三方库线程安全；同一连接的读写和关闭要有明确的所有者 |
 | 使用特定栈、共享 executor 或对象观测 | [配置](#12-配置)、[共享 executor](#13-io-共享-executor)、[对象身份与观测](#14-对象身份与创建观测) | 协程创建后不扩栈；`Close()` 不等于对象已析构 |
+| 读取运行时基础统计 | [基础统计](#15-运行时基础统计) | 累计计数不因读取或排空而清零；并发快照不作为排空收据 |
 
 时间未另写时为毫秒。返回码以各接口表为准；尤其不要将 `1`（超时）或 `CoSelect::Run()` 的分支下标当成通用成功码。下文同时列出供框架集成的调度器和 driver 接口，不是常规应用必须走的步骤。想运行完整场景时查[示例目录](../../examples/README.md)。
 
@@ -619,7 +620,7 @@ int idx = sync::CoSelect()
 
 - 头文件：`bbt/coroutine/object/CoObject.hpp`、`bbt/coroutine/object/interface/ICoObject.hpp`
 - `CoObject` 继承 `ICoObject` 与 `MemberBase<CoObjectId, CoObject>`；`GetObjectInfo()` 返回身份快照，`GetMemberId()` 返回登记用的 key（默认即 `id`）。
-- `CoObjectInfo{id, kind, name}`：id 进程内严格递增、不复用；无代际字段。`CreateObjectInfo(kind, name)` 是低层分配入口，运行时未初始化抛 `std::logic_error`，溢出抛 `std::overflow_error`。
+- `CoObjectInfo{id, kind, name}`：id 进程内严格递增、不复用；无代际字段。`CreateObjectInfo(kind, name)` 只分配身份，不写入 `CoObjectManager` 索引，也不改变 `GetCoObjectStats(kind)`；运行时未初始化抛 `std::logic_error`，溢出抛 `std::overflow_error`。
 - 默认构造的 `CoObject()` 保护给 creator 用：出厂时还没有身份，由 `ManagerBase::Create` 在交付前统一补登，不要在外部直接依赖零身份。
 
 ### `ManagerBase` / `MemberBase`
@@ -661,6 +662,26 @@ CoObjectStats GetCoObjectStats(std::string_view kind) noexcept;
 ### 口径提醒
 
 工厂自身构造/登记失败不留下活记录；外部安装（framework `Registry`/infra 绑定）是另一笔事务，其失败只应释放已经成功创建的对象，形成一对 created/destroyed 后 `alive` 回基线，不撤销历史 `created_total`。进程寿命的 runtime 内核对象沿既有原生入口接观测，存活基线单列，不把它们改为 Co-only 或在 `main` 返回时销毁。
+
+## 15. 运行时基础统计
+
+包含 `<bbt/coroutine/coroutine.hpp>`，或从 `<bbt/coroutine/stats/RuntimeStats.hpp>` 直接使用 `bbt::coroutine` 下的全局查询。这些统计常驻采集，不依赖 `BBT_COROUTINE_PROFILE`（构建选项 `PROFILE`）。全局查询和下面的成员查询均为 `noexcept`，可在任意原生线程或受管协程中读取，不会启动运行时。调用成员查询时，须持有仍存活的池或通道；查询的执行域不改变业务操作本身的限制。部分查询会短暂持锁，不保证无锁。
+
+- **时间**：全局快照的 `origin_time_ns` 和 `sample_time_ns` 是同一 `steady_clock` 时间基准下的纳秒值，不是墙钟时间。进程内共享固定起点，`origin_time_ns <= sample_time_ns`；两者之差是距该起点的纳秒数。池与通道实例快照不带时间戳。
+- **字节与计数**：`*_bytes` 的单位是字节。其余数值字段分别按任务、worker、栈、等待、通道元素或操作次数计，不是速率。累计计数不重置：全局计数随进程累积；实例计数随该实例累积，关闭或排空不清零。`live`、`running`、`queued`、`active_*` 等当前量可以下降；`peak_*` 是历史峰值。
+- **一致性**：栈池和单通道分别在同一把锁下取快照。调度器、任务池及其他进程级快照的字段可能来自略有先后的观察点；不能用读到的若干计数替代同步、完成通知或排空确认。
+
+| 查询 | 返回值及统计口径 |
+| --- | --- |
+| `GetSchedulerStats()` | `SchedulerStats`：提交尝试、接纳、拒绝和当前存活/挂起/运行量。`scheduled_total` 按恢复次数记，`completed_total` 按结束的协程记，`suspended_total` 按挂起次数记；steal 按搬运的任务记，`migrated_in_total` 按实际换 worker 恢复记。`workers` 只列当前 active worker；累计值保留已退役 worker 的贡献。 |
+| `GetStackPoolStats()` | `StackPoolStats`：栈的借出、空闲、待分配和峰值；缓存查询记 hit/miss，合法归还记 return，回收记 recycle。`buckets` 按页对齐的可用字节数及保护属性分组；字节计数不含保护页。空桶移除不会抹掉全池历史。 |
+| `CoPool::GetStats() const` | `pool::CoPoolStats`：`submitted_total` 只计已接纳任务，`completed_total` 包含执行后抛出异常的任务，不含 `cancelled_on_drain_total`。队满、封口、无匹配尺寸各有拒绝计数，未被 future 或异常回调处理的异常单独计数。`running` 包含已开始但挂起的任务；路由池有 `classes` 明细，兼容池无界（`queue_capacity == 0`），并发时 `queued` 为估计值。 |
+| `GetWaitStats()` | `WaitSubsystemStats`：`poll_event` 计 `CoPollEvent` 注册、触发、撤销与当前活动事件；fd、timer、custom 分类可以重叠。`waiter` 计 `CoWaiter` 调用及结果，包括完成、fd 就绪/关闭、超时、取消、占用冲突和无效上下文。一次等候可能同时贡献事件计数与等待计数，也可能在未注册事件时直接返回。 |
+| `GetSyncStats()` | `SyncStats`：互斥锁与读写锁区分快路径获锁、竞争、超时和成功唤醒，读写分别计数。条件变量区分 `NotifyOne` / `NotifyAll` 调用与实际送达的唤醒；一次性信号区分已就绪的快路径与登记后完成，另外计通知、送达、超时与取消。各类 `active_waiters` 是当前量。 |
+| `Chan<T, Max>::Stats() const`（含 `Max == 0`） | `ChanInstanceStats`：容量、缓冲元素数、排队读写者和关闭状态的快照；零缓冲的容量和缓冲量始终为 0，已配对但等待回执的操作不计作排队者。读写分别计即时成功、进入等待、超时、返回已关闭和失败（包括取消）；进入等待与之后的结果不是互斥分类。 |
+| `GetChanSelectStats()` | `ChanSelectStats`：全进程通道收发完成、进入等待、超时、取消及返回已关闭的次数。`select_total` 按 `Run()` 调用记，区分命中返回下标、默认、超时、取消和失败。失选分支不贡献收发完成或选择完成；命中关闭分支仍可返回下标，不表示交付了值。 |
+
+尚未创建调度器或全局栈池时，相应查询返回带时间戳的零计数。调度器、栈池或路由池的明细分配失败时，仍返回总数，对应的 `workers`、`buckets` 或 `classes` 为空。
 
 ---
 

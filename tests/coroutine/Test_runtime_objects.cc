@@ -225,6 +225,30 @@ void CheckStats(
 
 BOOST_FIXTURE_TEST_SUITE(RuntimeObjects, RuntimeFixture)
 
+BOOST_AUTO_TEST_CASE(identity_allocation_does_not_register_objects)
+{
+    const std::string kind = "objects.identity-only";
+    auto manager = GetCoObjectManager();
+    auto registered = MakeCoObject<Object>(kind, "registered", []() { return std::make_unique<Object>(); });
+    const auto registered_id = registered->GetObjectInfo().id;
+    const auto before = GetCoObjectStats(kind);
+    auto previous_id = registered_id;
+
+    for (const auto* name : {"first", "second", "third"}) {
+        const auto info = CreateObjectInfo(kind, name);
+        BOOST_CHECK_GT(info.id, previous_id);
+        BOOST_CHECK_EQUAL(info.kind, kind);
+        BOOST_CHECK_EQUAL(info.name, name);
+        BOOST_CHECK(!manager->GetObjectInfo(info.id).has_value());
+        CheckStats(
+            GetCoObjectStats(kind), before.created_total, before.destroyed_total, before.alive, before.peak_alive);
+        previous_id = info.id;
+    }
+
+    BOOST_REQUIRE(manager->GetObjectInfo(registered_id).has_value());
+    BOOST_CHECK_EQUAL(manager->GetObjectInfo(registered_id)->name, "registered");
+}
+
 BOOST_AUTO_TEST_CASE(identity_default_creator_close_and_owner_move)
 {
     const std::string kind = "objects.unique";

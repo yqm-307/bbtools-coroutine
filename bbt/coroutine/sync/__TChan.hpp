@@ -21,6 +21,7 @@
 #include <bbt/coroutine/detail/LocalThread.hpp>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
 #include <bbt/coroutine/detail/CoPollEvent.hpp>
+#include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
 namespace bbt::coroutine::sync {
 
@@ -136,6 +137,7 @@ template <class TItem, int Max> class ChannelCore : public std::enable_shared_fr
     using Clock = std::chrono::steady_clock;
     using Value = std::unique_ptr<TItem>;
     using Batch = std::vector<Value>;
+    using Counter = detail::BaseStatsCounter;
 
     struct EmptyBuffer {};
 
@@ -172,22 +174,23 @@ template <class TItem, int Max> class ChannelCore : public std::enable_shared_fr
         std::shared_ptr<SelectChoice> choice;
         int index{-1};
         uint64_t enqueue_order{0};
+        bool blocked{false};
     };
 
 public:
     enum class Mode { Immediate, Blocking, Timed };
 
     int Send(const TItem& item, Mode mode, int timeout = 0)
-    {
+    try {
         auto* co = CurrentCoroutine();
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (m_closed)
-                return Result(State::Closed);
+                return _RecordResultLocked(true, State::Closed);
             if (co && co->IsCancelRequested())
-                return Result(State::Cancelled);
+                return _RecordResultLocked(true, State::Cancelled);
             if (mode == Mode::Immediate && m_receivers.empty() && m_size == Max)
-                return Result(State::Unavailable);
+                return _RecordResultLocked(true, State::Unavailable);
         }
 
         /**
@@ -212,15 +215,17 @@ public:
          * 零缓冲的非阻塞写只承诺配对，不等待接收端赋值。
          */
         if (mode == Mode::Immediate && (op->state == State::Matched || op->state == State::Failed))
-            return 0;
-        return Result(op->state);
+            return _RecordResultLocked(true, State::Completed);
+        return _RecordResultLocked(true, op->state, op->blocked);
+    } catch (...) {
+        _RecordFailure(true);
+        throw;
     }
 
     template <class Deliver> int Receive(Deliver deliver, Mode mode, int timeout = 0, bool all = false)
-    {
+    try {
         /**
-         * 缓冲即时读（含空读探测）必然在 Admit 内完成，用栈 Operation 单锁即可。
-         * 命中后锁外 deliver；缓冲读无写者回执，赋值抛异常时值已出队不回队，直接外抛。
+         * 缓冲即时读用栈 Operation；未命中时在 Admit 内结算，命中时在锁外交付后结算。
          */
         if constexpr (Max > 0) {
             if (mode == Mode::Immediate && !all) {
@@ -229,7 +234,7 @@ public:
                 Admit(op, Op{}, CurrentCoroutine(), mode, Wait{});
                 if (op.state != State::Matched)
                     return Result(op.state);
-                deliver(std::as_const(*value));
+                DeliverMatched(op, [&]() { deliver(std::as_const(*value)); });
                 return Result(State::Completed);
             }
         }
@@ -245,18 +250,21 @@ public:
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (op->state != State::Matched)
-                return Result(op->state);
+                return _RecordResultLocked(false, op->state, op->blocked);
         }
         if constexpr (Max > 1) {
             if (all)
                 CompleteBatch(op);
         }
-        DeliverMatched(op, [&]() {
+        DeliverMatched(*op, [&]() {
             deliver(std::as_const(*value));
             for (const auto& entry : batch)
                 deliver(std::as_const(*entry));
         });
         return Result(State::Completed);
+    } catch (...) {
+        _RecordFailure(false);
+        throw;
     }
 
     void Close()
@@ -309,6 +317,21 @@ public:
         return m_size;
     }
 
+    /**
+     * @brief 同锁读取统计与当前队列；零缓冲配对后的回执不属于排队者。
+     */
+    ChanInstanceStats Stats() const noexcept
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto stats = m_stats;
+        stats.capacity = Max;
+        stats.buffered = m_size;
+        stats.send_waiters = m_senders.size();
+        stats.recv_waiters = m_receivers.size();
+        stats.closed = m_closed;
+        return stats;
+    }
+
     void AddWatcher(bool writing, const CoWaiter::SPtr& watcher)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -346,6 +369,47 @@ private:
         default:
             return -2;
         }
+    }
+
+    /**
+     * 调用方持通道锁；登记等待与最终收发结果分别计数，关闭只计返回关闭的操作。
+     */
+    int _RecordResultLocked(bool sending, State state, bool blocked = false) noexcept
+    {
+        switch (state) {
+        case State::Completed:
+            if (!blocked)
+                ++(sending ? m_stats.send_immediate_total : m_stats.recv_immediate_total);
+            detail::RecordBaseStat(sending ? Counter::ChanSend : Counter::ChanRecv);
+            break;
+        case State::TimedOut:
+            ++(sending ? m_stats.send_timed_out_total : m_stats.recv_timed_out_total);
+            detail::RecordBaseStat(Counter::ChanTimedOut);
+            break;
+        case State::Closed:
+            ++(sending ? m_stats.send_closed_total : m_stats.recv_closed_total);
+            detail::RecordBaseStat(Counter::ChanClosed);
+            break;
+        case State::Cancelled:
+            detail::RecordBaseStat(Counter::ChanCancelled);
+            [[fallthrough]];
+        default:
+            ++(sending ? m_stats.send_failed_total : m_stats.recv_failed_total);
+            break;
+        }
+        return Result(state);
+    }
+
+    void _RecordBlockedLocked(bool sending) noexcept
+    {
+        ++(sending ? m_stats.send_blocked_total : m_stats.recv_blocked_total);
+        detail::RecordBaseStat(sending ? Counter::ChanBlockedSend : Counter::ChanBlockedRecv);
+    }
+
+    void _RecordFailure(bool sending) noexcept
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        _RecordResultLocked(sending, State::Failed);
     }
 
     static void Signal(const Op& op, short reason)
@@ -412,6 +476,13 @@ private:
             std::lock_guard<std::mutex> lock(m_mutex);
             const bool publishing = op.choice && !publication.empty();
             next = AdmitLocked(op, owned, co, mode, wait, publication, expired, admitted, peer_to_wake);
+            if (next == Attempt::Park && !op.blocked) {
+                op.blocked = true;
+                if (!op.choice)
+                    _RecordBlockedLocked(op.sending);
+            } else if (!owned && next == Attempt::Done && op.state != State::Matched) {
+                _RecordResultLocked(op.sending, op.state);
+            }
             wake_self = publishing && next == Attempt::Done
                         && (op.state == State::Closed || op.state == State::Matched || op.state == State::Completed);
         }
@@ -669,7 +740,23 @@ private:
         return op->state;
     }
 
-    template <class Delivery> void DeliverMatched(const Op& receiver, Delivery deliver)
+    /**
+     * 仅由 Run 对首胜分支调用；读到值时留给交付路径结算最终结果。
+     */
+    State _RecordSelected(const Op& op, bool immediate)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto state = op->state;
+        if (op->blocked)
+            _RecordBlockedLocked(op->sending);
+        if (op->sending || state != State::Matched) {
+            const bool matched = op->sending && immediate && (state == State::Matched || state == State::Failed);
+            _RecordResultLocked(op->sending, matched ? State::Completed : state, op->blocked);
+        }
+        return state;
+    }
+
+    template <class Delivery> void DeliverMatched(Operation& receiver, Delivery deliver)
     {
         try {
             deliver();
@@ -683,12 +770,14 @@ private:
         Finish(receiver, State::Completed);
     }
 
-    void Finish(const Op& receiver, State state)
+    void Finish(Operation& receiver, State state)
     {
-        auto sender = receiver->sender;
+        auto sender = receiver.sender;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            receiver->state = state;
+            receiver.state = state;
+            if (state == State::Completed)
+                _RecordResultLocked(false, state, receiver.blocked);
             if (sender)
                 sender->state = state;
         }
@@ -706,6 +795,9 @@ private:
     size_t m_size{0};
     Watchers m_readWatchers;
     Watchers m_writeWatchers;
+
+    /* 累计字段由 m_mutex 保护；容量与实时状态在读取时填充。 */
+    ChanInstanceStats m_stats;
 };
 
 template <class TItem, int Max>
@@ -797,6 +889,11 @@ template <class TItem, int Max> size_t Chan<TItem, Max>::size() const
     return m_core->Size();
 }
 
+template <class TItem, int Max> ChanInstanceStats Chan<TItem, Max>::Stats() const noexcept
+{
+    return m_core->Stats();
+}
+
 template <class TItem>
 Chan<TItem, 0>::Chan()
     : m_core(std::make_shared<Core>())
@@ -862,6 +959,11 @@ template <class TItem> void Chan<TItem, 0>::Close()
 template <class TItem> bool Chan<TItem, 0>::IsClosed()
 {
     return m_core->IsClosed();
+}
+
+template <class TItem> ChanInstanceStats Chan<TItem, 0>::Stats() const noexcept
+{
+    return m_core->Stats();
 }
 
 } // namespace bbt::coroutine::sync

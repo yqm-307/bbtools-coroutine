@@ -5,17 +5,17 @@
   "contract": "bbt.coroutine.v2",
   "sha256": "771285d119f7eb48c7f971ad2446703cf838cbfa9e4b03c842b842ec14c8189d",
   "headers": {
-    "bbt/coroutine/coroutine.hpp": "1b95e37601ae4df1d75951318cc76ad0622c2f0cbb0f48128d7af64ff317184c",
-    "bbt/coroutine/sync/Chan.hpp": "5c1b44299f0389f3c158ec39d06cf7cafb5b8f913e98c826b866a27121774966",
+    "bbt/coroutine/coroutine.hpp": "2ecd3f24c066388a2677dfd1e49e2530c5c2b90d795c704310afa27786cd6a3f",
+    "bbt/coroutine/sync/Chan.hpp": "4b0674683bbccc2bbd5c3c4a9d2d4d81bc549ae1accbe1d6778e9c57ba8c62c2",
     "bbt/coroutine/syntax/__TAsync.hpp": "2249b4d98ba4b4d403357c01bf265a95099fc53a4f98c6abb0b0b68e3aae3661",
     "bbt/coroutine/syntax/Async.hpp": "86c7dbec1b7ad0e188d755dcef0d789d8b1404896d03a49006f246cd74b7dcc5",
     "bbt/coroutine/syntax/SyntaxMacro.hpp": "52109d3ea8e72c026931431cb2b11710f50c9ea4e4f0c38f7d90ddce6212cdf0",
     "bbt/coroutine/syntax/RuntimeMacros.hpp": "819eb37d4cb12d97b9daa1da0a1fef7125398e8f9c09f549fb918d6f6038fb12",
     "bbt/coroutine/object/CoRuntimeOnly.hpp": "8b4aabc1a3da4be0764ccbb7ee48d450f6ade4229d388c9755fd068ba4803448",
-    "bbt/coroutine/detail/Scheduler.hpp": "abb4c398e5f068d06b06781797aa3513276de9ec8350dca18be7c4eb036acfe5",
+    "bbt/coroutine/detail/Scheduler.hpp": "123988c26feb147870bb22a51c1c922c459fac7f953a5ebfe9b23a3f019aa562",
     "bbt/coroutine/syntax/_CoHelper.hpp": "cd206eaefed25e720efd5f969142c2c211b1ee3b2e26bf92960ce7f5b3864686",
     "bbt/coroutine/syntax/_EventHelper.hpp": "c0c504767009206847f048a5657b71601a74ab1830772d4869c515ad8ff398e2",
-    "bbt/coroutine/pool/CoPool.hpp": "38a75a5751f7966214aedf901daa25c1d7b70a2f06f30165529dc0671e875e9a",
+    "bbt/coroutine/pool/CoPool.hpp": "c6145efbc7106b9384f0ec214883b782c45cc3f77fb59c04cb430ba53d2e6766",
     "bbt/coroutine/runtime/RuntimeMain.hpp": "3e42c7dcd9cc515686646a5c6f9d97e90ee0ead98b6155613439f5285e1c7d20",
     "bbt/coroutine/sync/CoWaiter.hpp": "5a4e671534afcb373abc51a398ed186908c953c205df6c92749dd253cff39240"
   }

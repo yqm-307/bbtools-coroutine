@@ -278,6 +278,16 @@ public:
      */
     bool IsInitialized() const noexcept { return m_initialized.load(std::memory_order_acquire); }
 
+    /**
+     * @brief 查询统计不触发单例构造；已构造的全局调度器具有进程寿命。
+     */
+    static const Scheduler* TryGetInstance() noexcept;
+
+    /**
+     * @brief 读取 active worker 明细和含退役 worker 的累计计数。
+     */
+    SchedulerStats GetBaseStats() const noexcept;
+
 protected:
     /**
      * 从全局队列中取一定数量的协程；逐项通过目标 worker 的 admission
@@ -435,7 +445,16 @@ private:
     std::vector<WorkerRecordSPtr> m_workers;
     std::atomic<uint32_t> m_load_idx{0};
     std::atomic<uint32_t> m_steal_idx{0};
-    std::mutex m_processer_map_mutex;
+    mutable std::mutex m_processer_map_mutex;
+
+    /* 与 m_workers 的移除同锁提交，确保累计值不因退役回退。 */
+    WorkerStats m_retired_worker_totals;
+    std::atomic<uint64_t> m_base_retired_workers_total{0};
+    std::atomic<uint64_t> m_base_submitted_total{0};
+    std::atomic<uint64_t> m_base_admitted_total{0};
+    std::atomic<uint64_t> m_base_rejected_total{0};
+    std::atomic<uint64_t> m_base_live_coroutines{0};
+    std::atomic<uint64_t> m_base_blocked_coroutines{0};
 
     /**
      * resize 串行 + driver 绑定/退役互斥；不跨 join/外部回调持有

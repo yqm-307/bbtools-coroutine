@@ -256,6 +256,8 @@ bool Processer::_EnqueueAdmitted(CoroutinePriority priority, Coroutine::Ptr coro
         coroutine,
         priority,
         g_bbt_coroutine_config->RuntimeSnapshot().processer_priority_runtime_budget_us[priority]);
+    if (enqueued)
+        m_base_admitted_count.fetch_add(1, std::memory_order_relaxed);
     _ReleaseEnqueueSlot();
     if (!enqueued)
 
@@ -479,7 +481,9 @@ void Processer::_Run()
         bool any_dequeued = false;
         bool retire_now = false;
 
-        // Bound each scheduling round so global checks and retirement stay responsive.
+        /**
+         * 限制单轮执行次数，避免全局队列检查和退役延迟过久。
+         */
         for (unsigned turn = 0; turn < 64; ++turn) {
             if (m_retire_requested.load(std::memory_order_acquire)) {
                 retire_now = true;
@@ -517,6 +521,12 @@ void Processer::_Run()
             m_co_swap_times++;
 #endif
 
+            const auto last = m_running_coroutine->m_last_processer_id;
+            if (last != BBT_COROUTINE_INVALID_PROCESSER_ID && last != m_id)
+                m_base_migrated_in_count.fetch_add(1, std::memory_order_relaxed);
+            m_running_coroutine->m_last_processer_id = m_id;
+            m_base_scheduled_count.fetch_add(1, std::memory_order_relaxed);
+
             {
                 BusyScope busy_scope(m_busy);
                 m_running_coroutine->Resume();
@@ -551,10 +561,12 @@ void Processer::_Run()
                     g_scheduler->_WakeActiveWorkers();
                 }
 
-                // READY 发布后所有权可能立即转给其它 worker，此后不得再访问该协程。
                 yielded = nullptr;
             } else if (disposition == CoroutineYieldDisposition::FINAL) {
+                m_base_completed_count.fetch_add(1, std::memory_order_relaxed);
                 delete yielded;
+            } else {
+                m_base_suspended_count.fetch_add(1, std::memory_order_relaxed);
             }
         }
 
@@ -562,6 +574,7 @@ void Processer::_Run()
             break;
 
         if (!any_dequeued && GetExecutableNum() > 0) {
+            m_base_stall_loops.fetch_add(1, std::memory_order_relaxed);
 #ifdef BBT_COROUTINE_PROFILE
             m_stall_loop_count++;
 #endif
@@ -575,7 +588,9 @@ void Processer::_Run()
             _TryGetCoroutineFromGlobal();
         }
 
-        // After hook 放在 global 检查和快进 continue 之前，保持每轮 before/after 成对。
+        /**
+         * After hook 放在 global 检查和快进 continue 之前，保持每轮 before/after 成对。
+         */
         _DriverOnTick(ProcesserDriverPhase::AfterSchedule);
 
         if (any_dequeued && GetExecutableNum() > 0)
@@ -654,6 +669,24 @@ size_t Processer::_TryGetCoroutineFromGlobal()
 Coroutine::Ptr Processer::GetCurrentCoroutine()
 {
     return m_running_coroutine;
+}
+
+WorkerStats Processer::SnapshotBaseStats() const noexcept
+{
+    WorkerStats stats;
+    stats.processer_id = m_id;
+    stats.busy = m_busy.load(std::memory_order_relaxed);
+    stats.ready_queue_size = m_coroutine_queue.Size();
+    stats.scheduled_count = m_base_scheduled_count.load(std::memory_order_relaxed);
+    stats.completed_count = m_base_completed_count.load(std::memory_order_relaxed);
+    stats.suspended_count = m_base_suspended_count.load(std::memory_order_relaxed);
+    stats.steal_in_count = m_base_steal_in_count.load(std::memory_order_relaxed);
+    stats.steal_out_count = m_base_steal_out_count.load(std::memory_order_relaxed);
+    stats.migrated_in_count = m_base_migrated_in_count.load(std::memory_order_relaxed);
+    stats.global_pull_count = m_base_global_pull_count.load(std::memory_order_relaxed);
+    stats.stall_loops = m_base_stall_loops.load(std::memory_order_relaxed);
+    stats.admitted_count = m_base_admitted_count.load(std::memory_order_relaxed);
+    return stats;
 }
 
 uint64_t Processer::GetContextSwapTimes()
@@ -745,6 +778,16 @@ size_t Processer::Steal(Processer::SPtr thief)
     const size_t min_steal_num = g_bbt_coroutine_config->RuntimeSnapshot().processer_steal_once_min_task_num;
     expect_size = min_steal_num > size / 2 ? min_steal_num : size / 2;
 
+    /**
+     * 复用源 worker 的在途门禁：退役可并发关闭 admission，但须等这批 steal
+     * 的记账结束再排空退出，否则 reaper 可能先截取最终计数。
+     */
+    ++m_enqueue_inflight;
+    if (!m_admission_open.load(std::memory_order_seq_cst)) {
+        _ReleaseEnqueueSlot();
+        return 0;
+    }
+
     while (steal_num < expect_size) {
         auto* entity = m_coroutine_queue.Take();
         if (entity == nullptr)
@@ -767,6 +810,12 @@ size_t Processer::Steal(Processer::SPtr thief)
         item = nullptr;
         ++steal_num;
     }
+
+    if (steal_num != 0) {
+        m_base_steal_out_count.fetch_add(steal_num, std::memory_order_relaxed);
+        thief->m_base_steal_in_count.fetch_add(steal_num, std::memory_order_relaxed);
+    }
+    _ReleaseEnqueueSlot();
 
 #ifdef BBT_COROUTINE_PROFILE
     g_bbt_profiler->OnEvent_StealSucc(steal_num);

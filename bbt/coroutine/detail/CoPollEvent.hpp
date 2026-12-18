@@ -3,6 +3,8 @@
  * @brief 一次协程等待的事件对象：阶段状态机、fd 代际/waiter 注册表与 close 线性化。
  */
 #pragma once
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -38,7 +40,9 @@ public:
      */
     static SPtr Create(CoroutineId id, const CoPollEventCallback& cb);
 
-    /** 由 Create 或带登记信息的派生事件以 shared_ptr 构造。 */
+    /**
+     * 由 Create 或带登记信息的派生事件以 shared_ptr 构造。
+     */
     CoPollEvent(CoroutineId id, CoPollEventCallback cb, OnInterrupt on_interrupt = {});
     ~CoPollEvent();
 
@@ -53,7 +57,9 @@ public:
     int GetFd() const;
     int64_t GetTimeout() const;
 
-    /** 已配置 fd/timer 源；即使 close 先胜而未创建 Event，也保留此标记。 */
+    /**
+     * 已配置 fd/timer 源；即使 close 先胜而未创建 Event，也保留此标记。
+     */
     bool HasPollerSource() const noexcept { return m_timeout >= 0; }
 
     /**
@@ -102,7 +108,9 @@ public:
      */
     int TriggerCustom();
 
-    /** 超时或取消须先通过操作所属原语的仲裁，才可竞争事件首胜。 */
+    /**
+     * 超时或取消须先通过操作所属原语的仲裁，才可竞争事件首胜。
+     */
     void Interrupt(short events);
 
     int Regist();
@@ -182,6 +190,9 @@ private:
     friend class DriverWakeDeferral;
     int _Trigger(short trigger_events, bool defer_completion);
     void _FinishTrigger(short trigger_events) noexcept;
+    int _Regist();
+    void _RecordRegistration() noexcept;
+    void _RetireActiveStat() noexcept;
 
     CoroutineId m_co_id{0};
     std::shared_ptr<bbt::pollevent::Event> m_event{nullptr};
@@ -195,6 +206,7 @@ private:
     CoPollEventCallback m_onevent_callback;
     const OnInterrupt m_on_interrupt;
     std::atomic<uint64_t> m_state{PackCoPollEventState(CoPollEventPhase::INITED)};
+    std::atomic<uint8_t> m_stats_flags{0};
 
     /**
      * 仅由赢得 PARKED → TRIGGERING 的线程串入锁外完成队列。

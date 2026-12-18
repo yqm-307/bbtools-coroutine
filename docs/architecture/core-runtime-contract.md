@@ -432,7 +432,11 @@ virtual ~ICoObject() = default;
 virtual CoObjectInfo GetObjectInfo() const = 0;
 ```
 
-现有 `CoObjectInfo { CoObjectId id; std::string kind; std::string name; }` 仍是进程内身份快照；它不携带代际、owner、受管协程上下文或 fd 状态。coroutine 的 object 层有无反射、无 Boost 依赖的 `ManagerBase<TKey,TMember>`/`MemberBase<TKey,TMember>` 通用机制；它只提供创建提交、成员初始化、销毁通知和最小记账，不建立第二套对象表。`CoObject` 复用现有身份分配，`MakeCoObject` 只是薄转发到同一 Manager creator，不重新分配 ID 或重复登记。
+现有 `CoObjectInfo { CoObjectId id; std::string kind; std::string name; }` 仍是进程内身份快照；它不携带代际、owner、受管协程上下文或 fd 状态。`CreateObjectInfo(kind, name)` 只分配身份，不登记对象，也不改变任何 Manager 统计；`CoObject(kind, name)` 直接复用这一入口。
+
+`MakeCoObject`、`CoObjectManager`/`GetCoObjectManager`、`GetCoObjectStats` 仅为兼容保留，runtime、infra、framework 的生产代码均不调用。infra 的 `Engine`、`CoRpcClient`、`CoRpcServer` 与 framework 的 `CoApp`、`CoService`、`CoComponent`、`CoActor` 在各自层维护生命周期统计。观测与 Co-only 相互独立：native `Engine` 仍统计生命周期，但不因此继承 `CoRuntimeOnly`。
+
+兼容机制仍由不依赖反射或 Boost 的 `ManagerBase<TKey,TMember>`/`MemberBase<TKey,TMember>` 提供，只负责创建提交、成员初始化、销毁通知和最小记账。`MakeCoObject` 薄转发到默认 Manager 的 creator，不重新分配 ID 或重复登记。
 
 ```cpp
 class CoObject : public ICoObject { /* existing identity + observation; no owner */ };
@@ -447,22 +451,22 @@ CoObjectStats GetCoObjectStats(std::string_view kind) noexcept;
 template<class T, class Creator>
 auto MakeCoObject(std::string kind, std::string name, Creator&& creator)
     -> decltype(std::forward<Creator>(creator)());
-// creator 是立即调用的零参闭包，返回 T 已有的合法 owner/deleter。
 ```
 
-对象创建口径：`ManagerBase<TKey,TMember>::Create(key, kind, name, creator)` 实施唯一构造/登记/提交，`MakeCoObject<T>` 只是绑定同一 CoObject manager 的薄转发；不保留第二个默认 `unique_ptr<T>` 工厂。creator 在调用者已有权限域形成，只在上下文检查之后调用一次；返回非空 `unique_ptr<T,D>`、`shared_ptr<T>` 或可解引用的合法既有 owner，失败抛既有构造/登记错误。工厂只借用对象做 Member 初始化，不接管 deleter、不缓存 creator 或 owner。framework 可在已有 `ConstructKey` 权限域捕获 key，闭包中以 `Registry::NewManaged<T>(key, ...)` 和 `Registry::DeleteManaged<T>` 建立类型化 owner，观测提交后再转入原有擦除 owner；Registry 的访问权限不转移给工厂或 `default_delete`。
+兼容工厂的创建口径：`ManagerBase<TKey,TMember>::Create(key, kind, name, creator)` 实施唯一构造/登记/提交，不另设默认 `unique_ptr<T>` 工厂。creator 是在调用者已有权限域形成的零参闭包，只在上下文检查之后调用一次；返回非空 `unique_ptr<T,D>`、`shared_ptr<T>` 或可解引用的合法既有 owner，失败抛既有构造/登记错误。工厂只借用对象做 Member 初始化，不接管 deleter、不缓存 creator 或 owner。
 
 creator 的唯一提交顺序是：先为 Co-only T 做上下文检查；调用合法 creator 完整构造 T；复用对象已有 `CoObjectInfo`（没有时才分配一次）；把 `MemberBase` 初始化为 `weak_ptr<Manager>`、key 和独立最小记账状态；完成观测登记后再提交一次创建计数并把原 owner 交付。受限 protected/private 析构不开放，`std::default_delete<T>` 不是统一前置条件；已有 `unique_ptr<T,D>`、Registry 的类型化擦除 owner 或其他合法 owner 形态都可保留。
 
-创建或观测登记在提交前失败时，原 owner 立即释放，Member 析构不得误发 `OnMemberDestroy`/destroy 记账。外部 framework/infra 安装、依赖绑定和业务发布是另一笔事务；发布前失败时释放已经成功创建的对象，实际析构形成一对 created/destroyed，`alive` 回到安装前基线，不撤销历史 created。已发布对象的 `OnInstall` 失败若按 framework 原语义保留为 `InstallFailed`，则继续计 alive，直到显式卸载及实际析构才计 destroyed；不能为了计数回基线暗改失败状态或提早释放。
+创建或观测登记在提交前失败时，原 owner 立即释放，Member 析构不得误发 `OnMemberDestroy`/destroy 记账。framework/infra 的层内统计同样区分实际创建/析构与安装、依赖绑定和业务发布：发布前失败释放已经创建的对象，实际析构形成一对 created/destroyed，不撤销历史 created；若 `OnInstall` 失败的已发布对象按 framework 原语义保留为 `InstallFailed`，则继续计 alive，直到实际析构。
 
 Manager 的共享对象索引只保存 `weak_ptr`；查询用一次 `if (auto owner = weak.lock())` 取得短暂局部强引用，立即完成快照后释放，不先 `expired()` 再 `lock()`，不缓存、不跨等待持有。独占对象只保存 ID/kind/name 与计数元数据，不为观测改成 `shared_ptr`。Manager 销毁先于成员时，Member 只依赖独立最小记账状态安全完成一次销毁计数；它不反向保活成员，也不要求调用已经失效的 Manager。失效索引沿既有查询/注销清理，不另起线程。成员析构路径必须 `noexcept`、不挂起、不调用业务虚回调、不访问派生对象；manager/Registry、在途任务和 native 物理回收 owner 的必要强引用仍由各自责任保留。
 
 `Close`/`Stop` 不减 `alive`，句柄移动不重复登记；统计只保存计数与非 owning snapshot，不强持有对象，不依赖 Co 上下文，不抛异常。未知 kind 返回空快照，`noexcept` 查询不得懒分配、调用用户 hook 或依赖静态析构次序；已有类型桶与独立记账状态活到已登记成员完成析构。任一快照满足 `created_total - destroyed_total == alive`。
 
-计数累加器自带一把短临界区锁，一次创建在同一临界区内推进 `created_total`/`alive`/`peak_alive`，一次析构同时推进 `destroyed_total`/`alive`，快照也在同一临界区内取四字段——因此任意并发快照都自洽（`created_total - destroyed_total == alive` 且 `peak_alive >= alive`），不要求消费者自己拼装锁协议。临界区只做整数运算，不调用用户代码、不分配，也不发起协程等待；析构记账不依赖静态析构顺序。`CreateObjectInfo` 保留为低层兼容入口，R2/R3 不能用裸身份分配绕过 creator 提交。
+兼容计数累加器自带一把短临界区锁，一次创建在同一临界区内推进 `created_total`/`alive`/`peak_alive`，一次析构同时推进 `destroyed_total`/`alive`，快照也在同一临界区内取四字段——因此任意并发快照都自洽（`created_total - destroyed_total == alive` 且 `peak_alive >= alive`），不要求消费者自己拼装锁协议。临界区只做整数运算，不调用用户代码、不分配，也不发起协程等待；析构记账不依赖静态析构顺序。
 
-观测覆盖与 Co-only 是两个维度：framework 的 `CoApp`、`CoService`、`CoComponent`、`CoActor` 及 infra Client/Server、native `Engine` 都接同一 creator/Member 实际析构通知。Engine 不因 native 域免观测，也不因此继承 `CoRuntimeOnly`；Connection/CoTcpConnection/receipt 等无独立 owner 的值视图不强制工厂化。进程寿命运行时内核沿既有原生创建入口接观测，存活基线单列，不把它们改为 Co-only 或在 main 返回时销毁。
+Connection/CoTcpConnection/receipt 等无独立 owner 的值视图不强制工厂化。进程寿命运行时内核沿既有原生创建入口独立观测，不把它们改为 Co-only 或在 main 返回时销毁。
+
 ### 12.4 接口、文件与测试映射
 
 | 节点 | 允许写入的文件 | 固定入口/结果 | 直接测试映射 |

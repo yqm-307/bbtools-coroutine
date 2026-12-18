@@ -3,11 +3,13 @@
  * 生命周期状态和单槽 driver 绑定都在这里；创建/激活/退役由 Scheduler 驱动。
  */
 #pragma once
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <bbt/core/clock/Clock.hpp>
 #include <bbt/coroutine/detail/Coroutine.hpp>
 #include <bbt/coroutine/detail/interface/IProcesserDriver.hpp>
+#include <bbt/coroutine/stats/RuntimeStats.hpp>
 #include <bbt/coroutine/utils/lockfree/concurrentqueue.h>
 
 namespace bbt::coroutine::detail {
@@ -90,6 +92,11 @@ public:
      * 构造时分配的 id，进程内不复用；只读，任意线程可读。
      */
     ProcesserId GetId();
+
+    /**
+     * @brief 读取本 worker 的基础计数及 busy 信号；不取队列锁。
+     */
+    WorkerStats SnapshotBaseStats() const noexcept;
 
     /**
      * 只在 P 自己的 worker 线程上有意义：m_running_coroutine 非原子，跨线程读是竞争；不在 Resume 中返回 nullptr。
@@ -314,9 +321,16 @@ private:
     std::shared_ptr<ProcesserDriverBinding> m_driver_binding;
     uint64_t m_driver_next_generation{0};
 
-    /**
-     * 计数随 P 生灭，由 Profiler 汇总读取；按 P 独立开关采集的话再搬进它的 worker registry。
-     */
+    std::atomic<uint64_t> m_base_scheduled_count{0};
+    std::atomic<uint64_t> m_base_completed_count{0};
+    std::atomic<uint64_t> m_base_suspended_count{0};
+    std::atomic<uint64_t> m_base_steal_in_count{0};
+    std::atomic<uint64_t> m_base_steal_out_count{0};
+    std::atomic<uint64_t> m_base_migrated_in_count{0};
+    std::atomic<uint64_t> m_base_global_pull_count{0};
+    std::atomic<uint64_t> m_base_stall_loops{0};
+    std::atomic<uint64_t> m_base_admitted_count{0};
+
 #ifdef BBT_COROUTINE_PROFILE
 
     /**

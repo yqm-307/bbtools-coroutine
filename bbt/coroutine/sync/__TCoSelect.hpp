@@ -5,6 +5,7 @@
 #pragma once
 #include <algorithm>
 #include <numeric>
+#include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 #include <bbt/coroutine/sync/CoSelect.hpp>
 
 namespace bbt::coroutine::sync {
@@ -36,7 +37,7 @@ public:
     ~ChanBranch() override
     {
         if (!m_core->Resolve(m_op, State::Unavailable) && m_out && m_core->ReadState(m_op) == State::Matched)
-            m_core->Finish(m_op, State::Failed);
+            m_core->Finish(*m_op, State::Failed);
     }
 
     bool Probe(detail::Coroutine* co, bool immediate) override
@@ -70,9 +71,9 @@ public:
 
     bool Complete(bool immediate) override
     {
-        const auto state = m_core->ReadState(m_op);
+        const auto state = m_core->_RecordSelected(m_op, immediate);
         if (m_out && state == State::Matched) {
-            m_core->DeliverMatched(m_op, [this]() { *m_out = std::as_const(*m_value); });
+            m_core->DeliverMatched(*m_op, [this]() { *m_out = std::as_const(*m_value); });
             return true;
         }
         if (immediate && (state == State::Matched || state == State::Failed))
@@ -136,9 +137,31 @@ inline std::mt19937& CoSelect::_RandomEngine()
 inline int CoSelect::Run()
 {
     Assert(!m_cases.empty());
+    detail::RecordBaseStat(detail::BaseStatsCounter::Select);
+
+    struct SelectOutcomeGuard {
+        bool settled{false};
+
+        void Settle(detail::BaseStatsCounter counter) noexcept
+        {
+            if (!settled) {
+                settled = true;
+                detail::RecordBaseStat(counter);
+            }
+        }
+
+        ~SelectOutcomeGuard()
+        {
+            if (!settled)
+                detail::RecordBaseStat(detail::BaseStatsCounter::SelectFailed);
+        }
+    } outcome;
+
     auto* co = g_bbt_tls_helper->EnableUseCo() ? g_bbt_tls_coroutine_co : nullptr;
-    if (co && co->IsCancelRequested())
+    if (co && co->IsCancelRequested()) {
+        outcome.Settle(detail::BaseStatsCounter::SelectCancelled);
         return -1;
+    }
 
     using Clock = SelectChoice::Clock;
     auto choice = std::make_shared<SelectChoice>();
@@ -165,14 +188,20 @@ inline int CoSelect::Run()
              */
             if (!co->_WaitForOperation<detail::CoPollEvent>(Clock::time_point::max(), interrupt, [&](const Wait& wait) {
                     return branch->PairWithReceipt(co, wait);
-                }))
+                })) {
+                outcome.Settle(
+                    co->IsCancelRequested() ? detail::BaseStatsCounter::SelectCancelled
+                                            : detail::BaseStatsCounter::SelectFailed);
                 return -1;
+            }
         }
         winner = choice->Winner();
         if (winner != SelectChoice::Pending || (co && co->IsCancelRequested()))
             break;
     }
 
+    bool timed_out_wait = false;
+    bool wait_failed = false;
     if (winner == SelectChoice::Pending && co && !co->IsCancelRequested() && !m_has_default && m_timeout_ms != 0) {
         /**
          * 把会抛异常的节点分配和用户复制放在发布前；发布只移动所有权和预分配的链表节点。
@@ -190,20 +219,41 @@ inline int CoSelect::Run()
                         branches[index]->Publish(co, wait);
                     }
                     return true;
-                }))
+                })) {
                 choice->Interrupt();
+                wait_failed = true;
+            }
         } catch (...) {
             choice->Interrupt();
             throw;
         }
         winner = choice->Winner();
+        if (winner < 0 && !wait_failed && m_timeout_ms > 0 && !co->IsCancelRequested()
+            && (co->GetLastResumeEvent() & detail::POLL_EVENT_TIMEOUT))
+            timed_out_wait = true;
     }
-    if (winner < 0)
+    if (winner < 0) {
+        if (co && co->IsCancelRequested())
+            outcome.Settle(detail::BaseStatsCounter::SelectCancelled);
+        else if (wait_failed)
+            outcome.Settle(detail::BaseStatsCounter::SelectFailed);
+        else if (m_has_default)
+            outcome.Settle(detail::BaseStatsCounter::SelectDefault);
+        else if (m_timeout_ms == 0 || timed_out_wait)
+            outcome.Settle(detail::BaseStatsCounter::SelectTimedOut);
+        else
+            outcome.Settle(detail::BaseStatsCounter::SelectFailed);
         return -1;
+    }
 
     auto selected = std::move(branches[winner]);
     branches.clear();
-    return selected->Complete(m_has_default) ? winner : -1;
+    if (selected->Complete(m_has_default)) {
+        outcome.Settle(detail::BaseStatsCounter::SelectCompleted);
+        return winner;
+    }
+    outcome.Settle(detail::BaseStatsCounter::SelectFailed);
+    return -1;
 }
 
 } // namespace bbt::coroutine::sync

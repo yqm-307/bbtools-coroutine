@@ -1,9 +1,15 @@
 #include <bbt/coroutine/sync/CoRWMutex.hpp>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
+#include <bbt/coroutine/detail/Coroutine.hpp>
+#include <bbt/coroutine/detail/LocalThread.hpp>
+#include <bbt/coroutine/detail/Processer.hpp>
+#include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
 namespace bbt::coroutine::sync {
 
 namespace {
+using Counter = detail::BaseStatsCounter;
+using detail::RecordBaseStat;
 
 /**
  * 四条等待路径共用的入队与失败回滚：等待准备抛错时，本 waiter 必在队尾
@@ -11,13 +17,31 @@ namespace {
  * tombstone，不弹出——直接 pop 会误删队首的健康等待者。队列选择与等待
  * 入口留在调用点，写者优先仍由 _NotifyOne/_NotifyAll 的消费顺序维持。
  */
-template <typename WaitFn> int WaitOnQueue(std::queue<std::shared_ptr<CoWaiter>>& waiters, WaitFn&& wait)
+template <typename WaitFn>
+int WaitOnQueue(
+    std::queue<std::shared_ptr<CoWaiter>>& waiters,
+    Counter active_counter,
+    Counter cancelled_counter,
+    Counter timed_out_counter,
+    WaitFn&& wait)
 {
     auto waiter = CoWaiter::Create();
     waiters.push(waiter);
+    detail::ScopedBaseStatsGauge active(active_counter);
+    active.Activate();
 
     try {
-        return wait(waiter);
+        const int result = wait(waiter);
+        if (result >= 0) {
+            if (auto* co = g_bbt_tls_coroutine_co) {
+                const auto event = co->GetLastResumeEvent();
+                if (event & detail::POLL_EVENT_CANCELLED)
+                    RecordBaseStat(cancelled_counter);
+                else if (event & detail::POLL_EVENT_TIMEOUT)
+                    RecordBaseStat(timed_out_counter);
+            }
+        }
+        return result;
     } catch (...) {
         if (!waiters.empty() && waiters.back() == waiter)
             waiters.back().reset();
@@ -43,6 +67,8 @@ int CoRWMutex::RLock()
     /**
      * 如果获取不到锁则持续挂起，直到获取到锁
      */
+    const bool contended = m_status == CORWMUTEX_WLOCKED || m_has_wait_wlock;
+    RecordBaseStat(contended ? Counter::RWMutexReadContended : Counter::RWMutexReadFastAcquired);
     while (m_status == CORWMUTEX_WLOCKED || m_has_wait_wlock) {
 
         /**
@@ -70,10 +96,12 @@ int CoRWMutex::RLock()
         } catch (...) {
             if (!cb_ran)
                 _SysUnLock();
+            RecordBaseStat(Counter::RWMutexReadFailed);
             throw;
         }
         if (wait_ret != 0) {
             _SysUnLock();
+            RecordBaseStat(Counter::RWMutexReadFailed);
             return -1;
         }
 
@@ -101,6 +129,7 @@ int CoRWMutex::RLock()
 
         _SysUnLock();
     }
+    RecordBaseStat(Counter::RWMutexReadAcquired);
     return 0;
 }
 
@@ -111,6 +140,8 @@ int CoRWMutex::WLock()
      * 挂起回调里登记写者责任并放锁；唤醒后结清责任、重取锁复查。
      */
     _SysLock();
+    const bool contended = m_status != CORWMUTEX_FREE;
+    RecordBaseStat(contended ? Counter::RWMutexWriteContended : Counter::RWMutexWriteFastAcquired);
     while (m_status != CORWMUTEX_FREE) {
 
         /**
@@ -144,10 +175,12 @@ int CoRWMutex::WLock()
                 m_has_wait_wlock = (m_wait_wlock_num > 0);
             }
             _SysUnLock();
+            RecordBaseStat(Counter::RWMutexWriteFailed);
             throw;
         }
         if (wait_ret == -1) {
             _SysUnLock();
+            RecordBaseStat(Counter::RWMutexWriteFailed);
             return -1;
         }
 
@@ -164,12 +197,14 @@ int CoRWMutex::WLock()
     m_has_wait_wlock = (m_wait_wlock_num > 0);
     m_status = CORWMUTEX_WLOCKED;
     _SysUnLock();
+    RecordBaseStat(Counter::RWMutexWriteAcquired);
     return 0;
 }
 
 int CoRWMutex::RUnLock()
 {
     _SysLock();
+    RecordBaseStat(Counter::RWMutexReadUnlocked);
 
     m_rlock_hold_num--;
     m_status = (m_rlock_hold_num == 0) ? CORWMUTEX_FREE : CORWMUTEX_RLOCKED;
@@ -191,6 +226,7 @@ int CoRWMutex::RUnLock()
 int CoRWMutex::WUnLock()
 {
     _SysLock();
+    RecordBaseStat(Counter::RWMutexWriteUnlocked);
 
     m_status = CORWMUTEX_FREE;
 
@@ -223,6 +259,8 @@ int CoRWMutex::TryRLock()
     _SysLock();
     if (m_status == CORWMUTEX_WLOCKED || m_has_wait_wlock) {
         _SysUnLock();
+        RecordBaseStat(Counter::RWMutexReadContended);
+        RecordBaseStat(Counter::RWMutexReadFailed);
         return -1;
     }
 
@@ -233,6 +271,8 @@ int CoRWMutex::TryRLock()
         _NotifyAll(true);
 
     _SysUnLock();
+    RecordBaseStat(Counter::RWMutexReadFastAcquired);
+    RecordBaseStat(Counter::RWMutexReadAcquired);
     return 0;
 }
 
@@ -256,6 +296,8 @@ int CoRWMutex::TryRLock(int ms)
             if (!m_has_wait_wlock)
                 _NotifyAll(true);
 
+            RecordBaseStat(Counter::RWMutexReadFastAcquired);
+            RecordBaseStat(Counter::RWMutexReadAcquired);
             _SysUnLock();
             return 0;
         }
@@ -266,6 +308,7 @@ int CoRWMutex::TryRLock(int ms)
          */
     }
 
+    RecordBaseStat(Counter::RWMutexReadContended);
     bool cb_ran = false;
     int ret = -1;
     try {
@@ -286,6 +329,7 @@ int CoRWMutex::TryRLock(int ms)
          */
         if (!cb_ran)
             _SysUnLock();
+        RecordBaseStat(Counter::RWMutexReadFailed);
         throw;
     }
 
@@ -295,6 +339,7 @@ int CoRWMutex::TryRLock(int ms)
      */
     if (bbt_unlikely(ret == -1)) {
         _SysUnLock();
+        RecordBaseStat(Counter::RWMutexReadFailed);
         return -1;
     }
 
@@ -306,6 +351,7 @@ int CoRWMutex::TryRLock(int ms)
 
     if (m_status == CORWMUTEX_WLOCKED || m_has_wait_wlock) {
         _SysUnLock();
+        RecordBaseStat(Counter::RWMutexReadFailed);
         return -1;
     }
 
@@ -323,6 +369,7 @@ int CoRWMutex::TryRLock(int ms)
 
         _SysUnLock();
     }
+    RecordBaseStat(Counter::RWMutexReadAcquired);
     return 0;
 }
 
@@ -331,11 +378,15 @@ int CoRWMutex::TryWLock()
     _SysLock();
     if (m_status != CORWMUTEX_FREE) {
         _SysUnLock();
+        RecordBaseStat(Counter::RWMutexWriteContended);
+        RecordBaseStat(Counter::RWMutexWriteFailed);
         return -1;
     }
 
     m_status = CORWMUTEX_WLOCKED;
     _SysUnLock();
+    RecordBaseStat(Counter::RWMutexWriteFastAcquired);
+    RecordBaseStat(Counter::RWMutexWriteAcquired);
     return 0;
 }
 
@@ -348,6 +399,8 @@ int CoRWMutex::TryWLock(int ms)
     _SysLock();
     if (m_status == CORWMUTEX_FREE) {
         m_status = CORWMUTEX_WLOCKED;
+        RecordBaseStat(Counter::RWMutexWriteFastAcquired);
+        RecordBaseStat(Counter::RWMutexWriteAcquired);
         _SysUnLock();
         return 0;
     }
@@ -357,6 +410,7 @@ int CoRWMutex::TryWLock(int ms)
      * 等待返回（ret!=-1，回调已执行）后 -1 重建；登记失败（-1）回调未
      * 执行不留责任；超时/被抢路径不再无条件清 false。
      */
+    RecordBaseStat(Counter::RWMutexWriteContended);
     bool cb_ran = false;
     int ret = -1;
     try {
@@ -379,6 +433,7 @@ int CoRWMutex::TryWLock(int ms)
             m_has_wait_wlock = (m_wait_wlock_num > 0);
         }
         _SysUnLock();
+        RecordBaseStat(Counter::RWMutexWriteFailed);
         throw;
     }
 
@@ -387,6 +442,7 @@ int CoRWMutex::TryWLock(int ms)
      */
     if (bbt_unlikely(ret == -1)) {
         _SysUnLock();
+        RecordBaseStat(Counter::RWMutexWriteFailed);
         return -1;
     }
 
@@ -400,11 +456,13 @@ int CoRWMutex::TryWLock(int ms)
 
     if (m_status != CORWMUTEX_FREE) {
         _SysUnLock();
+        RecordBaseStat(Counter::RWMutexWriteFailed);
         return -1;
     }
 
     m_status = CORWMUTEX_WLOCKED;
     _SysUnLock();
+    RecordBaseStat(Counter::RWMutexWriteAcquired);
     return 0;
 }
 
@@ -420,8 +478,10 @@ int CoRWMutex::_NotifyOne()
         m_wait_writelock_queue.pop();
         if (waiter == nullptr)
             continue;
-        if (waiter->Notify() == 0)
+        if (waiter->Notify() == 0) {
+            RecordBaseStat(Counter::RWMutexWriteWake);
             return 0;
+        }
     }
 
     while (!m_wait_readlock_queue.empty()) {
@@ -429,8 +489,10 @@ int CoRWMutex::_NotifyOne()
         m_wait_readlock_queue.pop();
         if (waiter == nullptr)
             continue;
-        if (waiter->Notify() == 0)
+        if (waiter->Notify() == 0) {
+            RecordBaseStat(Counter::RWMutexReadWake);
             return 0;
+        }
     }
 
     return -1;
@@ -445,7 +507,8 @@ int CoRWMutex::_NotifyAll(bool reader)
         notify_queue_ref.pop();
         if (waiter == nullptr)
             continue;
-        waiter->Notify();
+        if (waiter->Notify() == 0)
+            RecordBaseStat(reader ? Counter::RWMutexReadWake : Counter::RWMutexWriteWake);
     }
 
     return 0;
@@ -454,13 +517,21 @@ int CoRWMutex::_NotifyAll(bool reader)
 int CoRWMutex::_WaitRLock(detail::CoroutineOnYieldCallback&& cb)
 {
     return WaitOnQueue(
-        m_wait_readlock_queue, [&cb](const CoWaiter::SPtr& waiter) { return waiter->WaitWithCallback(cb); });
+        m_wait_readlock_queue,
+        Counter::RWMutexReadActive,
+        Counter::RWMutexReadCancelled,
+        Counter::RWMutexReadTimedOut,
+        [&cb](const CoWaiter::SPtr& waiter) { return waiter->WaitWithCallback(cb); });
 }
 
 int CoRWMutex::_WaitWLock(detail::CoroutineOnYieldCallback&& cb)
 {
     return WaitOnQueue(
-        m_wait_writelock_queue, [&cb](const CoWaiter::SPtr& waiter) { return waiter->WaitWithCallback(cb); });
+        m_wait_writelock_queue,
+        Counter::RWMutexWriteActive,
+        Counter::RWMutexWriteCancelled,
+        Counter::RWMutexWriteTimedOut,
+        [&cb](const CoWaiter::SPtr& waiter) { return waiter->WaitWithCallback(cb); });
 }
 
 int CoRWMutex::_WaitRLockWithTimeout(int ms, detail::CoroutineOnYieldCallback&& cb)
@@ -472,9 +543,12 @@ int CoRWMutex::_WaitRLockWithTimeout(int ms, detail::CoroutineOnYieldCallback&& 
     if (ms < 0)
         return -1;
 
-    return WaitOnQueue(m_wait_readlock_queue, [&cb, ms](const CoWaiter::SPtr& waiter) {
-        return waiter->WaitWithTimeoutAndCallback(ms, cb);
-    });
+    return WaitOnQueue(
+        m_wait_readlock_queue,
+        Counter::RWMutexReadActive,
+        Counter::RWMutexReadCancelled,
+        Counter::RWMutexReadTimedOut,
+        [&cb, ms](const CoWaiter::SPtr& waiter) { return waiter->WaitWithTimeoutAndCallback(ms, cb); });
 }
 
 int CoRWMutex::_WaitWLockWithTimeout(int ms, detail::CoroutineOnYieldCallback&& cb)
@@ -485,9 +559,12 @@ int CoRWMutex::_WaitWLockWithTimeout(int ms, detail::CoroutineOnYieldCallback&& 
     if (ms < 0)
         return -1;
 
-    return WaitOnQueue(m_wait_writelock_queue, [&cb, ms](const CoWaiter::SPtr& waiter) {
-        return waiter->WaitWithTimeoutAndCallback(ms, cb);
-    });
+    return WaitOnQueue(
+        m_wait_writelock_queue,
+        Counter::RWMutexWriteActive,
+        Counter::RWMutexWriteCancelled,
+        Counter::RWMutexWriteTimedOut,
+        [&cb, ms](const CoWaiter::SPtr& waiter) { return waiter->WaitWithTimeoutAndCallback(ms, cb); });
 }
 
 void CoRWMutex::_OnWriterQueued() noexcept

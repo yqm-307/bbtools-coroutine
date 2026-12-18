@@ -19,6 +19,7 @@
 #include <bbt/coroutine/detail/Profiler.hpp>
 #include <bbt/coroutine/detail/debug/DebugMgr.hpp>
 #include <bbt/coroutine/detail/GlobalConfig.hpp>
+#include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
 /**
  * CoPollEvent 实现：CAS 状态机 + fd 代际注册表。
@@ -33,6 +34,15 @@
 namespace bbt::coroutine::detail {
 
 namespace {
+using Counter = BaseStatsCounter;
+constexpr uint8_t kStatsRegistered = 1;
+constexpr uint8_t kStatsRetired = 2;
+
+int RecordRegisterFailure() noexcept
+{
+    RecordBaseStat(Counter::PollEventRegisterFailed);
+    return -1;
+}
 
 /**
  * 完成回调的异常在这里收口（打 stderr + 计数），不重抛：调用点可能在 Processer 原生栈上。
@@ -112,6 +122,9 @@ CoPollEvent::CoPollEvent(CoroutineId id, CoPollEventCallback cb, OnInterrupt on_
 
 CoPollEvent::~CoPollEvent()
 {
+    if (m_stats_flags.load(std::memory_order_relaxed) == kStatsRegistered)
+        ReleaseBaseStat(Counter::PollEventActive);
+
 #ifdef BBT_COROUTINE_STRINGENT_DEBUG
     if (HasPollerSource())
         g_bbt_dbgmgr->OnEvent_DestroyEvent(m_event_id);
@@ -388,7 +401,7 @@ int CoPollEvent::InitFdEvent(int fd, short events, int timeout)
 {
     if (GetCoPollEventPhase(m_state.load(std::memory_order_acquire)) != CoPollEventPhase::INITED || timeout < 0
         || m_event != nullptr)
-        return -1;
+        return RecordRegisterFailure();
 
     m_fd = fd;
     m_listen_events = events;
@@ -463,20 +476,20 @@ int CoPollEvent::InitFdEvent(int fd, short events, int timeout)
                     static_cast<unsigned long long>(m_co_id),
                     fd,
                     e.what());
-                return -1;
+                return RecordRegisterFailure();
             }
             RawSleepMs(1);
         }
     }
 
-    return m_event == nullptr ? -1 : 0;
+    return m_event == nullptr ? RecordRegisterFailure() : 0;
 }
 
 int CoPollEvent::InitCustomEvent(int key, void* args)
 {
     BBTATTR_COMM_UNUSED void* unused_args = args;
     if (GetCoPollEventPhase(m_state.load(std::memory_order_acquire)) != CoPollEventPhase::INITED || m_has_custom_event)
-        return -1;
+        return RecordRegisterFailure();
 
     m_has_custom_event = true;
     m_custom_key = key;
@@ -485,8 +498,54 @@ int CoPollEvent::InitCustomEvent(int key, void* args)
 
 int CoPollEvent::Regist()
 {
+    int ret;
+    try {
+        ret = _Regist();
+    } catch (...) {
+        RecordRegisterFailure();
+        throw;
+    }
+    if (ret != 0)
+        return RecordRegisterFailure();
+    _RecordRegistration();
+    return 0;
+}
+
+/**
+ * 登记与终态可能交错。先增加 gauge 再发布登记位；若完成方已先核销，
+ * 或本事件曾登记过，当前登记方撤回这一次增加。
+ */
+void CoPollEvent::_RecordRegistration() noexcept
+{
+    RecordBaseStat(Counter::PollEventActive);
+    const auto previous = m_stats_flags.fetch_or(kStatsRegistered, std::memory_order_relaxed);
+    if (previous != 0)
+        ReleaseBaseStat(Counter::PollEventActive);
+    if (previous & kStatsRegistered)
+        return;
+
+    RecordBaseStat(Counter::PollEventRegistered);
+    if (m_fd >= 0 && (m_listen_events & (pollevent::EventOpt::READABLE | pollevent::EventOpt::WRITEABLE)))
+        RecordBaseStat(Counter::PollEventFdRegistered);
+    if (m_timeout > 0 && (m_listen_events & pollevent::EventOpt::TIMEOUT))
+        RecordBaseStat(Counter::PollEventTimerRegistered);
+    if (m_has_custom_event)
+        RecordBaseStat(Counter::PollEventCustomRegistered);
+}
+
+void CoPollEvent::_RetireActiveStat() noexcept
+{
+    if (m_stats_flags.fetch_or(kStatsRetired, std::memory_order_relaxed) == kStatsRegistered)
+        ReleaseBaseStat(Counter::PollEventActive);
+}
+
+int CoPollEvent::_Regist()
+{
     if (!HasPollerSource()) {
-        /** 纯 custom 不需要 ARMING、fd 表或诊断表分配。 */
+
+        /**
+         * 纯 custom 不需要 ARMING、fd 表或诊断表分配。
+         */
         auto expected = PackCoPollEventState(CoPollEventPhase::INITED);
         if (m_state.compare_exchange_strong(
                 expected,
@@ -726,6 +785,8 @@ int CoPollEvent::UnRegist()
         /**
          * ARMING 的 Regist() 仍可能在 StartListen() 内部，资源清理由它完成。
          */
+        _RetireActiveStat();
+        RecordBaseStat(Counter::PollEventUnregistered);
         if (HasPollerSource() && phase != CoPollEventPhase::ARMING)
             _CannelAllFdEvent();
         return 0;
@@ -809,6 +870,16 @@ void CoPollEvent::_FinishTrigger(short trigger_events) noexcept
 int CoPollEvent::_Complete(short trigger_events)
 {
     auto keep_alive = shared_from_this();
+    _RetireActiveStat();
+    RecordBaseStat(Counter::PollEventTriggered);
+    if (trigger_events & POLL_EVENT_CANCELLED)
+        RecordBaseStat(Counter::PollEventCancelled);
+    else if (trigger_events & POLL_EVENT_CLOSED)
+        RecordBaseStat(Counter::PollEventFdClosed);
+    else if (trigger_events & pollevent::EventOpt::TIMEOUT)
+        RecordBaseStat(Counter::PollEventTimedOut);
+    else if (trigger_events & (pollevent::EventOpt::READABLE | pollevent::EventOpt::WRITEABLE))
+        RecordBaseStat(Counter::PollEventFdReady);
 
     /**
      * 顺序固定：摘 waiter → 移交底层 Event → 发布 FINAL → 回调；CAS 保证只有这一个执行者。

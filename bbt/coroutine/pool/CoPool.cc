@@ -32,10 +32,36 @@ constexpr int kShutdownPollMs = 1;
  * 一个持久唤醒信号：sequence 记录每次入队/关闭，waiters 只保存当前挂起的 worker。
  */
 struct CoPool::WaitSignal {
+    /**
+     * 读取与此信号对应的 worker 和任务队列的计数，不取得等待队列锁。
+     */
+    CoPoolClassStats ReadStats(uint64_t workers_total) const noexcept
+    {
+        CoPoolClassStats stats;
+        stats.workers_total = workers_total;
+        stats.workers_active = workers_total - exited_workers.load(std::memory_order_relaxed);
+        stats.running = running.load(std::memory_order_relaxed);
+        stats.submitted_total = submitted.load(std::memory_order_relaxed);
+        stats.completed_total = completed.load(std::memory_order_relaxed);
+        stats.rejected_full_total = rejected_full.load(std::memory_order_relaxed);
+        stats.rejected_closed_total = rejected_closed.load(std::memory_order_relaxed);
+        stats.cancelled_on_drain_total = cancelled_on_drain.load(std::memory_order_relaxed);
+        stats.unhandled_exception_total = unhandled_exceptions.load(std::memory_order_relaxed);
+        return stats;
+    }
+
     std::mutex mutex;
     std::deque<sync::CoWaiter::SPtr> waiters;
     std::atomic_uint64_t sequence{0};
     std::unique_ptr<moodycamel::ConcurrentQueue<Work>> default_queue;
+    std::atomic_uint64_t exited_workers{0};
+    std::atomic_uint64_t running{0};
+    std::atomic_uint64_t submitted{0};
+    std::atomic_uint64_t completed{0};
+    std::atomic_uint64_t rejected_full{0};
+    std::atomic_uint64_t rejected_closed{0};
+    std::atomic_uint64_t cancelled_on_drain{0};
+    std::atomic_uint64_t unhandled_exceptions{0};
 };
 
 /**
@@ -95,8 +121,10 @@ int CoPool::Submit(const CoPoolWorkCallback& workfunc)
     /**
      * 尺寸路由池没有默认尺寸：不替调用方挑一个类，直接拒绝。
      */
-    if (!m_classes.empty())
+    if (!m_classes.empty()) {
+        m_rejected_no_class.fetch_add(1, std::memory_order_relaxed);
         return -1;
+    }
 
     if (!_EnqueueDefault(Work(workfunc)))
         return -1;
@@ -107,8 +135,10 @@ int CoPool::Submit(const CoPoolWorkCallback& workfunc)
 
 int CoPool::Submit(CoPoolWorkCallback&& workfunc)
 {
-    if (!m_classes.empty())
+    if (!m_classes.empty()) {
+        m_rejected_no_class.fetch_add(1, std::memory_order_relaxed);
         return -1;
+    }
 
     if (!_EnqueueDefault(Work(std::move(workfunc))))
         return -1;
@@ -120,8 +150,10 @@ int CoPool::Submit(CoPoolWorkCallback&& workfunc)
 CoPoolSubmitStatus CoPool::Submit(StackRequest request, const CoPoolWorkCallback& workfunc)
 {
     auto* state = _FindClass(request);
-    if (state == nullptr)
+    if (state == nullptr) {
+        m_rejected_no_class.fetch_add(1, std::memory_order_relaxed);
         return CoPoolSubmitStatus::NoExactClass;
+    }
 
     Work* work = nullptr;
     try {
@@ -141,8 +173,10 @@ CoPoolSubmitStatus CoPool::Submit(StackRequest request, const CoPoolWorkCallback
 CoPoolSubmitStatus CoPool::Submit(StackRequest request, CoPoolWorkCallback&& workfunc)
 {
     auto* state = _FindClass(request);
-    if (state == nullptr)
+    if (state == nullptr) {
+        m_rejected_no_class.fetch_add(1, std::memory_order_relaxed);
         return CoPoolSubmitStatus::NoExactClass;
+    }
 
     Work* work = nullptr;
     try {
@@ -165,8 +199,10 @@ std::future<void> CoPool::SubmitWithFuture(const CoPoolWorkCallback& workfunc)
     /**
      * 尺寸路由池没有默认尺寸：future 提交同样必须显式带栈规格。
      */
-    if (!m_classes.empty())
+    if (!m_classes.empty()) {
+        m_rejected_no_class.fetch_add(1, std::memory_order_relaxed);
         return {};
+    }
 
     /**
      * 未执行的任务随 Work 析构兑现 broken_promise，失败分支不必 set_exception。
@@ -183,8 +219,10 @@ std::future<void> CoPool::SubmitWithFuture(const CoPoolWorkCallback& workfunc)
 
 std::future<void> CoPool::SubmitWithFuture(CoPoolWorkCallback&& workfunc)
 {
-    if (!m_classes.empty())
+    if (!m_classes.empty()) {
+        m_rejected_no_class.fetch_add(1, std::memory_order_relaxed);
         return {};
+    }
 
     auto promise = std::make_shared<std::promise<void>>();
     auto future = promise->get_future();
@@ -211,7 +249,63 @@ uint64_t CoPool::GetUnhandledExceptionCount() const noexcept
     return m_unhandled_exception_count.load(std::memory_order_relaxed);
 }
 
-void CoPool::_HandleWorkException(Work* work, const std::exception_ptr& eptr) noexcept
+CoPoolStats CoPool::GetStats() const noexcept
+{
+    CoPoolStats stats;
+    stats.routed_mode = !m_classes.empty();
+    stats.closed = !m_is_running.load(std::memory_order_acquire);
+    stats.rejected_no_class_total = m_rejected_no_class.load(std::memory_order_relaxed);
+    stats.unhandled_exception_total = m_unhandled_exception_count.load(std::memory_order_relaxed);
+
+    const auto accumulate = [&](const CoPoolClassStats& entry) {
+        stats.workers_total += entry.workers_total;
+        stats.workers_active += entry.workers_active;
+        stats.running += entry.running;
+        stats.queued += entry.queued;
+        stats.queue_capacity +=
+            std::min(entry.queue_capacity, std::numeric_limits<uint64_t>::max() - stats.queue_capacity);
+        stats.submitted_total += entry.submitted_total;
+        stats.completed_total += entry.completed_total;
+        stats.rejected_full_total += entry.rejected_full_total;
+        stats.rejected_closed_total += entry.rejected_closed_total;
+        stats.cancelled_on_drain_total += entry.cancelled_on_drain_total;
+    };
+    if (!stats.routed_mode) {
+        auto entry = m_work_signal->ReadStats(m_created_workers.load(std::memory_order_relaxed));
+        entry.queued = m_work_signal->default_queue->size_approx();
+        accumulate(entry);
+        return stats;
+    }
+
+    try {
+        stats.classes.reserve(m_classes.size());
+    } catch (...) {
+        /* 仍从各类采样，保留池级统计。 */
+    }
+    const bool include_classes = stats.classes.capacity() >= m_classes.size();
+    for (const auto& state : m_classes) {
+        CoPoolClassStats entry;
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            entry = state->signal->ReadStats(state->worker_num);
+            entry.queued = state->queue.size();
+        }
+        entry.request = state->request;
+        entry.queue_capacity = state->capacity;
+        accumulate(entry);
+        if (include_classes)
+            stats.classes.push_back(entry);
+    }
+    return stats;
+}
+
+void CoPool::_RecordUnhandledException(WaitSignal& signal) noexcept
+{
+    signal.unhandled_exceptions.fetch_add(1, std::memory_order_relaxed);
+    m_unhandled_exception_count.fetch_add(1, std::memory_order_relaxed);
+}
+
+void CoPool::_HandleWorkException(Work* work, const std::exception_ptr& eptr, WaitSignal& signal) noexcept
 {
 
     /**
@@ -235,7 +329,7 @@ void CoPool::_HandleWorkException(Work* work, const std::exception_ptr& eptr) no
         try {
             callback(eptr);
         } catch (...) {
-            m_unhandled_exception_count.fetch_add(1, std::memory_order_relaxed);
+            _RecordUnhandledException(signal);
         }
         return;
     }
@@ -243,17 +337,17 @@ void CoPool::_HandleWorkException(Work* work, const std::exception_ptr& eptr) no
     /**
      * 3. 忽略路径：记录
      */
-    m_unhandled_exception_count.fetch_add(1, std::memory_order_relaxed);
+    _RecordUnhandledException(signal);
 }
 
-void CoPool::_HandleWorkerException(const std::exception_ptr& eptr) noexcept
+void CoPool::_HandleWorkerException(const std::exception_ptr& eptr, WaitSignal& signal) noexcept
 {
     /**
      * Wait/condition infrastructure failure invalidates the fixed-worker guarantee.
      * Stop admission first so no caller can enqueue work after the failure is visible.
      */
     _Seal();
-    m_unhandled_exception_count.fetch_add(1, std::memory_order_relaxed);
+    _RecordUnhandledException(signal);
 
     /**
      * This path is noexcept and deliberately does not invoke the user callback: callback
@@ -275,19 +369,22 @@ void CoPool::_HandleWorkerException(const std::exception_ptr& eptr) noexcept
     }
 }
 
-void CoPool::_RunWork(Work* work) noexcept
+void CoPool::_RunWork(Work* work, WaitSignal& signal) noexcept
 {
 
     /**
      * 异常隔离：worker 协程吞掉任务异常并记录/交付，保证池持续工作，
      * 且本协程不因异常逃逸而终结（否则退出账目永远凑不齐，Release 挂起）。
      */
+    signal.running.fetch_add(1, std::memory_order_relaxed);
     try {
         work->Invoke();
         work->SetFinished();
     } catch (...) {
-        _HandleWorkException(work, std::current_exception());
+        _HandleWorkException(work, std::current_exception(), signal);
     }
+    signal.completed.fetch_add(1, std::memory_order_relaxed);
+    signal.running.fetch_sub(1, std::memory_order_relaxed);
 }
 
 void CoPool::Release()
@@ -344,6 +441,7 @@ void CoPool::_DrainQueues() noexcept
             Work work;
             if (!queue->try_dequeue(work))
                 break;
+            m_work_signal->cancelled_on_drain.fetch_add(1, std::memory_order_relaxed);
         }
     }
 
@@ -356,6 +454,7 @@ void CoPool::_DrainQueues() noexcept
                     break;
                 work = state->queue.front();
                 state->queue.pop_front();
+                state->signal->cancelled_on_drain.fetch_add(1, std::memory_order_relaxed);
             }
             delete work;
         }
@@ -408,7 +507,14 @@ CoPool::ClassState* CoPool::_FindClass(StackRequest request) const
 bool CoPool::_EnqueueDefault(Work&& work)
 {
     std::lock_guard<std::mutex> lock(m_work_queue_mutex);
-    return m_is_running.load(std::memory_order_acquire) && m_work_signal->default_queue->enqueue(std::move(work));
+    if (!m_is_running.load(std::memory_order_acquire)) {
+        m_work_signal->rejected_closed.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    if (!m_work_signal->default_queue->enqueue(std::move(work)))
+        return false;
+    m_work_signal->submitted.fetch_add(1, std::memory_order_relaxed);
+    return true;
 }
 
 CoPoolSubmitStatus CoPool::_Enqueue(ClassState& state, Work* work)
@@ -420,15 +526,20 @@ CoPoolSubmitStatus CoPool::_Enqueue(ClassState& state, Work* work)
          * 与 Release 的排空在同一把类锁下判定：封口之后到达的提交不会被
          * 漏在队列里，封口之前入队的任务一定被排空。
          */
-        if (!m_is_running.load(std::memory_order_acquire))
+        if (!m_is_running.load(std::memory_order_acquire)) {
+            state.signal->rejected_closed.fetch_add(1, std::memory_order_relaxed);
             return CoPoolSubmitStatus::Released;
-        if (state.queue.size() >= state.capacity)
+        }
+        if (state.queue.size() >= state.capacity) {
+            state.signal->rejected_full.fetch_add(1, std::memory_order_relaxed);
             return CoPoolSubmitStatus::QueueFull;
+        }
         try {
             state.queue.push_back(work);
         } catch (...) {
             return CoPoolSubmitStatus::AllocationFailed;
         }
+        state.signal->submitted.fetch_add(1, std::memory_order_relaxed);
     }
 
     _NotifyOne(*state.signal);
@@ -463,6 +574,7 @@ void CoPool::_StartWorker(StackRequest request, ClassState* state, const char* d
     ++m_created_workers;
     try {
         auto body = [this, state]() {
+            auto& signal = state ? *state->signal : *m_work_signal;
             try {
                 _RecordWorkerId();
                 if (state != nullptr)
@@ -470,8 +582,9 @@ void CoPool::_StartWorker(StackRequest request, ClassState* state, const char* d
                 else
                     _WorkCo();
             } catch (...) {
-                _HandleWorkerException(std::current_exception());
+                _HandleWorkerException(std::current_exception(), signal);
             }
+            signal.exited_workers.fetch_add(1, std::memory_order_relaxed);
             m_exited_workers.fetch_add(1, std::memory_order_acq_rel);
         };
         g_scheduler->RegistCoroutineTask(request, body, {}, desc);
@@ -624,7 +737,7 @@ void CoPool::_WorkCo()
             continue;
         }
 
-        _RunWork(&work);
+        _RunWork(&work, *m_work_signal);
     }
 }
 
@@ -646,7 +759,7 @@ void CoPool::_WorkCoRoute(ClassState& state)
             continue;
         }
 
-        _RunWork(work);
+        _RunWork(work, *state.signal);
         delete work;
     }
 }

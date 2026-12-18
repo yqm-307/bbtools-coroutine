@@ -13,6 +13,7 @@
 #include <bbt/coroutine/detail/StackBucket.hpp>
 #include <bbt/coroutine/detail/StackPoolTypes.hpp>
 #include <bbt/coroutine/runtime/RuntimeOptions.hpp>
+#include <bbt/coroutine/stats/RuntimeStats.hpp>
 #include <bbt/coroutine/sync/WaitTypes.hpp>
 
 namespace bbt::coroutine::detail {
@@ -45,6 +46,11 @@ public:
      * 免得仍在使用栈池的 worker 撞上已销毁的池。
      */
     static UPtr& GetInstance();
+
+    /**
+     * @brief 只读访问已发布的全局池，不触发初始化。
+     */
+    static const StackPool* TryGetInstance() noexcept;
 
     StackPool();
     ~StackPool();
@@ -92,6 +98,11 @@ public:
      * @brief 在同一把池锁下读取对象数与可用字节的精确快照。
      */
     StackPoolSnapshot Observe() const;
+
+    /**
+     * @brief 在池锁下读取总数与桶明细；明细分配失败时仍返回总数。
+     */
+    StackPoolStats GetStats() const noexcept;
 
     /**
      * @brief 定时更新：S 线程（或 LoopOnce 调用线程）在每轮 Scheduler::_OnUpdate 推进，
@@ -165,6 +176,8 @@ private:
     void _EraseBucketIfEmptyLocked(const BucketKey& key, StackBucket* bucket);
     void _RollbackLocked(const BucketKey& key);
     bool _FitsLocked(const BucketKey& key, StackBucket* bucket) const;
+    void _RecordBudgetRejectionLocked(const BucketKey& key) noexcept;
+    void _UpdatePeaksLocked(StackBucket& bucket, size_t usable_bytes) noexcept;
 
     /**
      * 摘一个空闲对象并更新计数；调用方须持锁，成功返回对象（锁外销毁）。
@@ -185,6 +198,7 @@ private:
     size_t m_pending_count{0};
     size_t m_committedBytes{0};
     size_t m_pendingBytes{0};
+    StackPoolCounters m_counters;
     StackConfig m_policy{StackPolicy::Auto, {}, 0, 256 * 1024 * 1024};
     bool m_legacyLimit{true};
     std::vector<std::shared_ptr<Allocation>> m_allocations;

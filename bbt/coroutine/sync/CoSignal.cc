@@ -4,8 +4,12 @@
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
 #include <bbt/coroutine/detail/LocalThread.hpp>
 #include <bbt/coroutine/detail/Processer.hpp>
+#include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
 namespace bbt::coroutine::sync {
+
+using detail::BaseStatsCounter;
+using detail::RecordBaseStat;
 
 struct CoSignal::Registration final : detail::CoPollEvent {
     using CoPollEvent::CoPollEvent;
@@ -15,6 +19,7 @@ struct CoSignal::Registration final : detail::CoPollEvent {
 
 void CoSignal::Notify() noexcept
 {
+    RecordBaseStat(BaseStatsCounter::SignalNotify);
     if (m_notified.load(std::memory_order_acquire))
         return;
 
@@ -35,49 +40,78 @@ void CoSignal::Notify() noexcept
     while (entries) {
         auto entry = std::move(entries);
         entries = std::move(entry->next);
-        entry->Trigger(detail::POLL_EVENT_CUSTOM);
+        if (entry->Trigger(detail::POLL_EVENT_CUSTOM) == 0)
+            RecordBaseStat(BaseStatsCounter::SignalWakesDelivered);
     }
 }
 
 WaitStatus CoSignal::Wait(const WaitOptions& options)
 {
+    RecordBaseStat(BaseStatsCounter::SignalWait);
     auto* local = detail::LocalThread::TryGetTLSInst();
-    if (!local || !local->EnableUseCo())
+    if (!local || !local->EnableUseCo()) {
+        RecordBaseStat(BaseStatsCounter::SignalFailed);
         return WaitStatus::InvalidContext;
+    }
     const auto worker = detail::Processer::TryGetLocalProcesser();
     auto* co = worker ? worker->GetCurrentCoroutine() : nullptr;
-    if (!co)
+    if (!co) {
+        RecordBaseStat(BaseStatsCounter::SignalFailed);
         return WaitStatus::InvalidContext;
-    if (co->IsCancelRequested())
+    }
+    if (co->IsCancelRequested()) {
+        RecordBaseStat(BaseStatsCounter::SignalCancelled);
         return WaitStatus::Cancelled;
-    const auto now = std::chrono::steady_clock::now();
-    if (options.deadline <= now)
-        return WaitStatus::TimedOut;
-    if (m_notified.load(std::memory_order_acquire))
-        return WaitStatus::Completed;
+    }
 
-    const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(options.deadline - now).count();
-    const auto deadline = remaining < std::numeric_limits<int>::max() ? options.deadline : Deadline::max();
+    auto deadline = options.deadline;
+    if (deadline != Deadline::max()) {
+        const auto now = std::chrono::steady_clock::now();
+        if (deadline <= now) {
+            RecordBaseStat(BaseStatsCounter::SignalTimedOut);
+            return WaitStatus::TimedOut;
+        }
+        const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - now).count();
+        if (remaining >= std::numeric_limits<int>::max())
+            deadline = Deadline::max();
+    }
+    if (m_notified.load(std::memory_order_acquire)) {
+        RecordBaseStat(BaseStatsCounter::SignalFastCompleted);
+        RecordBaseStat(BaseStatsCounter::SignalCompleted);
+        return WaitStatus::Completed;
+    }
+
+    detail::ScopedBaseStatsGauge active(BaseStatsCounter::SignalActive);
     std::shared_ptr<Registration> entry;
     try {
         if (!co->_WaitForOperation<Registration>(deadline, {}, [&](const auto& node) {
                 entry = node;
-                if (!_Subscribe(entry))
+                if (_Subscribe(entry))
+                    active.Activate();
+                else
                     node->Trigger(detail::POLL_EVENT_CUSTOM);
                 return true;
-            }))
+            })) {
+            RecordBaseStat(BaseStatsCounter::SignalFailed);
             return WaitStatus::RuntimeUnavailable;
+        }
     } catch (...) {
         if (entry)
             _Unsubscribe(*entry);
+        RecordBaseStat(BaseStatsCounter::SignalFailed);
         throw;
     }
     _Unsubscribe(*entry);
     const auto event = co->GetLastResumeEvent();
-    if (event & detail::POLL_EVENT_CANCELLED)
+    if (event & detail::POLL_EVENT_CANCELLED) {
+        RecordBaseStat(BaseStatsCounter::SignalCancelled);
         return WaitStatus::Cancelled;
-    if (event & detail::POLL_EVENT_TIMEOUT)
+    }
+    if (event & detail::POLL_EVENT_TIMEOUT) {
+        RecordBaseStat(BaseStatsCounter::SignalTimedOut);
         return WaitStatus::TimedOut;
+    }
+    RecordBaseStat(BaseStatsCounter::SignalCompleted);
     return WaitStatus::Completed;
 }
 

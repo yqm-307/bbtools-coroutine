@@ -33,6 +33,7 @@
 
 #include <bbt/coroutine/object/CoRuntimeOnly.hpp>
 #include <bbt/coroutine/object/CoObject.hpp>
+#include <bbt/coroutine/stats/RuntimeStats.hpp>
 
 #include <bbt/coroutine/syntax/SyntaxMacro.hpp>
 

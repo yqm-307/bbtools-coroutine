@@ -10,10 +10,26 @@
 #include <bbt/coroutine/detail/Coroutine.hpp>
 #include <bbt/coroutine/detail/LocalThread.hpp>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
+#include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
 namespace bbt::coroutine::sync {
 
 using namespace bbt::coroutine::detail;
+
+namespace {
+using Counter = BaseStatsCounter;
+
+/**
+ * 入口拒绝保留可区分的原因，并将上下文错误和等待位冲突计入失败总数。
+ */
+template <class Status> Status RecordEarlyWaitResult(Status status, Counter reason) noexcept
+{
+    RecordBaseStat(reason);
+    if (reason == Counter::WaiterAlreadyWaiting || reason == Counter::WaiterInvalidContext)
+        RecordBaseStat(Counter::WaiterFailed);
+    return status;
+}
+} // namespace
 
 CoWaiter::SPtr CoWaiter::Create()
 {
@@ -28,22 +44,25 @@ CoWaiter::CoWaiter()
 CoWaiter::~CoWaiter() {}
 
 int CoWaiter::_WaitCustom(const detail::CoroutineOnYieldCallback& cb)
-{
+try {
+    RecordBaseStat(Counter::WaiterWait);
     AssertWithInfo(g_bbt_tls_helper->EnableUseCo(), "not in coroutine!");
     auto* coroutine = g_bbt_tls_coroutine_co;
     AssertWithInfo(coroutine != nullptr, "current coroutine is nullptr!");
 
+    ScopedBaseStatsGauge active(Counter::WaiterActive);
     std::shared_ptr<detail::CoPollEvent> wait_event;
     {
         std::lock_guard<std::mutex> lock(m_notify_mutex);
         if (m_co_event != nullptr)
-            return -1;
+            return RecordEarlyWaitResult(-1, Counter::WaiterAlreadyWaiting);
 
         wait_event = coroutine->RegistCustom(POLL_EVENT_CUSTOM_COND);
         if (wait_event == nullptr)
-            return -1;
+            return RecordEarlyWaitResult(-1, Counter::WaiterFailed);
         m_co_event = wait_event;
         m_run_status = COND_WAIT;
+        active.Activate();
     }
 
     try {
@@ -68,35 +87,41 @@ int CoWaiter::_WaitCustom(const detail::CoroutineOnYieldCallback& cb)
         _RollbackWait(coroutine, wait_event);
         throw;
     }
+} catch (...) {
+    RecordBaseStat(Counter::WaiterFailed);
+    throw;
 }
 
 WaitStatus
 CoWaiter::_WaitCustom(const WaitOptions& options, const detail::CoroutineOnYieldCallback& cb, CoEventValue* value)
 {
+    RecordBaseStat(Counter::WaiterWait);
     if (!g_bbt_tls_helper->EnableUseCo())
-        return WaitStatus::InvalidContext;
+        return RecordEarlyWaitResult(WaitStatus::InvalidContext, Counter::WaiterInvalidContext);
     auto* coroutine = g_bbt_tls_coroutine_co;
     if (coroutine == nullptr)
-        return WaitStatus::InvalidContext;
+        return RecordEarlyWaitResult(WaitStatus::InvalidContext, Counter::WaiterInvalidContext);
     if (coroutine->IsCancelRequested())
-        return WaitStatus::Cancelled;
+        return RecordEarlyWaitResult(WaitStatus::Cancelled, Counter::WaiterCancelled);
     if (options.deadline != Deadline::max())
-        return WaitStatus::TimedOut;
+        return RecordEarlyWaitResult(WaitStatus::TimedOut, Counter::WaiterTimedOut);
 
+    ScopedBaseStatsGauge active(Counter::WaiterActive);
     std::shared_ptr<detail::CoPollEvent> wait_event;
     {
         std::lock_guard<std::mutex> lock(m_notify_mutex);
         if (m_co_event != nullptr) {
             if (!m_co_event->IsFinal())
-                return WaitStatus::AlreadyWaiting;
+                return RecordEarlyWaitResult(WaitStatus::AlreadyWaiting, Counter::WaiterAlreadyWaiting);
             m_co_event = nullptr;
             m_run_status = COND_FREE;
         }
         wait_event = coroutine->RegistCustom(POLL_EVENT_CUSTOM_COND);
         if (wait_event == nullptr)
-            return WaitStatus::RuntimeUnavailable;
+            return RecordEarlyWaitResult(WaitStatus::RuntimeUnavailable, Counter::WaiterFailed);
         m_co_event = wait_event;
         m_run_status = COND_WAIT;
+        active.Activate();
     }
 
     int yield_ret = 0;
@@ -130,7 +155,8 @@ void CoWaiter::_RollbackWait(detail::Coroutine* coroutine, const std::shared_ptr
     /**
      * 抛点只可能在真正挂起前：on_registered 未执行，事件仍是 INITED，
      * UnRegist 只收敛终态并交还底层 Event。协程 await 登记与等待位都
-     * 必须退回未占用，等待者才能复用。
+     * 必须退回未占用，等待者才能复用。活动计数由本轮等待的栈帧回收，
+     * 不依赖等待位是否已被替换。
      */
     coroutine->_SetAwaitEvent(nullptr);
     wait_event->UnRegist();
@@ -153,6 +179,21 @@ int CoWaiter::_FinishWait(
      * 等待的旧值，不能参与决议。
      */
     const int resume_event = yield_ret == 0 ? coroutine->GetLastResumeEvent() : 0;
+    if (yield_ret != 0)
+        RecordBaseStat(Counter::WaiterFailed);
+    else if (resume_event & POLL_EVENT_CANCELLED)
+        RecordBaseStat(Counter::WaiterCancelled);
+    else if (resume_event & POLL_EVENT_TIMEOUT)
+        RecordBaseStat(Counter::WaiterTimedOut);
+    else if (resume_event & POLL_EVENT_CUSTOM)
+        RecordBaseStat(Counter::WaiterCompleted);
+    else if (resume_event & (POLL_EVENT_READABLE | POLL_EVENT_WRITEABLE))
+        RecordBaseStat(Counter::WaiterFdReady);
+    else if (resume_event & POLL_EVENT_CLOSED)
+        RecordBaseStat(Counter::WaiterFdClosed);
+    else
+        RecordBaseStat(Counter::WaiterCancelled);
+
     std::lock_guard<std::mutex> lock(m_notify_mutex);
     if (m_co_event == wait_event) {
         m_co_event = nullptr;
@@ -184,26 +225,27 @@ int CoWaiter::WaitWithCallback(const detail::CoroutineOnYieldCallback& cb)
 }
 
 int CoWaiter::WaitWithTimeout(int ms)
-{
+try {
+    RecordBaseStat(Counter::WaiterWait);
     AssertWithInfo(g_bbt_tls_helper->EnableUseCo(), "not in coroutine!");
     auto* coroutine = g_bbt_tls_coroutine_co;
     AssertWithInfo(coroutine != nullptr, "current coroutine is nullptr!");
+    ScopedBaseStatsGauge active(Counter::WaiterActive);
     std::shared_ptr<detail::CoPollEvent> wait_event;
     int ret = 0;
 
     {
         std::lock_guard<std::mutex> lock(m_notify_mutex);
-        if (m_co_event != nullptr) {
-            return -1;
-        }
+        if (m_co_event != nullptr)
+            return RecordEarlyWaitResult(-1, Counter::WaiterAlreadyWaiting);
 
         wait_event = coroutine->RegistCustom(detail::CoPollEventCustom::POLL_EVENT_CUSTOM_COND, ms);
         m_co_event = wait_event;
-        if (m_co_event == nullptr) {
-            return -1;
-        }
+        if (m_co_event == nullptr)
+            return RecordEarlyWaitResult(-1, Counter::WaiterFailed);
 
         m_run_status = COND_WAIT;
+        active.Activate();
     }
 
     /**
@@ -227,30 +269,34 @@ int CoWaiter::WaitWithTimeout(int ms)
         ret = 1;
 
     return ret;
+} catch (...) {
+    RecordBaseStat(Counter::WaiterFailed);
+    throw;
 }
 
 int CoWaiter::WaitWithTimeoutAndCallback(int ms, const detail::CoroutineOnYieldCallback& cb)
-{
+try {
+    RecordBaseStat(Counter::WaiterWait);
     AssertWithInfo(g_bbt_tls_helper->EnableUseCo(), "not in coroutine!");
     auto* coroutine = g_bbt_tls_coroutine_co;
     AssertWithInfo(coroutine != nullptr, "current coroutine is nullptr!");
     Assert(cb != nullptr);
+    ScopedBaseStatsGauge active(Counter::WaiterActive);
     std::shared_ptr<detail::CoPollEvent> wait_event;
     int ret = 0;
 
     {
         std::lock_guard<std::mutex> lock(m_notify_mutex);
-        if (m_co_event != nullptr) {
-            return -1;
-        }
+        if (m_co_event != nullptr)
+            return RecordEarlyWaitResult(-1, Counter::WaiterAlreadyWaiting);
 
         wait_event = coroutine->RegistCustom(detail::CoPollEventCustom::POLL_EVENT_CUSTOM_COND, ms);
         m_co_event = wait_event;
-        if (m_co_event == nullptr) {
-            return -1;
-        }
+        if (m_co_event == nullptr)
+            return RecordEarlyWaitResult(-1, Counter::WaiterFailed);
 
         m_run_status = COND_WAIT;
+        active.Activate();
     }
 
     /**
@@ -276,6 +322,9 @@ int CoWaiter::WaitWithTimeoutAndCallback(int ms, const detail::CoroutineOnYieldC
         ret = 1;
 
     return ret;
+} catch (...) {
+    RecordBaseStat(Counter::WaiterFailed);
+    throw;
 }
 
 WaitStatus CoWaiter::Wait(const WaitOptions& options)
@@ -285,22 +334,24 @@ WaitStatus CoWaiter::Wait(const WaitOptions& options)
 
 WaitStatus CoWaiter::WaitWithCallback(
     const WaitOptions& options, const detail::CoroutineOnYieldCallback& on_registered, CoEventValue* value)
-{
+try {
     if (options.deadline == Deadline::max())
         return _WaitCustom(options, on_registered, value);
 
+    RecordBaseStat(Counter::WaiterWait);
     /**
      * 五段：入口校验 → 建事件 → 挂起 → 决议 → 解绑；任何一段失败都不得留下占位的等待位。
      * 入口校验与等待位占用判断都在 m_notify_mutex 内，与 Notify 的 COND_WAIT→COND_ACTIVE 翻转互斥。
      * 环境检查先于一切：非协程上下文一律拒绝
      */
     if (!g_bbt_tls_helper->EnableUseCo())
-        return WaitStatus::InvalidContext;
+        return RecordEarlyWaitResult(WaitStatus::InvalidContext, Counter::WaiterInvalidContext);
     auto* coroutine = g_bbt_tls_coroutine_co;
     if (coroutine == nullptr)
-        return WaitStatus::InvalidContext;
+        return RecordEarlyWaitResult(WaitStatus::InvalidContext, Counter::WaiterInvalidContext);
 
     int timeout_ms = -1;
+    ScopedBaseStatsGauge active(Counter::WaiterActive);
     std::shared_ptr<detail::CoPollEvent> wait_event;
     {
         std::lock_guard<std::mutex> lock(m_notify_mutex);
@@ -311,13 +362,13 @@ WaitStatus CoWaiter::WaitWithCallback(
          * 唤醒掩码仲裁，两条路径产出同一 WaitStatus::Cancelled。
          */
         if (coroutine->IsCancelRequested())
-            return WaitStatus::Cancelled;
+            return RecordEarlyWaitResult(WaitStatus::Cancelled, Counter::WaiterCancelled);
 
         /**
          * 已过期：不注册事件（对齐运行时契约）
          */
         if (options.deadline <= std::chrono::steady_clock::now())
-            return WaitStatus::TimedOut;
+            return RecordEarlyWaitResult(WaitStatus::TimedOut, Counter::WaiterTimedOut);
         if (m_co_event != nullptr) {
 
             /**
@@ -328,7 +379,7 @@ WaitStatus CoWaiter::WaitWithCallback(
              * 等待者。PENDING/TRIGGERING 不算终态：决议在途仍占。
              */
             if (!m_co_event->IsFinal())
-                return WaitStatus::AlreadyWaiting;
+                return RecordEarlyWaitResult(WaitStatus::AlreadyWaiting, Counter::WaiterAlreadyWaiting);
             m_co_event = nullptr;
             m_run_status = COND_FREE;
         }
@@ -341,7 +392,7 @@ WaitStatus CoWaiter::WaitWithCallback(
         const auto remain_ms =
             std::chrono::ceil<std::chrono::milliseconds>(options.deadline - std::chrono::steady_clock::now()).count();
         if (remain_ms <= 0)
-            return WaitStatus::TimedOut;
+            return RecordEarlyWaitResult(WaitStatus::TimedOut, Counter::WaiterTimedOut);
         const bool has_timer = remain_ms < std::numeric_limits<int>::max();
         if (has_timer)
             timeout_ms = static_cast<int>(remain_ms);
@@ -353,7 +404,7 @@ WaitStatus CoWaiter::WaitWithCallback(
         wait_event = has_timer ? coroutine->RegistCustom(detail::CoPollEventCustom::POLL_EVENT_CUSTOM_COND, timeout_ms)
                                : coroutine->RegistCustom(detail::CoPollEventCustom::POLL_EVENT_CUSTOM_COND);
         if (wait_event == nullptr)
-            return WaitStatus::RuntimeUnavailable;
+            return RecordEarlyWaitResult(WaitStatus::RuntimeUnavailable, Counter::WaiterFailed);
 
         m_co_event = wait_event;
 
@@ -361,6 +412,7 @@ WaitStatus CoWaiter::WaitWithCallback(
          * 本轮载荷归属本轮事件（CoPollEvent）：共享槽无需清旧值
          */
         m_run_status = COND_WAIT;
+        active.Activate();
     }
 
     /**
@@ -408,6 +460,9 @@ WaitStatus CoWaiter::WaitWithCallback(
      * 无明确决议位的异常唤醒按取消处理（同窄接口口径）
      */
     return WaitStatus::Cancelled;
+} catch (...) {
+    RecordBaseStat(Counter::WaiterFailed);
+    throw;
 }
 
 CombinedWaitStatus CoWaiter::Wait(const CombinedWaitOptions& options)
@@ -423,7 +478,8 @@ CoWaiter::Wait(const CombinedWaitOptions& options, const detail::CoroutineOnYiel
 
 CombinedWaitStatus CoWaiter::Wait(
     const CombinedWaitOptions& options, const detail::CoroutineOnYieldCallback& on_registered, CoEventValue* value)
-{
+try {
+    RecordBaseStat(Counter::WaiterCombinedWait);
     if (!options.want_readable && !options.want_writeable && options.deadline == Deadline::max()) {
         const auto status = _WaitCustom(WaitOptions{}, on_registered, value);
         switch (status) {
@@ -442,6 +498,7 @@ CombinedWaitStatus CoWaiter::Wait(
         }
     }
 
+    RecordBaseStat(Counter::WaiterWait);
     /**
      * 五段：选项/入口校验 → 建事件 → 挂起 → 决议 → 解绑。fd interest 与定时器必须
      * 挂在同一个 CoPollEvent 上：m_event 只能建立一次。
@@ -449,10 +506,10 @@ CombinedWaitStatus CoWaiter::Wait(
      * 环境检查先于一切（对齐窄接口）：非协程上下文一律拒绝
      */
     if (!g_bbt_tls_helper->EnableUseCo())
-        return CombinedWaitStatus::InvalidContext;
+        return RecordEarlyWaitResult(CombinedWaitStatus::InvalidContext, Counter::WaiterInvalidContext);
     auto* coroutine = g_bbt_tls_coroutine_co;
     if (coroutine == nullptr)
-        return CombinedWaitStatus::InvalidContext;
+        return RecordEarlyWaitResult(CombinedWaitStatus::InvalidContext, Counter::WaiterInvalidContext);
 
     const bool want_fd = options.want_readable || options.want_writeable;
 
@@ -461,12 +518,13 @@ CombinedWaitStatus CoWaiter::Wait(
      * 底层 Event 以 OR interest 监听，恢复时按首个交付位返回原因。
      */
     if (want_fd && options.fd < 0)
-        return CombinedWaitStatus::InvalidOptions;
+        return RecordEarlyWaitResult(CombinedWaitStatus::InvalidOptions, Counter::WaiterFailed);
 
     const short fd_listen_events = (options.want_readable ? pollevent::EventOpt::READABLE : 0)
                                    | (options.want_writeable ? pollevent::EventOpt::WRITEABLE : 0);
 
     int timeout_ms = -1;
+    ScopedBaseStatsGauge active(Counter::WaiterActive);
     std::shared_ptr<detail::CoPollEvent> wait_event;
     {
         std::lock_guard<std::mutex> lock(m_notify_mutex);
@@ -475,33 +533,36 @@ CombinedWaitStatus CoWaiter::Wait(
          * 入口校验顺序对齐窄接口：取消先于 deadline 与等待位占用检查
          */
         if (coroutine->IsCancelRequested())
-            return CombinedWaitStatus::Cancelled;
+            return RecordEarlyWaitResult(CombinedWaitStatus::Cancelled, Counter::WaiterCancelled);
 
         /**
          * 已过期：不注册事件
          */
-        if (options.deadline <= std::chrono::steady_clock::now())
-            return CombinedWaitStatus::TimedOut;
+        if (options.deadline != Deadline::max() && options.deadline <= std::chrono::steady_clock::now())
+            return RecordEarlyWaitResult(CombinedWaitStatus::TimedOut, Counter::WaiterTimedOut);
         if (m_co_event != nullptr) {
 
             /**
              * 终态残留不占等待位（同窄接口 Wait）：避免恢复前占位互饿
              */
             if (!m_co_event->IsFinal())
-                return CombinedWaitStatus::AlreadyWaiting;
+                return RecordEarlyWaitResult(CombinedWaitStatus::AlreadyWaiting, Counter::WaiterAlreadyWaiting);
             m_co_event = nullptr;
             m_run_status = COND_FREE;
         }
 
         const auto remain_ms =
-            std::chrono::ceil<std::chrono::milliseconds>(options.deadline - std::chrono::steady_clock::now()).count();
+            options.deadline == Deadline::max()
+                ? std::numeric_limits<int>::max()
+                : std::chrono::ceil<std::chrono::milliseconds>(options.deadline - std::chrono::steady_clock::now())
+                      .count();
 
         /**
          * 上方过期检查与 remain 计算之间可能刚好耗尽剩余期限：remain<=0
          * 时定时器口径为 0ms 不挂定时器，fd 等待会永久悬挂，按已过期拒绝
          */
         if (remain_ms <= 0)
-            return CombinedWaitStatus::TimedOut;
+            return RecordEarlyWaitResult(CombinedWaitStatus::TimedOut, Counter::WaiterTimedOut);
         const bool has_timer = remain_ms < std::numeric_limits<int>::max();
         if (has_timer)
             timeout_ms = static_cast<int>(remain_ms);
@@ -515,7 +576,7 @@ CombinedWaitStatus CoWaiter::Wait(
          */
         wait_event = coroutine->RegistCustom(detail::CoPollEventCustom::POLL_EVENT_CUSTOM_COND);
         if (wait_event == nullptr)
-            return CombinedWaitStatus::RuntimeUnavailable;
+            return RecordEarlyWaitResult(CombinedWaitStatus::RuntimeUnavailable, Counter::WaiterFailed);
 
         const short listen_events = fd_listen_events | (has_timer ? pollevent::EventOpt::TIMEOUT : 0);
         if (listen_events != 0 && wait_event->InitFdEvent(options.fd, listen_events, has_timer ? timeout_ms : 0) != 0) {
@@ -526,11 +587,12 @@ CombinedWaitStatus CoWaiter::Wait(
             coroutine->_SetAwaitEvent(nullptr);
             m_co_event = nullptr;
             m_run_status = COND_FREE;
-            return CombinedWaitStatus::RuntimeUnavailable;
+            return RecordEarlyWaitResult(CombinedWaitStatus::RuntimeUnavailable, Counter::WaiterFailed);
         }
 
         m_co_event = wait_event;
         m_run_status = COND_WAIT;
+        active.Activate();
     }
 
     /**
@@ -574,10 +636,14 @@ CombinedWaitStatus CoWaiter::Wait(
      * 无明确决议位的异常唤醒按取消处理（同窄接口口径）
      */
     return CombinedWaitStatus::Cancelled;
+} catch (...) {
+    RecordBaseStat(Counter::WaiterFailed);
+    throw;
 }
 
 int CoWaiter::Notify()
 {
+    RecordBaseStat(Counter::WaiterNotify);
 
     /**
      * 没有可唤醒的登记就返回 -1，不断言：fresh（COND_DEFAULT）、FREE、
@@ -600,6 +666,7 @@ int CoWaiter::Notify()
 
 int CoWaiter::Notify(const CoEventValue& value)
 {
+    RecordBaseStat(Counter::WaiterNotify);
 
     /**
      * 与无参 Notify 同语义：fresh / 无等待位 / 已决议都返回 -1，不保存

@@ -214,8 +214,10 @@ std::shared_ptr<StackPool::Allocation> StackPool::_Prepare(StackRequest request)
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (m_legacyLimit
-                && m_borrowed_count + m_pending_count >= g_bbt_coroutine_config->RuntimeSnapshot().max_coroutine)
+                && m_borrowed_count + m_pending_count >= g_bbt_coroutine_config->RuntimeSnapshot().max_coroutine) {
+                _RecordBudgetRejectionLocked(key);
                 return nullptr;
+            }
             if (m_policy.policy == StackPolicy::Strict) {
                 const auto declared = std::find_if(
                     m_policy.strict_classes.begin(),
@@ -223,19 +225,26 @@ std::shared_ptr<StackPool::Allocation> StackPool::_Prepare(StackRequest request)
                     [&key](const StackClassLimit& limit) {
                         return BucketKey{limit.request.usable_bytes, limit.request.protect} == key;
                     });
-                if (declared == m_policy.strict_classes.end())
+                if (declared == m_policy.strict_classes.end()) {
+                    _RecordBudgetRejectionLocked(key);
                     return nullptr;
+                }
             }
             auto* bucket = _GetBucketLocked(key);
             Stack* item = nullptr;
             if (bucket->Pop(item)) {
+                ++bucket->counters.hit_total;
+                ++m_counters.hit_total;
                 --bucket->idle;
                 ++bucket->borrowed;
                 ++m_borrowed_count;
+                _UpdatePeaksLocked(*bucket, key.first);
                 allocation->lease.reset(item);
                 allocation->done = true;
                 return allocation;
             }
+            ++bucket->counters.miss_total;
+            ++m_counters.miss_total;
             if (_FitsLocked(key, bucket)) {
                 ++bucket->pending;
                 ++m_pending_count;
@@ -243,13 +252,17 @@ std::shared_ptr<StackPool::Allocation> StackPool::_Prepare(StackRequest request)
                 allocation->reserved = true;
                 return allocation;
             }
-            _EraseBucketIfEmptyLocked(key, bucket);
 
             /**
              * Auto 只有预算压力时逐个摘 idle；精确桶永远不向大桶借栈。
              */
             if (m_policy.policy == StackPolicy::Auto)
                 discard = _TakeIdleLocked();
+            if (discard == nullptr) {
+                ++bucket->counters.rejected_budget_total;
+                ++m_counters.rejected_budget_total;
+            }
+            _EraseBucketIfEmptyLocked(key, bucket);
         }
         if (discard == nullptr)
             return nullptr;
@@ -276,6 +289,7 @@ void StackPool::_Allocate(const std::shared_ptr<Allocation>& allocation) noexcep
     }
     std::unique_ptr<Stack> created;
     std::exception_ptr error;
+    bool attempted_allocation = false;
     try {
         if (allocation->deadline <= std::chrono::steady_clock::now())
             throw StackWaitError(WaitStatus::TimedOut);
@@ -283,6 +297,7 @@ void StackPool::_Allocate(const std::shared_ptr<Allocation>& allocation) noexcep
         if (auto hook = s_test_before_allocation.exchange(nullptr))
             hook();
 #endif
+        attempted_allocation = true;
         created.reset(_AllocItem(allocation->key.first, allocation->key.second));
         if (allocation->deadline <= std::chrono::steady_clock::now())
             throw StackWaitError(WaitStatus::TimedOut);
@@ -307,8 +322,13 @@ void StackPool::_Allocate(const std::shared_ptr<Allocation>& allocation) noexcep
                 ++m_live_count;
                 ++m_borrowed_count;
                 m_committedBytes += allocation->key.first;
+                _UpdatePeaksLocked(*bucket, allocation->key.first);
                 allocation->lease.reset(created.release());
             } else {
+                if (attempted_allocation && !created) {
+                    ++bucket->counters.alloc_failed_total;
+                    ++m_counters.alloc_failed_total;
+                }
                 _RollbackLocked(allocation->key);
             }
             allocation->reserved = false;
@@ -358,9 +378,10 @@ StackLease StackPool::Acquire(StackRequest request, const WaitOptions& wait)
     allocation->deadline = wait.deadline;
     if (allocation->done)
         return std::move(allocation->lease);
-    // A post-yield callback already owns the current coroutine's await slot.
-    // Stack acquisition must complete on the native worker instead of trying
-    // to suspend that same coroutine for the maintenance lane.
+
+    /**
+     * 挂起回调已占用协程的 await 槽，必须在当前 native worker 上完成分配。
+     */
     if (current == nullptr || current->GetStatus() == CoroutineStatus::CO_SUSPEND) {
         _Allocate(allocation);
     } else {

@@ -141,9 +141,11 @@ file(GLOB_RECURSE SRCS
 # 只在 BBT_COROUTINE_STACK_DIAGNOSTICS=ON 时经 target_sources 单独接入；
 # GLOB 中始终排除，保证 OFF 构建产物没有任何 hook/诊断符号。
 list(REMOVE_ITEM SRCS
-    ${PROJECT_SOURCE_DIR}/bbt/coroutine/detail/debug/StackBudgetDiagnostics.cc)
+    ${PROJECT_SOURCE_DIR}/bbt/coroutine/detail/debug/StackBudgetDiagnostics.cc
+    ${PROJECT_SOURCE_DIR}/bbt/coroutine/stats/RuntimeStats.cc)
 
 add_library(bbt_coroutine SHARED ${SRCS})
+target_sources(bbt_coroutine PRIVATE bbt/coroutine/stats/RuntimeStats.cc)
 target_link_libraries(bbt_coroutine
     Boost::context
     Threads::Threads
