@@ -106,6 +106,29 @@ BBTCO_MAIN()
 
 完整的构建、链接命令与预期输出见 [调用手册：第一个可执行程序](docs/guides/api-reference.md#第一个可执行程序)。
 
+## 示例与核心特性展示
+
+仓库的 [`examples/`](examples/README.md) 目录按特性提供了独立可运行程序；除了 `BBTCO_MAIN` + `Chan` 最小入口，还涵盖以下核心能力（含 [`bbt_co_async` / `bbt_co_bind` / `bbt_co_fire`](examples/async/main.cc) 显式挂起组合、[`bbtco_defer`](examples/chan/main.cc) 作用域收口与 [`CoPool`](examples/copool/main.cc) 栈路由）：
+
+| 核心特性 | 示例目标与源码 | 演示内容 |
+| --- | --- | --- |
+| 协程派发与挂起 | `coroutine` · [examples/coroutine/main.cc](examples/coroutine/main.cc) | `bbtco_desc`、`bbtco_defer`、`bbtco_yield` 与 `bbtco_sleep` |
+| 显式异步与延迟投递 | `async` · [examples/async/main.cc](examples/async/main.cc) | `bbt_co_async`、`bbt_co_await`、`bbt_co_bind` 与 `bbt_co_fire` |
+| 缓冲 / 零缓冲通道 | `chan` · [examples/chan/main.cc](examples/chan/main.cc) | `Chan` 有/无缓冲交接、`Close()` 后 `Read()` 排空 |
+| 多路复用选择 | `select` · [examples/select/main.cc](examples/select/main.cc) | `CoSelect` 多通道 `CaseRead` 与超时 `CaseTimeout` |
+| 协程锁与条件变量 | `comutex` / `cocond` · [comutex](examples/comutex/main.cc) · [cocond](examples/cocond/main.cc) | `CoMutex` / `CoRWMutex` 读写隔离、`CoCond` 通知唤醒 |
+| 固定并发与栈路由池 | `copool` · [examples/copool/main.cc](examples/copool/main.cc) | `CoPool` 并发限制、多规格 `StackRequest` 路由与 `Release()` |
+| 事件等待与外部回调 | `waitfor` / `socketpair_adapter` · [waitfor](examples/waitfor/main.cc) · [adapter](examples/socketpair_adapter/main.cc) | 定时等待、fd 可读事件与第三方异步回调适配 |
+| 网络与阻塞客户端 | `echo_server` / `co_with_hiredis` / `co_with_mysql` · [echoserver](examples/echoserver/server.cc) · [redis](examples/redis/main.cc) · [mysqlpp](examples/mysqlpp/main.cc) | TCP Echo、Hook 配合 `hiredis`（可选依赖）、主线程探针 `mysqlclient`（可选依赖） |
+
+构建并运行任意示例（完整运行条件与预期输出见 [可运行示例说明](examples/README.md)）：
+
+```bash
+cmake -S . -B build/examples -G Ninja -DNEED_EXAMPLE=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+flock /tmp/bbt-build.lock cmake --build build/examples --target chan --parallel 2
+./build/examples/bin/examples/chan
+```
+
 ## 环境要求、安装与集成
 
 - **环境要求**：Linux、C++17 编译器、CMake ≥ 3.16、Ninja、Boost ≥ 1.90（需包含 `context` 组件）。
