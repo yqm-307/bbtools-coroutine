@@ -4,18 +4,23 @@
 
 using namespace bbt::coroutine;
 
-bool RunJobs()
+static int SubmitSquare(pool::CoPool& workers, const sync::Chan<int, 3>::SPtr& results, int i)
+{
+    return workers.Submit([i, results]() { (void)results->TryWrite(i * i); });
+}
+
+bbt_co_async bool RunJobs()
 {
     auto workers = bbtco_make_copool(2);
     auto results = Chan<int, 3>();
     for (int i : {1, 2, 3}) {
-        if (workers->Submit([i, results]() { (void)results->TryWrite(i * i); }) != 0)
+        if (SubmitSquare(*workers, results, i) != 0)
             return false;
     }
     int total = 0;
     for (int i = 0; i < 3; ++i) {
         int value = 0;
-        if (results->Read(value) != 0)
+        if (bbt_co_await results->Read(value) != 0)
             return false;
         total += value;
     }
@@ -24,17 +29,17 @@ bool RunJobs()
     return true;
 }
 
-bool RunOnLargeStack()
+bbt_co_async bool RunOnLargeStack()
 {
     constexpr StackRequest large{128 * 1024, true};
     const pool::CoPoolOptions classes{{{large, 1, 2}}};
     auto workers = bbtco_make_copool(classes);
     auto done = Chan<std::size_t, 1>();
-    if (workers->Submit(large, [done]() { (void)done->TryWrite(GetLocalCoroutineStackSize()); })
-        != pool::CoPoolSubmitStatus::Accepted)
+    const auto status = workers->Submit(large, [done]() { (void)done->TryWrite(GetLocalCoroutineStackSize()); });
+    if (status != pool::CoPoolSubmitStatus::Accepted)
         return false;
     std::size_t bytes = 0;
-    if (done->Read(bytes) != 0)
+    if (bbt_co_await done->Read(bytes) != 0)
         return false;
     workers->Release();
     std::printf("routed stack: %zu bytes\n", bytes);
@@ -51,7 +56,7 @@ RuntimeOptions Options()
 
 int bbtco_main()
 {
-    return RunJobs() && RunOnLargeStack() ? 0 : 1;
+    return bbt_co_await RunJobs() && bbt_co_await RunOnLargeStack() ? 0 : 1;
 }
 
 BBTCO_MAIN_WITH_OPTIONS(Options())

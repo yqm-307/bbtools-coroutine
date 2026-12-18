@@ -54,6 +54,14 @@ def site_line(source, label):
     return lines[0]
 
 
+def boost_include_args():
+    boost_root = os.environ.get('BOOST_ROOT')
+    if not boost_root:
+        return []
+    inc = Path(boost_root).resolve() / 'include'
+    return ['-isystem', str(inc)] if inc.is_dir() else []
+
+
 class Project:
     def __init__(self, root, fixture):
         self.root = root
@@ -65,9 +73,11 @@ class Project:
         compiler = shutil.which('c++')
         if not compiler:
             raise RuntimeError('c++ must be on PATH for the acceptance CDB')
+        boost_args = boost_include_args()
         self.commands = [dict(directory=str(root), file=str(root / tu),
                               arguments=[str(Path(compiler).absolute()), '-std=c++17',
-                                         '-I', str(root), '-fsyntax-only', str(root / tu)])
+                                         '-I', str(root), '-fsyntax-only', *boost_args,
+                                         str(root / tu)])
                          for tu in self.tus]
         self.write_cdb(self.commands)
 

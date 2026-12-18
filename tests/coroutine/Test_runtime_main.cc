@@ -116,7 +116,7 @@ ProcessResult CheckHost(
 }
 
 using Terminal = bbt::coroutine::RuntimeMain::Terminal;
-} // namespace
+} /* namespace */
 
 BOOST_AUTO_TEST_SUITE(runtime_main)
 
@@ -240,12 +240,22 @@ BOOST_AUTO_TEST_CASE(host_main_done)
      */
     const auto threw = CheckHost("host_main_threw", Terminal::MainThrew, 1, 1, 1, 1);
     BOOST_CHECK_EQUAL(Count(threw.output, "HOST_CALLBACK_SEEN\n"), 1u);
+
+    for (const auto* output : {&result.output, &threw.output}) {
+        BOOST_CHECK_EQUAL(Count(*output, "MAIN_LOCAL_DESTROYED\n"), 1u);
+        BOOST_CHECK_EQUAL(Count(*output, "MAIN_DONE_CALLBACK\n"), 1u);
+        BOOST_CHECK_EQUAL(Count(*output, "MAIN_DONE_CALLBACK_COROUTINE\n"), 1u);
+        BOOST_CHECK(output->find("MAIN_LOCAL_DESTROYED\n") < output->find("MAIN_DONE_CALLBACK\n"));
+        BOOST_CHECK(output->find("MAIN_DONE_CALLBACK\n") < output->find("DONE "));
+    }
 }
 
 BOOST_AUTO_TEST_CASE(host_registration)
 {
     const auto late = CheckHost("host_late_register", Terminal::MainReturned, 37, 1, 1, 1);
     BOOST_CHECK_EQUAL(Count(late.output, "HOST_LATE_REGISTER\n"), 1u);
+    BOOST_CHECK_EQUAL(Count(late.output, "HOST_LATE_CALLBACK_NATIVE\n"), 1u);
+    BOOST_CHECK(late.output.find("HOST_LATE_CALLBACK_NATIVE\n") < late.output.find("HOST_LATE_REGISTER\n"));
     const auto race = CheckHost("host_register_race", Terminal::MainReturned, 37, 1, 1, 1);
     BOOST_CHECK_EQUAL(Count(race.output, "HOST_REGISTERED\n"), 1u);
 

@@ -4,10 +4,25 @@
  */
 #pragma once
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 #include <bbt/coroutine/detail/Stack.hpp>
 
 namespace bbt::coroutine::detail {
+
+/**
+ * @brief 池与桶共用的历史计数；全部由池锁保护。
+ */
+struct StackPoolCounters {
+    uint64_t hit_total{0};
+    uint64_t miss_total{0};
+    uint64_t alloc_failed_total{0};
+    uint64_t rejected_budget_total{0};
+    uint64_t recycle_total{0};
+    uint64_t return_total{0};
+    uint64_t peak_borrowed{0};
+    uint64_t peak_committed_usable_bytes{0};
+};
 
 /**
  * @brief 单个尺寸/属性桶：缓存本规格的空闲栈，并记录本规格的对象计数。
@@ -59,6 +74,7 @@ struct StackBucket {
      * @brief 已预留容量、分配尚未完成的栈数。
      */
     size_t pending{0};
+    StackPoolCounters counters;
 };
 
 } // namespace bbt::coroutine::detail

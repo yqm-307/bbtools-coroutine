@@ -3,9 +3,12 @@
  * @brief runtime 拥有的 native main 薄入口及主任务完成结果。
  */
 #pragma once
-#include <bbt/coroutine/runtime/RuntimeOptions.hpp>
 #include <functional>
 #include <memory>
+#include <type_traits>
+#include <utility>
+#include <bbt/coroutine/object/CoRuntimeOnly.hpp>
+#include <bbt/coroutine/runtime/RuntimeOptions.hpp>
 
 namespace bbt::coroutine {
 
@@ -31,6 +34,15 @@ class HostHookState;
 class HostHookContext {
 public:
     void OnMainTaskDone(std::function<void()> callback) noexcept;
+
+    template <class F, std::enable_if_t<!std::is_same_v<std::decay_t<F>, std::function<void()>>, int> = 0>
+    void OnMainTaskDone(F&& callback) noexcept(std::is_nothrow_constructible_v<std::function<void()>, F&&>)
+    {
+        static_assert(
+            !HasCoDomainRestriction_v<std::decay_t<F>>, "Host completion callbacks cannot carry Co-only types");
+        OnMainTaskDone(std::function<void()>(std::forward<F>(callback)));
+    }
+
     bool MainTaskDone() const noexcept;
 
 private:
@@ -83,14 +95,14 @@ public:
     /**
      * @brief 兼容无 setup_runtime 的旧入口。
      */
-    static Completion
+    bbt_co_native_only static Completion
     Run(int (*main_task)(), int (*native_hook)() = nullptr, const RuntimeOptions& options = {}) noexcept;
 
     /**
      * @brief 执行 setup_runtime 后固定执行 options → Start → hook → submit。
      * setup_runtime 在 native 线程、Start 前执行，可以设置 GlobalConfig 的全部启动字段。
      */
-    static Completion RunWithSetup(
+    bbt_co_native_only static Completion RunWithSetup(
         void (*setup_runtime)(),
         int (*main_task)(),
         int (*native_hook)() = nullptr,
@@ -99,31 +111,32 @@ public:
     /**
      * @brief 提交成功后，在原生 main 线程执行一次提交后 host hook。
      */
-    static Completion RunWithSetupAndHostHook(
+    bbt_co_native_only static Completion RunWithSetupAndHostHook(
         void (*setup_runtime)(), int (*main_task)(), HostHook host_hook, const RuntimeOptions& options = {}) noexcept;
 
     /**
      * @brief 在同一异常边界内只求值一次 RuntimeOptions 工厂。
      */
     template <class OptionsFactory>
-    static Completion RunWithOptions(int (*main_task)(), int (*native_hook)(), OptionsFactory&& make_options) noexcept;
+    bbt_co_native_only static Completion
+    RunWithOptions(int (*main_task)(), int (*native_hook)(), OptionsFactory&& make_options) noexcept;
 
     /**
      * @brief setup_runtime 后在同一异常边界内只求值一次 RuntimeOptions 工厂。
      */
     template <class OptionsFactory>
-    static Completion RunWithSetupAndOptions(
+    bbt_co_native_only static Completion RunWithSetupAndOptions(
         void (*setup_runtime)(), int (*main_task)(), int (*native_hook)(), OptionsFactory&& make_options) noexcept;
 
     /**
      * @brief 提交后 host hook 与 RuntimeOptions 工厂共用同一 runtime 异常边界。
      */
     template <class OptionsFactory>
-    static Completion RunWithSetupHostHookAndOptions(
+    bbt_co_native_only static Completion RunWithSetupHostHookAndOptions(
         void (*setup_runtime)(), int (*main_task)(), HostHook host_hook, OptionsFactory&& make_options) noexcept;
 
 private:
-    static Completion RunWithFactory(
+    bbt_co_native_only static Completion RunWithFactory(
         void (*setup_runtime)(),
         int (*main_task)(),
         int (*pre_submit_native_callback)(),

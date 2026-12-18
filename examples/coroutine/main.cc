@@ -13,11 +13,11 @@ int bbtco_main()
             (void)done->TryWrite(42);
         };
         bbtco_yield;
-        bbtco_sleep(10);
+        bbt_co_await bbtco_sleep(10);
     };
 
     int value = 0;
-    if (done->Read(value) != 0)
+    if (bbt_co_await done->Read(value) != 0)
         return 1;
     std::printf("worker result: %d\n", value);
     return 0;

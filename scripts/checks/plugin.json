@@ -1,15 +1,22 @@
 {
   "package": "bbtco",
   "api": 1,
-  "version": "1.0",
-  "contract": "bbt.may_suspend.v1",
-  "sha256": "d79971a247f35cc30f5a906cbb6166f6562ec7a44ea04e20595ba66b05e5301a",
+  "version": "2.0",
+  "contract": "bbt.coroutine.v2",
+  "sha256": "74d490096438ad21df176d96ab765d778fb31230ab4f87691f947d2a7fd85911",
   "headers": {
-    "bbt/coroutine/coroutine.hpp": "1b95e37601ae4df1d75951318cc76ad0622c2f0cbb0f48128d7af64ff317184c",
-    "bbt/coroutine/sync/Chan.hpp": "5c1b44299f0389f3c158ec39d06cf7cafb5b8f913e98c826b866a27121774966",
-    "bbt/coroutine/syntax/__TAsync.hpp": "3f3e1640174dfc77f3052f85ff74d6f2d7e3bfeb704e5b50101cd196bbf5f8e1",
-    "bbt/coroutine/syntax/Async.hpp": "82d74e6f8227a2365e5a94b7435e2365d4b3df89e9927e8fba3fbdce1090d6ad",
+    "bbt/coroutine/coroutine.hpp": "6826ac7f80f0abc1a513c2b9d3a3ad34faab302b3168a1e1ee37e4900d3a49aa",
+    "bbt/coroutine/sync/Chan.hpp": "4b0674683bbccc2bbd5c3c4a9d2d4d81bc549ae1accbe1d6778e9c57ba8c62c2",
+    "bbt/coroutine/syntax/__TAsync.hpp": "2249b4d98ba4b4d403357c01bf265a95099fc53a4f98c6abb0b0b68e3aae3661",
+    "bbt/coroutine/syntax/Async.hpp": "86c7dbec1b7ad0e188d755dcef0d789d8b1404896d03a49006f246cd74b7dcc5",
     "bbt/coroutine/syntax/SyntaxMacro.hpp": "52109d3ea8e72c026931431cb2b11710f50c9ea4e4f0c38f7d90ddce6212cdf0",
-    "bbt/coroutine/syntax/RuntimeMacros.hpp": "819eb37d4cb12d97b9daa1da0a1fef7125398e8f9c09f549fb918d6f6038fb12"
+    "bbt/coroutine/syntax/RuntimeMacros.hpp": "819eb37d4cb12d97b9daa1da0a1fef7125398e8f9c09f549fb918d6f6038fb12",
+    "bbt/coroutine/object/CoRuntimeOnly.hpp": "8b4aabc1a3da4be0764ccbb7ee48d450f6ade4229d388c9755fd068ba4803448",
+    "bbt/coroutine/detail/Scheduler.hpp": "123988c26feb147870bb22a51c1c922c459fac7f953a5ebfe9b23a3f019aa562",
+    "bbt/coroutine/syntax/_CoHelper.hpp": "cd206eaefed25e720efd5f969142c2c211b1ee3b2e26bf92960ce7f5b3864686",
+    "bbt/coroutine/syntax/_EventHelper.hpp": "c0c504767009206847f048a5657b71601a74ab1830772d4869c515ad8ff398e2",
+    "bbt/coroutine/pool/CoPool.hpp": "d9839ac996e371c6f37777bca83b02e88fc42ed12f9a4eafa088912349deb78c",
+    "bbt/coroutine/runtime/RuntimeMain.hpp": "3e42c7dcd9cc515686646a5c6f9d97e90ee0ead98b6155613439f5285e1c7d20",
+    "bbt/coroutine/sync/CoWaiter.hpp": "addbe74269b5bb0ff5d3237746e3d28ba8e115570c651dfed32a8a8586b857ec"
   }
 }

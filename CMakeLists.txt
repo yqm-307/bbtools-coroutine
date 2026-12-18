@@ -38,6 +38,8 @@ option(NEED_VALGRIND
 
 option(BBT_COROUTINE_STACK_DIAGNOSTICS
     "可选协程栈采样诊断（GCC -finstrument-functions，仅 Linux x86_64 + GNU，默认OFF）" OFF)
+option(BBT_COROUTINE_ENABLE_DIAGNOSTICS "Enable on-demand coroutine diagnostics" OFF)
+option(BBT_COROUTINE_ENABLE_SAFETY_CHECK "启用严格协程静态安全检查门禁" OFF)
 
 message(
     "RELEASE: "         ${BUILD_TYPE_UPPER}
@@ -135,14 +137,17 @@ include_directories(
 file(GLOB_RECURSE SRCS 
     ${PROJECT_SOURCE_DIR}/bbt/*.cc
 )
+list(FILTER SRCS EXCLUDE REGEX ".*/bbt/coroutine/diagnostic/.*\\.cc$")
 
 # 诊断 TU 需要专属 -fno-instrument-functions（hook 自插桩会递归爆栈），
 # 只在 BBT_COROUTINE_STACK_DIAGNOSTICS=ON 时经 target_sources 单独接入；
 # GLOB 中始终排除，保证 OFF 构建产物没有任何 hook/诊断符号。
 list(REMOVE_ITEM SRCS
-    ${PROJECT_SOURCE_DIR}/bbt/coroutine/detail/debug/StackBudgetDiagnostics.cc)
+    ${PROJECT_SOURCE_DIR}/bbt/coroutine/detail/debug/StackBudgetDiagnostics.cc
+    ${PROJECT_SOURCE_DIR}/bbt/coroutine/stats/RuntimeStats.cc)
 
 add_library(bbt_coroutine SHARED ${SRCS})
+target_sources(bbt_coroutine PRIVATE bbt/coroutine/stats/RuntimeStats.cc)
 target_link_libraries(bbt_coroutine
     Boost::context
     Threads::Threads
@@ -153,6 +158,11 @@ target_link_libraries(bbt_coroutine
 target_compile_features(bbt_coroutine
     PUBLIC cxx_std_17
 )
+
+if (BBT_COROUTINE_ENABLE_DIAGNOSTICS)
+    target_compile_definitions(bbt_coroutine PUBLIC BBT_COROUTINE_ENABLE_DIAGNOSTICS)
+    target_sources(bbt_coroutine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/bbt/coroutine/diagnostic/Diagnostics.cc)
+endif()
 
 if (BBT_COROUTINE_STACK_DIAGNOSTICS)
     target_sources(bbt_coroutine PRIVATE
@@ -187,6 +197,10 @@ endif()
 
 if (NEED_EXAMPLE)
     add_subdirectory_with_build_type(examples "Debug")
+endif()
+
+if (BBT_COROUTINE_ENABLE_SAFETY_CHECK)
+    include(cmake/CoSafetyCheck.cmake)
 endif()
 
 if (NEED_DEBUG)

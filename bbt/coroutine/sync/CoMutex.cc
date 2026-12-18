@@ -6,27 +6,47 @@
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/detail/Profiler.hpp>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
+#include <bbt/coroutine/diagnostic/detail/SyncWaitDiagnostics.hpp>
+#include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
 namespace bbt::coroutine::sync {
 
 namespace {
 
-// 从调用处传入，让 worker 的临时强引用覆盖可能挂起的完整表达式。
+using Counter = detail::BaseStatsCounter;
+using detail::RecordBaseStat;
+
+/**
+ * 从调用处传入，让 worker 的临时强引用覆盖可能挂起的完整表达式。
+ */
 detail::Coroutine::Ptr CurrentCoroutine(const detail::Processer::SPtr& processer)
 {
     return processer ? processer->GetCurrentCoroutine() : nullptr;
 }
 
-} // namespace
+// clang-format off
+}
+// clang-format on
 
 CoMutex::SPtr CoMutex::Create()
 {
     return std::make_shared<CoMutex>(PrivateTag{});
 }
 
-CoMutex::CoMutex(PrivateTag) {}
+CoMutex::CoMutex(PrivateTag)
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    : m_diag_flag(0)
+#endif
+{
+}
 
-CoMutex::~CoMutex() {}
+CoMutex::~CoMutex()
+{
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    if (m_diag_resource_gen != 0)
+        diagnostics::detail::RecordResourceDestroyed(reinterpret_cast<std::uintptr_t>(this), m_diag_resource_gen);
+#endif
+}
 
 void CoMutex::Lock()
 {
@@ -39,6 +59,18 @@ void CoMutex::Lock()
     AssertWithInfo(g_bbt_tls_helper->EnableUseCo(), "must use in coroutine!");
     AssertWithInfo(m_locked_co != CurrentCoroutine(g_bbt_tls_processer), "comutex deadlock!");
 
+    if (bbt_likely(m_status != CoMutexStatus::COMUTEX_LOCKED)) {
+        RecordBaseStat(Counter::MutexFastAcquired);
+        _OnLocked();
+        _SysUnLock();
+        return;
+    }
+
+    RecordBaseStat(Counter::MutexContended);
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    diagnostics::detail::ScopedLockWait logical_wait;
+    _RecordContention(logical_wait);
+#endif
     while (m_status == CoMutexStatus::COMUTEX_LOCKED) {
 #if defined(BBT_COROUTINE_PROFILE)
         detail::Profiler::GetInstance()->OnEvent_CoMutexLockYield();
@@ -82,6 +114,7 @@ void CoMutex::UnLock()
     _SysLock();
 
     _OnUnLocked();
+    RecordBaseStat(Counter::MutexUnlocked);
 
     _SysUnLock();
 }
@@ -93,10 +126,14 @@ int CoMutex::TryLock()
     _SysLock();
     AssertWithInfo(m_locked_co != CurrentCoroutine(g_bbt_tls_processer), "comutex deadlock!");
 
-    if (m_status == CoMutexStatus::COMUTEX_FREE)
+    if (m_status == CoMutexStatus::COMUTEX_FREE) {
         _OnLocked();
-    else
+        RecordBaseStat(Counter::MutexFastAcquired);
+    } else {
+        RecordBaseStat(Counter::MutexContended);
+        RecordBaseStat(Counter::MutexFailed);
         ret = -1;
+    }
 
     _SysUnLock();
     return ret;
@@ -104,6 +141,9 @@ int CoMutex::TryLock()
 
 int CoMutex::TryLock(int ms)
 {
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    diagnostics::detail::ScopedLockWait logical_wait;
+#endif
 
     /**
      * 等待失败时锁仍在手，由下面唯一出口释放，不重入已释放的锁。
@@ -113,6 +153,10 @@ int CoMutex::TryLock(int ms)
     AssertWithInfo(m_locked_co != CurrentCoroutine(g_bbt_tls_processer), "comutex deadlock!");
 
     if (m_status == CoMutexStatus::COMUTEX_LOCKED) {
+        RecordBaseStat(Counter::MutexContended);
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+        _RecordContention(logical_wait);
+#endif
         ret = _WaitUnLockUnitlTimeout(ms, [this]() {
             _SysUnLock();
             return true;
@@ -128,6 +172,8 @@ int CoMutex::TryLock(int ms)
         }
 
         _SysLock();
+    } else {
+        RecordBaseStat(Counter::MutexFastAcquired);
     }
 
     if (ret != 0) {
@@ -136,6 +182,7 @@ int CoMutex::TryLock(int ms)
     }
 
     if (m_status != CoMutexStatus::COMUTEX_FREE) {
+        RecordBaseStat(Counter::MutexFailed);
         _SysUnLock();
         return -1;
     }
@@ -167,11 +214,14 @@ int CoMutex::_WaitUnLockImpl(detail::Coroutine::Ptr coroutine, int timeout, cons
      */
     bool cb_ran = false;
     std::shared_ptr<detail::CoPollEvent> event;
+    detail::ScopedBaseStatsGauge active(Counter::MutexActive);
     try {
         event = timeout >= 0 ? coroutine->RegistCustom(detail::POLL_EVENT_CUSTOM_COMUTEX, timeout)
                              : coroutine->RegistCustom(detail::POLL_EVENT_CUSTOM_COMUTEX);
-        if (event == nullptr)
+        if (event == nullptr) {
+            RecordBaseStat(Counter::MutexFailed);
             return -1;
+        }
 
         /**
          * 定时器建立失败会以负期限回传，等待无唤醒源；此时 await 登记已
@@ -179,13 +229,35 @@ int CoMutex::_WaitUnLockImpl(detail::Coroutine::Ptr coroutine, int timeout, cons
          */
         if (timeout >= 0 && event->GetTimeout() < 0) {
             coroutine->_SetAwaitEvent(nullptr);
+            RecordBaseStat(Counter::MutexFailed);
             return -1;
         }
 
         m_wait_event_queue.push(event);
-        return coroutine->YieldWithCallback([coroutine, cb, &cb_ran]() {
+        active.Activate();
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+        diagnostics::detail::ScopedSyncWait diag_wait{diagnostics::detail::SyncWaitEnd::Wake};
+#endif
+        const int result = coroutine->YieldWithCallback([&, coroutine]() {
             if (!coroutine->_RegistAwaitEvent())
                 return false;
+
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+            if (bbt_unlikely(diagnostics::detail::ActiveGeneration() != 0)) {
+                if (m_diag_resource_gen == 0)
+                    m_diag_resource_gen = diagnostics::detail::NextResourceGen();
+                diag_wait.BeginWithTimeoutMs(
+                    diagnostics::WaitResourceKind::CoMutex,
+                    this,
+                    m_diag_resource_gen,
+                    m_diag_holder_co != 0 ? diagnostics::HolderKind::UniqueCoroutine : diagnostics::HolderKind::Unknown,
+                    m_diag_holder_co,
+                    0,
+                    timeout,
+                    true);
+            }
+
+#endif
 
             /**
              * cb 一旦执行即已解锁 m_mutex（其语义就是挂起前放锁），
@@ -194,6 +266,11 @@ int CoMutex::_WaitUnLockImpl(detail::Coroutine::Ptr coroutine, int timeout, cons
             cb_ran = true;
             return cb();
         });
+        if (result != 0)
+            RecordBaseStat(Counter::MutexFailed);
+        else if (coroutine->GetLastResumeEvent() & detail::POLL_EVENT_CANCELLED)
+            RecordBaseStat(Counter::MutexCancelled);
+        return result;
     } catch (...) {
         if (!cb_ran) {
             coroutine->_SetAwaitEvent(nullptr);
@@ -201,6 +278,7 @@ int CoMutex::_WaitUnLockImpl(detail::Coroutine::Ptr coroutine, int timeout, cons
                 m_wait_event_queue.back().reset();
             _SysUnLock();
         }
+        RecordBaseStat(Counter::MutexFailed);
         throw;
     }
 }
@@ -213,8 +291,10 @@ int CoMutex::_WaitUnLockUnitlTimeout(int timeout, const detail::CoroutineOnYield
     /**
      * 负期限没有可建立的定时器，入队等待将永久悬挂；按无效期限立即失败。
      */
-    if (timeout < 0)
+    if (timeout < 0) {
+        RecordBaseStat(Counter::MutexFailed);
         return -1;
+    }
 
     int ret = _WaitUnLockImpl(coroutine, timeout, cb);
 
@@ -224,8 +304,15 @@ int CoMutex::_WaitUnLockUnitlTimeout(int timeout, const detail::CoroutineOnYield
      * 兼容映射：协程级取消现以独立取消位唤醒（原借用超时位），
      * 本处把取消仍按超时上报 1，保持 TryLock(ms) 既有可观察行为不变。
      */
-    if (ret == 0 && coroutine->GetLastResumeEvent() & (detail::POLL_EVENT_TIMEOUT | detail::POLL_EVENT_CANCELLED))
-        return 1;
+    if (ret == 0) {
+        const auto event = coroutine->GetLastResumeEvent();
+        if (event & detail::POLL_EVENT_CANCELLED)
+            return 1;
+        if (event & detail::POLL_EVENT_TIMEOUT) {
+            RecordBaseStat(Counter::MutexTimedOut);
+            return 1;
+        }
+    }
 
     return ret;
 }
@@ -247,8 +334,10 @@ void CoMutex::_NotifyOne()
         /**
          * 空槽和已结束的等待不占唤醒名额；两种等待按同一入队顺序竞争。
          */
-        if (waiter && waiter->TriggerCustom() == 0)
+        if (waiter && waiter->TriggerCustom() == 0) {
+            RecordBaseStat(Counter::MutexWake);
             break;
+        }
     }
 }
 
@@ -257,13 +346,60 @@ void CoMutex::_OnLocked()
     Assert(m_status == CoMutexStatus::COMUTEX_FREE);
     m_locked_co = CurrentCoroutine(g_bbt_tls_processer);
     m_status = CoMutexStatus::COMUTEX_LOCKED;
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    m_diag_holder_co = m_locked_co ? m_locked_co->GetId() : 0;
+    if (bbt_unlikely(m_diag_resource_gen != 0) && bbt_unlikely(diagnostics::detail::ActiveGeneration() != 0))
+        _PublishDiagHolder();
+#endif
+    RecordBaseStat(Counter::MutexAcquired);
 }
 
 void CoMutex::_OnUnLocked()
 {
     m_status = CoMutexStatus::COMUTEX_FREE;
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    m_diag_holder_co = 0;
+    if (bbt_unlikely(m_diag_resource_gen != 0) && bbt_unlikely(diagnostics::detail::ActiveGeneration() != 0))
+        _PublishDiagHolder();
+#endif
     _NotifyOne();
     m_locked_co = nullptr;
 }
 
-} // namespace bbt::coroutine::sync
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+void CoMutex::_RecordContention(diagnostics::detail::ScopedLockWait& wait) noexcept
+{
+    const auto expected_gen = diagnostics::detail::ActiveGeneration();
+    if (bbt_likely(expected_gen == 0))
+        return;
+    if (m_diag_resource_gen == 0)
+        m_diag_resource_gen = diagnostics::detail::NextResourceGen();
+    constexpr auto kind = diagnostics::WaitResourceKind::CoMutex;
+    const auto resource_id = reinterpret_cast<std::uintptr_t>(this);
+    const auto start_ns =
+        diagnostics::detail::RecordLockContended(expected_gen, kind, resource_id, m_diag_resource_gen);
+    if (start_ns != 0) {
+        wait.Start(expected_gen, kind, resource_id, m_diag_resource_gen, start_ns);
+        _PublishDiagHolder();
+    }
+}
+
+void CoMutex::_PublishDiagHolder() noexcept
+{
+    using diagnostics::HolderKind;
+    const auto kind = m_status == CoMutexStatus::COMUTEX_FREE
+                          ? HolderKind::None
+                          : (m_diag_holder_co != 0 ? HolderKind::UniqueCoroutine : HolderKind::Unknown);
+    diagnostics::detail::RecordLockHolder(
+        diagnostics::WaitResourceKind::CoMutex,
+        reinterpret_cast<std::uintptr_t>(this),
+        m_diag_resource_gen,
+        kind,
+        m_diag_holder_co,
+        0);
+}
+#endif
+
+// clang-format off
+}
+// clang-format on

@@ -6,8 +6,26 @@
 #include <bbt/coroutine/detail/GlobalConfig.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>
 #include <bbt/coroutine/detail/Profiler.hpp>
+#include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
 namespace bbt::coroutine::detail {
+namespace {
+
+std::atomic<const StackPool*> g_stats_stack_pool{nullptr};
+
+template <class Snapshot> void CopyCounters(Snapshot& stats, const StackPoolCounters& counters) noexcept
+{
+    stats.hit_total = counters.hit_total;
+    stats.miss_total = counters.miss_total;
+    stats.alloc_failed_total = counters.alloc_failed_total;
+    stats.rejected_budget_total = counters.rejected_budget_total;
+    stats.recycle_total = counters.recycle_total;
+    stats.return_total = counters.return_total;
+    stats.peak_borrowed = counters.peak_borrowed;
+    stats.peak_committed_usable_bytes = counters.peak_committed_usable_bytes;
+}
+
+} // namespace
 
 #ifdef BBT_COROUTINE_STACK_TESTING
 std::atomic_bool StackPool::s_test_fail_push{false};
@@ -24,9 +42,52 @@ StackPool::UPtr& StackPool::GetInstance()
     /**
      * 进程寿命：运行期对象，不在静态退出期析构
      */
-    static UPtr* _holder = new UPtr{new StackPool()};
+    static UPtr* _holder = [] {
+        auto* holder = new UPtr(new StackPool());
+        g_stats_stack_pool.store(holder->get(), std::memory_order_release);
+        return holder;
+    }();
 
     return *_holder;
+}
+
+const StackPool* StackPool::TryGetInstance() noexcept
+{
+    return g_stats_stack_pool.load(std::memory_order_acquire);
+}
+
+StackPoolStats StackPool::GetStats() const noexcept
+{
+    StackPoolStats stats;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    StampBaseStats(stats);
+    stats.live = m_live_count;
+    stats.borrowed = m_borrowed_count;
+    stats.idle = m_live_count - m_borrowed_count;
+    stats.pending = m_pending_count;
+    stats.committed_usable_bytes = m_committedBytes;
+    stats.pending_usable_bytes = m_pendingBytes;
+    CopyCounters(stats, m_counters);
+    try {
+        stats.buckets.reserve(m_buckets.size());
+        for (const auto& [key, bucket] : m_buckets) {
+            StackBucketStats entry;
+            entry.usable_bytes = key.first;
+            entry.protect = key.second;
+            entry.live = bucket->live;
+            entry.borrowed = bucket->borrowed;
+            entry.idle = bucket->idle;
+            entry.pending = bucket->pending;
+            entry.committed_usable_bytes = bucket->live * key.first;
+            entry.pending_usable_bytes = bucket->pending * key.first;
+            CopyCounters(entry, bucket->counters);
+            stats.buckets.push_back(entry);
+        }
+    } catch (...) {
+        stats.buckets.clear();
+        stats.details_complete = false;
+    }
+    return stats;
 }
 
 StackPool::StackPool()
@@ -67,6 +128,24 @@ void StackPool::_EraseBucketIfEmptyLocked(const BucketKey& key, StackBucket* buc
         m_buckets.erase(key);
 }
 
+void StackPool::_RecordBudgetRejectionLocked(const BucketKey& key) noexcept
+{
+    ++m_counters.rejected_budget_total;
+    const auto it = m_buckets.find(key);
+    if (it != m_buckets.end())
+        ++it->second->counters.rejected_budget_total;
+}
+
+void StackPool::_UpdatePeaksLocked(StackBucket& bucket, size_t usable_bytes) noexcept
+{
+    bucket.counters.peak_borrowed = std::max<uint64_t>(bucket.counters.peak_borrowed, bucket.borrowed);
+    bucket.counters.peak_committed_usable_bytes =
+        std::max<uint64_t>(bucket.counters.peak_committed_usable_bytes, bucket.live * usable_bytes);
+    m_counters.peak_borrowed = std::max<uint64_t>(m_counters.peak_borrowed, m_borrowed_count);
+    m_counters.peak_committed_usable_bytes =
+        std::max<uint64_t>(m_counters.peak_committed_usable_bytes, m_committedBytes);
+}
+
 StackPool::ItemType* StackPool::_TakeIdleLocked()
 {
     for (auto it = m_buckets.begin(); it != m_buckets.end(); ++it) {
@@ -88,6 +167,8 @@ StackPool::ItemType* StackPool::_TakeIdleLocked()
         bucket->live--;
         m_live_count--;
         m_committedBytes -= item->UseableSize();
+        ++bucket->counters.recycle_total;
+        ++m_counters.recycle_total;
 
         /**
          * 先拷贝键：erase 会使 it->first 失效
@@ -130,6 +211,8 @@ void StackPool::Release(ItemType* item)
 
         bool cached = false;
         if (bucket != nullptr && bucket->borrowed > 0) {
+            ++bucket->counters.return_total;
+            ++m_counters.return_total;
 #ifdef BBT_COROUTINE_STACK_TESTING
 
             /**
@@ -163,6 +246,8 @@ void StackPool::Release(ItemType* item)
             bucket->live--;
             m_live_count--;
             m_committedBytes -= item->UseableSize();
+            ++bucket->counters.recycle_total;
+            ++m_counters.recycle_total;
             to_destroy = item;
         }
 

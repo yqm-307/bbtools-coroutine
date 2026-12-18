@@ -161,7 +161,7 @@ int main() {
             with patch.dict(sys.modules, {spec.name: module}):
                 spec.loader.exec_module(module)
         exported = {}
-        ctx = SimpleNamespace(root=self.root, sources={}, state={}, exports_requested=True,
+        ctx = SimpleNamespace(root=self.root, sources={}, state={}, checks=frozenset(), exports_requested=True,
                               publish_context=exported.__setitem__)
         graph = ctx.state['graph'] = module.Graph(ctx)
         graph.entries.add('entry')

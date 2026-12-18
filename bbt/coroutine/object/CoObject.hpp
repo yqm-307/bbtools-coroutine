@@ -14,7 +14,7 @@
 namespace bbt::coroutine {
 
 /**
- * @brief 分配对象身份（id/kind/name）。
+ * @brief 仅分配对象身份（id/kind/name），不向任何 Manager 登记。
  *
  * runtime 未初始化时抛 `std::logic_error`；id 进程内严格递增、不复用，
  * 溢出抛 `std::overflow_error`。
@@ -30,7 +30,8 @@ CoObjectInfo CreateObjectInfo(std::string kind, std::string name);
 class CoObject : public ICoObject, public MemberBase<CoObjectId, CoObject> {
 public:
     /**
-     * @brief 分配新身份并登记到默认 Manager；runtime 未初始化时抛 `std::logic_error`。
+     * @brief 通过 `CreateObjectInfo` 分配新身份，不向默认 Manager 登记。
+     * @throw std::logic_error runtime 未初始化。
      */
     explicit CoObject(std::string kind, std::string name);
 
@@ -74,8 +75,6 @@ auto MakeCoObject(std::string kind, std::string name, Creator&& creator) -> decl
     using Owner = decltype(std::forward<Creator>(creator)());
     using Object = std::remove_reference_t<decltype(*std::declval<Owner&>())>;
     static_assert(std::is_base_of_v<T, Object>, "MakeCoObject: creator return type must match T");
-    if constexpr (std::is_base_of_v<CoRuntimeOnly, Object>)
-        RequireCoroutineContext();
     return GetCoObjectManager()->Create(std::move(kind), std::move(name), std::forward<Creator>(creator));
 }
 

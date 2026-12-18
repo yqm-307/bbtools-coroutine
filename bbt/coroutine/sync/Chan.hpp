@@ -9,6 +9,7 @@
 #include <boost/noncopyable.hpp>
 #include <bbt/coroutine/detail/Define.hpp>
 #include <bbt/coroutine/detail/Coroutine.hpp>
+#include <bbt/coroutine/stats/RuntimeStats.hpp>
 #include <bbt/coroutine/sync/interface/IChan.hpp>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 
@@ -122,6 +123,11 @@ public:
      */
     size_t capacity() const { return Max; }
 
+    /**
+     * @brief 读取通道的缓冲、排队者和收发统计；本地失败计数包含取消。
+     */
+    ChanInstanceStats Stats() const noexcept;
+
 private:
     friend class CoSelect;
     using Core = ChannelCore<TItem, Max>;
@@ -148,6 +154,21 @@ public:
     int ReadAll(std::vector<ItemType>& items) override;
     void Close() override;
     bool IsClosed() override;
+
+    /**
+     * @brief 零缓冲通道不储存元素，始终返回 0。
+     */
+    size_t size() const noexcept { return 0; }
+
+    /**
+     * @brief 零缓冲通道的容量为 0。
+     */
+    size_t capacity() const noexcept { return 0; }
+
+    /**
+     * @brief 读取通道的排队者和收发统计；本地失败计数包含取消。
+     */
+    ChanInstanceStats Stats() const noexcept;
 
 private:
     friend class CoSelect;

@@ -43,6 +43,7 @@ std::atomic_bool g_release_callback{false};
 std::atomic_bool g_hook_local_destroyed{false};
 std::atomic_bool g_host_failed{false};
 std::atomic_bool g_callback_registered{false};
+std::atomic_bool g_main_local_destroyed{false};
 std::atomic_bool g_host_threw{false};
 std::atomic_bool g_host_registered{false};
 std::atomic<int> g_arrivals{0};
@@ -59,7 +60,6 @@ struct HostProbe {
      * 回调内重入登记的执行次数
      */
     std::atomic<int> reentered{0};
-    std::atomic<int> inline_native{0};
     std::atomic_bool in_flight{false};
     std::atomic_bool done{false};
     std::atomic_bool in_flight_at_hook_exit{false};
@@ -88,6 +88,15 @@ void Require(bool condition)
         std::_Exit(90);
     }
 }
+
+struct MainLocal : CoRuntimeOnly {
+    ~MainLocal()
+    {
+        Require(bbt::coroutine::IsInCoroutineContext());
+        std::puts("MAIN_LOCAL_DESTROYED");
+        g_main_local_destroyed.store(true);
+    }
+};
 
 void WaitFlag(const std::atomic_bool& flag)
 {
@@ -199,7 +208,7 @@ int RunHostMain()
     } else if (Mode("host_main_done") || Mode("host_main_threw")) {
         Require(g_close_requested.load() && probe && probe->calls.load() == 1);
     } else if (Mode("host_late_register")) {
-        Require(probe && probe->calls.load() == 1 && probe->inline_native.load() == 1);
+        Require(probe && probe->calls.load() == 1);
     } else if (Mode("host_register_race")) {
         Require(probe && probe->calls.load() == 1);
     } else if (Mode("host_replace")) {
@@ -234,7 +243,7 @@ int RunHostMain()
     }
 }
 
-} // namespace
+} /* namespace */
 
 /**
  * 仅测试可执行导出 interpose，不向产品库添加故障开关。
@@ -386,9 +395,14 @@ int bbtco_main_host_hook(HostHookContext& ctx)
         auto probe = std::make_shared<HostProbe>();
         g_host_probe = probe;
         ctx.OnMainTaskDone([probe] {
+            Require(g_main_local_destroyed.load());
+            Require(bbt::coroutine::IsInCoroutineContext());
+            std::puts("MAIN_DONE_CALLBACK");
+            std::puts("MAIN_DONE_CALLBACK_COROUTINE");
             probe->calls.fetch_add(1, std::memory_order_acq_rel);
             g_close_requested.store(true, std::memory_order_release);
         });
+        g_callback_registered.store(true, std::memory_order_release);
         WaitFlag(g_close_requested);
         Require(probe->calls.load() == 1);
         std::puts("HOST_CALLBACK_SEEN");
@@ -399,8 +413,11 @@ int bbtco_main_host_hook(HostHookContext& ctx)
         g_host_probe = probe;
         while (!ctx.MainTaskDone())
             std::this_thread::yield();
-        probe->inline_native.store(std::this_thread::get_id() == g_native_thread ? 1 : 0, std::memory_order_release);
-        ctx.OnMainTaskDone([probe] { probe->calls.fetch_add(1, std::memory_order_acq_rel); });
+        ctx.OnMainTaskDone([probe] {
+            Require(!bbt::coroutine::IsInCoroutineContext() && std::this_thread::get_id() == g_native_thread);
+            std::puts("HOST_LATE_CALLBACK_NATIVE");
+            probe->calls.fetch_add(1, std::memory_order_acq_rel);
+        });
 
         /**
          * 已完成时立即在登记线程回调：本语句之后即可观察到唯一一次。
@@ -570,6 +587,11 @@ int bbtco_main()
         const auto expected = detail::Stack::NormalizeSize(64 * 1024 + 1);
         Require(GetLocalCoroutineStackSize() == expected && g_scheduler->GetProcesserNum() == 1);
         Require(g_bbt_coroutine_config->m_cfg_stack_protect == !Mode("unprotected"));
+    }
+    if (Mode("host_main_done") || Mode("host_main_threw")) {
+        MainLocal local;
+        WaitFlag(g_callback_registered);
+        return RunHostMain();
     }
     if (HostMode()) {
         return RunHostMain();

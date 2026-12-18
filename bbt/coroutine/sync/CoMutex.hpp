@@ -3,10 +3,17 @@
  * @brief 协程互斥锁：抢不到锁的协程挂起，不占住 worker 线程。
  */
 #pragma once
+#include <cstdint>
 #include <bbt/coroutine/detail/Define.hpp>
 #include <bbt/coroutine/detail/Coroutine.hpp>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 #include <bbt/coroutine/sync/interface/ICoLock.hpp>
+
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+namespace bbt::coroutine::diagnostics::detail {
+class ScopedLockWait;
+}
+#endif
 
 namespace bbt::coroutine::sync {
 
@@ -80,6 +87,11 @@ protected:
     void _OnUnLocked();
 
 private:
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    void _RecordContention(diagnostics::detail::ScopedLockWait& wait) noexcept;
+    void _PublishDiagHolder() noexcept;
+#endif
+
     /**
      * 无限和定时等待共用 FIFO；装配失败留空槽，由 _NotifyOne 跳过。
      */
@@ -91,6 +103,15 @@ private:
     detail::Coroutine::Ptr m_locked_co{nullptr};
     std::mutex m_mutex;
     volatile CoMutexStatus m_status{CoMutexStatus::COMUTEX_FREE};
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+
+    /* 由 m_mutex 保护；资源代次在首次采样争用时分配。 */
+    std::uint64_t m_diag_resource_gen{0};
+    std::uint64_t m_diag_holder_co{0};
+    std::uint8_t m_diag_flag : 1;
+#endif
 };
 
-} // namespace bbt::coroutine::sync
+// clang-format off
+}
+// clang-format on

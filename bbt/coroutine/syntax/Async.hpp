@@ -13,6 +13,7 @@
 #include <utility>
 
 #include <bbt/coroutine/detail/Scheduler.hpp>
+#include <bbt/coroutine/object/CoRuntimeOnly.hpp>
 
 /**
  * @brief 标记可能挂起的函数：`bbt_co_async int Fetch()`。
@@ -34,12 +35,16 @@
 
 namespace bbt::coroutine::detail {
 
+struct UnrestrictedAsyncOperation {};
+
 /**
  * @brief 延迟执行一个 async 操作。
  *
  * 操作体是 move-only 的类型擦除对象，须由 `Run()` 或 `bbt_co_fire` 消费。
+ * 绑定的类型带有 Co-only 限制时，只能在当前受管协程中消费。
  */
-template <class T> class [[nodiscard]] AsyncOperation {
+template <class T, bool CrossDomainSafe = true>
+class [[nodiscard]] AsyncOperation : std::conditional_t<CrossDomainSafe, UnrestrictedAsyncOperation, CoRuntimeOnly> {
     static_assert(!std::is_rvalue_reference_v<T>, "async supports values and lvalue references, not rvalue references");
 
     struct Body {
@@ -63,6 +68,9 @@ public:
     explicit AsyncOperation(F&& body)
         : m_body(std::make_unique<BodyImpl<std::decay_t<F>>>(std::forward<F>(body)))
     {
+        static_assert(
+            !CrossDomainSafe || IsCrossDomainSafe_v<std::decay_t<F>, T>,
+            "cross-domain AsyncOperation cannot wrap a CoRuntimeOnly callable or result");
     }
 
     AsyncOperation(const AsyncOperation&) = delete;
@@ -90,16 +98,19 @@ template <
         !std::is_rvalue_reference_v<Result> && std::is_constructible_v<std::decay_t<F>, F&&>
         && (std::is_constructible_v<std::decay_t<Args>, Args&&> && ...)
         && std::is_move_constructible_v<std::decay_t<F>> && (std::is_move_constructible_v<std::decay_t<Args>> && ...)>>
-AsyncOperation<Result> BindAsyncOperation(F&& callable, Args&&... args);
+AsyncOperation<Result, IsCrossDomainSafe_v<std::decay_t<F>, std::decay_t<Args>..., Result>>
+BindAsyncOperation(F&& callable, Args&&... args);
 
 /**
  * @brief 提交 async 操作到 detached 协程，不等待最终结果。
  */
 class FireHelper {
 public:
-    template <class T> void operator->*(AsyncOperation<T>&& operation) const
+    template <class T, bool CrossDomainSafe> void operator->*(AsyncOperation<T, CrossDomainSafe>&& operation) const
     {
-        auto shared_operation = std::make_shared<AsyncOperation<T>>(std::move(operation));
+        static_assert(
+            CrossDomainSafe, "bbt_co_fire cannot submit a Co-only operation; use Run() in the current coroutine");
+        auto shared_operation = std::make_shared<AsyncOperation<T, CrossDomainSafe>>(std::move(operation));
         if (!g_scheduler || !g_scheduler->IsInitialized()) {
             throw std::runtime_error("bbt_co_fire requires an initialized scheduler");
         }

@@ -12,12 +12,15 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <type_traits>
+#include <utility>
 #include <vector>
 #include <bbt/core/clock/Clock.hpp>
 #include <bbt/core/thread/Lock.hpp>
 #include <bbt/coroutine/utils/lockfree/blockingconcurrentqueue.h>
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/detail/Coroutine.hpp>
+#include <bbt/coroutine/object/CoRuntimeOnly.hpp>
 
 namespace bbt::coroutine::detail {
 
@@ -74,6 +77,18 @@ struct ProcesserScalingBounds;
  */
 class Scheduler {
 private:
+    template <class F>
+    using EnableTaskCallback = std::enable_if_t<
+        !std::is_same_v<std::decay_t<F>, CoroutineCallback>
+            && (std::is_convertible_v<F&&, CoroutineCallback> || HasCoDomainRestriction_v<std::decay_t<F>>),
+        int>;
+
+    template <class F> static CoroutineCallback _CheckedTaskCallback(F&& handle)
+    {
+        static_assert(!HasCoDomainRestriction_v<std::decay_t<F>>, "Coroutine tasks cannot carry Co-only types");
+        return std::forward<F>(handle);
+    }
+
     /**
      * 扩容批次启动门：全部 worker 线程创建成功并完成 registry 提交后
      * 才一次放行；失败只取消/join 未公开批次。
@@ -176,6 +191,48 @@ public:
     void RegistCoroutineTaskOn(
         ProcesserId target, size_t stack_size, const CoroutineCallback& handle, const char* desc = nullptr);
 
+    template <class F, EnableTaskCallback<F> = 0> void RegistCoroutineTask(F&& handle, const char* desc = nullptr)
+    {
+        RegistCoroutineTask(_CheckedTaskCallback(std::forward<F>(handle)), desc);
+    }
+
+    template <class F, EnableTaskCallback<F> = 0>
+    void RegistCoroutineTask(F&& handle, bool& succ) noexcept(std::is_nothrow_constructible_v<CoroutineCallback, F&&>)
+    {
+        RegistCoroutineTask(_CheckedTaskCallback(std::forward<F>(handle)), succ);
+    }
+
+    template <class F, EnableTaskCallback<F> = 0>
+    void RegistCoroutineTask(size_t stack_size, F&& handle, const char* desc = nullptr)
+    {
+        RegistCoroutineTask(stack_size, _CheckedTaskCallback(std::forward<F>(handle)), desc);
+    }
+
+    template <class F, EnableTaskCallback<F> = 0>
+    void RegistCoroutineTask(size_t stack_size, F&& handle, bool& succ) noexcept(
+        std::is_nothrow_constructible_v<CoroutineCallback, F&&>)
+    {
+        RegistCoroutineTask(stack_size, _CheckedTaskCallback(std::forward<F>(handle)), succ);
+    }
+
+    template <class F, EnableTaskCallback<F> = 0>
+    void RegistCoroutineTask(StackRequest request, F&& handle, const WaitOptions& wait = {}, const char* desc = nullptr)
+    {
+        RegistCoroutineTask(request, _CheckedTaskCallback(std::forward<F>(handle)), wait, desc);
+    }
+
+    template <class F, EnableTaskCallback<F> = 0>
+    void RegistCoroutineTaskOn(ProcesserId target, F&& handle, const char* desc = nullptr)
+    {
+        RegistCoroutineTaskOn(target, _CheckedTaskCallback(std::forward<F>(handle)), desc);
+    }
+
+    template <class F, EnableTaskCallback<F> = 0>
+    void RegistCoroutineTaskOn(ProcesserId target, size_t stack_size, F&& handle, const char* desc = nullptr)
+    {
+        RegistCoroutineTaskOn(target, stack_size, _CheckedTaskCallback(std::forward<F>(handle)), desc);
+    }
+
     /**
      * ---- processer driver adapter（运行时契约，见 IProcesserDriver.hpp）----
      * 注册失败不改 out_token；查询失败不改 out_snapshot。GetWorkerProcesserIds 枚举 active 快照，
@@ -220,6 +277,16 @@ public:
      * “已停止”状态。初始化标志在进入运行循环前发布。
      */
     bool IsInitialized() const noexcept { return m_initialized.load(std::memory_order_acquire); }
+
+    /**
+     * @brief 查询统计不触发单例构造；已构造的全局调度器具有进程寿命。
+     */
+    static const Scheduler* TryGetInstance() noexcept;
+
+    /**
+     * @brief 读取 active worker 明细和含退役 worker 的累计计数。
+     */
+    SchedulerStats GetBaseStats() const noexcept;
 
 protected:
     /**
@@ -378,7 +445,16 @@ private:
     std::vector<WorkerRecordSPtr> m_workers;
     std::atomic<uint32_t> m_load_idx{0};
     std::atomic<uint32_t> m_steal_idx{0};
-    std::mutex m_processer_map_mutex;
+    mutable std::mutex m_processer_map_mutex;
+
+    /* 与 m_workers 的移除同锁提交，确保累计值不因退役回退。 */
+    WorkerStats m_retired_worker_totals;
+    std::atomic<uint64_t> m_base_retired_workers_total{0};
+    std::atomic<uint64_t> m_base_submitted_total{0};
+    std::atomic<uint64_t> m_base_admitted_total{0};
+    std::atomic<uint64_t> m_base_rejected_total{0};
+    std::atomic<uint64_t> m_base_live_coroutines{0};
+    std::atomic<uint64_t> m_base_blocked_coroutines{0};
 
     /**
      * resize 串行 + driver 绑定/退役互斥；不跨 join/外部回调持有
