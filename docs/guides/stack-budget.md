@@ -4,6 +4,8 @@
 不改变默认 12 KiB、保护页、栈池、调度、取消或异常契约，不自动修改业务容量。
 核心语义仍以 `core-runtime-contract.md`（`docs/architecture/`） 为准。
 
+日常改动先用[协程检查指南](safety-check.md#复核执行栈风险)定位大型自动对象和动态栈分配，再用 pub `tools/stack-usage/README.md` 的轻量普查对比 Debug / Release 单函数帧。本工具只针对显式登记的入口验证条件路径模型；源码候选或单函数帧不能替代这个模型。pub 的汇总视图可读取本工具的原始 JSON；`EXCEEDS` 与 `unknown_edges` 可同时保留，汇总不会修改预算判定。
+
 ## 支持边界
 
 - 静态工具：Python stdlib；Linux x86_64、GCC 15.2、SysV ABI、非 LTO。

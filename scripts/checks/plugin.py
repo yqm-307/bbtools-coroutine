@@ -1,6 +1,7 @@
 """MaySuspend rules for the native-return coroutine API. Never start a parser here."""
 from collections import defaultdict, deque
 from dataclasses import dataclass, replace
+from itertools import chain
 from pathlib import Path
 import re
 
@@ -136,6 +137,11 @@ class Graph:
         self.forward = {}
         self.wrapped = []
         self.finished = False
+        self.collect_stack_domains = getattr(ctx, 'exports_requested', False)
+        self.stack_sites = defaultdict(set)
+        self.stack_entries = set()
+        self.new_stack_calls = set()
+        self.native_entries = set()
 
     def gap(self, site, reason, caller=None):
         if caller:
@@ -288,6 +294,41 @@ def inspect(ctx, path, tree, lookup):
         return
     graph.reachable.update(link.get('target') for link in lookup('documentLink', ZERO) or [])
     Collector(graph, path, lookup).collect(tree)
+
+
+def publish_context(ctx):
+    """Publish execution-domain evidence without finishing the suspension graph."""
+    graph = ctx.state['graph']
+    # A wrapped edge already has direct callee evidence. Resolving the await
+    # marker is the suspension rules' job and does not change stack ownership.
+    direct = defaultdict(set)
+    for edge in chain(graph.calls, (call for call, _ in graph.wrapped)):
+        if (edge.caller, edge.target, edge.site) in graph.new_stack_calls:
+            continue
+        if any(d.virtual or d.base for d in graph.decls.get(edge.target, ())):
+            continue
+        direct[edge.caller].add(edge.target)
+    reachable = graph.entries | graph.stack_entries | {
+        usr for usr, decls in graph.decls.items() if any(d.marked for d in decls)
+    }
+    queue = deque(reachable)
+    while queue:
+        for target in direct[queue.popleft()] - reachable:
+            reachable.add(target)
+            queue.append(target)
+    view = {site: 'non_coroutine' for usr in graph.native_entries for site in graph.stack_sites[usr]}
+    view.update((site, 'coroutine_reachable') for usr in reachable for site in graph.stack_sites.get(usr, ()))
+    ctx.publish_context('stack_domain', view)
+
+
+# Bind these boundaries to the declaring class and header, not the callee spelling alone.
+NEW_STACK = {
+    'RegistCoroutineTask': ('Scheduler', 'Scheduler.hpp', (0, 1)),
+    'RegistCoroutineTaskOn': ('Scheduler', 'Scheduler.hpp', (1, 2)),
+    'Create': ('Coroutine', 'Coroutine.hpp', (1,)),
+}
+CALLABLE_WRAPPERS = {'ImplicitCast', 'MaterializeTemporary', 'CXXBindTemporary', 'CXXConstruct',
+                     'CXXFunctionalCast', 'ExprWithCleanups', 'Paren', 'UnaryOperator'}
 
 
 class Collector:
@@ -445,6 +486,10 @@ class Collector:
         block = body(node)
         g.decls[usr].append(Decl(site, marked, bool(block), virtual=' virtual ' in arc, base=base))
         if block:
+            if g.collect_stack_domains:
+                g.stack_sites[usr].add(self.site(node))
+                if node['kind'] == 'Function' and (usr == 'c:@F@main' or usr.startswith('c:@F@main#')):
+                    g.native_entries.add(usr)
             g.blocks.append((self.path, usr, block))
             for child in children(node):
                 if child.get('role') == 'constructor initializer':
@@ -480,6 +525,8 @@ class Collector:
             uid = 'lambda:' + ':'.join(map(str, site))
             self.graph.decls[uid].append(Decl(site, False, True))
             self.graph.names[uid] = 'lambda'
+            if self.graph.collect_stack_domains and 'range' in node:
+                self.graph.stack_sites[uid].add(site)
             if entry:
                 self.graph.entries.add(uid)
             for child in children(node):
@@ -548,6 +595,38 @@ class Collector:
             return header, line + 1, col + 1
         return None
 
+    def stack_callback(self, arg):
+        """Unwrap a directly supplied callable, never chase an alias or a factory."""
+        while arg['kind'] in CALLABLE_WRAPPERS:
+            parts = [c for c in children(arg) if c.get('role') == 'expression']
+            if len(parts) != 1:
+                return
+            arg = parts[0]
+        if 'range' not in arg:
+            return
+        if arg['kind'] == 'Lambda':
+            self.graph.stack_entries.add('lambda:' + ':'.join(map(str, self.site(arg))))
+        elif arg['kind'] == 'DeclRef' and ' Function ' in arg.get('arcana', ''):
+            end = arg['range']['end']
+            infos = self.lookup('symbolInfo', dict(end, character=end['character'] - 1)) or []
+            if len(infos) == 1 and infos[0].get('usr'):
+                self.graph.stack_entries.add(infos[0]['usr'])
+
+    def stack_boundary(self, name, usr, pos, caller, site, node):
+        if name not in NEW_STACK:
+            return
+        owner, header, indexes = NEW_STACK[name]
+        prefix = f'c:@N@bbt@N@coroutine@N@detail@S@{owner}@F@{name}#'
+        if not usr.startswith(prefix) or not self.origin(pos, 'bbt/coroutine/detail/' + header):
+            return
+        self.graph.new_stack_calls.add((caller, usr, site))
+        args = children(node)[1:]
+        for index in indexes:
+            if index < len(args) and any('CoroutineCallback' in t or 'std::function<void ()>' in t
+                                         for t in types(args[index])):
+                self.stack_callback(args[index])
+                break
+
     def call(self, node, caller):
         site, ref = self.site(node), call_ref(node)
         if not ref or 'range' not in node:
@@ -557,6 +636,8 @@ class Collector:
         token = self.token(start)
         if name in ('operator-', 'operator+') and token in ('bbtco', 'bbtco_ref', 'bbtco_desc', 'bbtco_noexcept'):
             if self.trusted(start, token):
+                if self.graph.collect_stack_domains:
+                    self.stack_callback(children(node)[-1])
                 if not any(c['kind'] == 'Lambda' for c in walk(children(node)[-1])):
                     self.graph.gap(site, 'unsupported entry', caller)
                 self.graph.task_events[id(node)] = 'entry'
@@ -611,6 +692,8 @@ class Collector:
         if '@F@' not in usr:
             self.graph.gap(site, 'indirect or unsupported callee: ' + name, caller)
             return False
+        if self.graph.collect_stack_domains:
+            self.stack_boundary(name, usr, pos, caller, site, node)
         marked = self.marker(node, caller, site)
         if usr.startswith('c:@N@bbt@N@coroutine@N@sync@') and '@Chan@F@' in usr:
             origin = self.origin(pos, 'bbt/coroutine/sync/Chan.hpp')
