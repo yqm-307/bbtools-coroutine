@@ -215,9 +215,61 @@ RuntimeMain::Completion RuntimeMain::RunWithSetupAndHostHook(
     });
 }
 
+RuntimeMain::Completion RuntimeMain::RunWithArgs(
+    int argc, char** argv, int (*main_task)(int, char**), int (*native_hook)(), const RuntimeOptions& options) noexcept
+{
+    return RunWithFactoryArgs(
+        nullptr, nullptr, main_task, argc, argv, native_hook, nullptr, &options, [](const void* value) {
+            return *static_cast<const RuntimeOptions*>(value);
+        });
+}
+
+RuntimeMain::Completion RuntimeMain::RunWithSetupAndArgs(
+    int argc,
+    char** argv,
+    void (*setup_runtime)(),
+    int (*main_task)(int, char**),
+    int (*native_hook)(),
+    const RuntimeOptions& options) noexcept
+{
+    return RunWithFactoryArgs(
+        setup_runtime, nullptr, main_task, argc, argv, native_hook, nullptr, &options, [](const void* value) {
+            return *static_cast<const RuntimeOptions*>(value);
+        });
+}
+
+RuntimeMain::Completion RuntimeMain::RunWithSetupArgsAndHostHook(
+    int argc,
+    char** argv,
+    void (*setup_runtime)(),
+    int (*main_task)(int, char**),
+    HostHook host_hook,
+    const RuntimeOptions& options) noexcept
+{
+    return RunWithFactoryArgs(
+        setup_runtime, nullptr, main_task, argc, argv, nullptr, host_hook, &options, [](const void* value) {
+            return *static_cast<const RuntimeOptions*>(value);
+        });
+}
+
 RuntimeMain::Completion RuntimeMain::RunWithFactory(
     void (*setup_runtime)(),
     int (*main_task)(),
+    int (*pre_submit_native_callback)(),
+    HostHook host_hook,
+    const void* factory,
+    RuntimeOptions (*evaluate)(const void*)) noexcept
+{
+    return RunWithFactoryArgs(
+        setup_runtime, main_task, nullptr, 0, nullptr, pre_submit_native_callback, host_hook, factory, evaluate);
+}
+
+RuntimeMain::Completion RuntimeMain::RunWithFactoryArgs(
+    void (*setup_runtime)(),
+    int (*main_task)(),
+    int (*main_args_task)(int, char**),
+    int argc,
+    char** argv,
     int (*pre_submit_native_callback)(),
     HostHook host_hook,
     const void* factory,
@@ -237,8 +289,10 @@ RuntimeMain::Completion RuntimeMain::RunWithFactory(
         bool submitted = false;
         try {
             auto& scheduler = detail::Scheduler::GetInstance();
-            if (main_task == nullptr || scheduler->IsInitialized())
+            if ((main_task == nullptr && main_args_task == nullptr) || scheduler->IsInitialized())
                 throw std::logic_error("RuntimeMain: invalid task or runtime already started");
+            if (main_args_task != nullptr && (argc < 0 || (argc > 0 && argv == nullptr)))
+                throw std::invalid_argument("RuntimeMain: invalid command-line arguments");
 
             failure = Terminal::SetupThrew;
             if (setup_runtime != nullptr)
@@ -257,10 +311,11 @@ RuntimeMain::Completion RuntimeMain::RunWithFactory(
             } else {
                 failure = Terminal::SubmitFailed;
                 scheduler->RegistCoroutineTask(
-                    [main_task, completed, host_state] {
+                    [main_task, main_args_task, argc, argv, completed, host_state] {
                         Completion outcome{Terminal::MainThrew, 1};
                         try {
-                            outcome = {Terminal::MainReturned, main_task()};
+                            const int exit_code = main_args_task != nullptr ? main_args_task(argc, argv) : main_task();
+                            outcome = {Terminal::MainReturned, exit_code};
                         } catch (...) {
                         }
 

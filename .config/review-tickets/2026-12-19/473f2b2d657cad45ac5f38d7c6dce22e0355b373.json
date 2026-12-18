@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "473f2b2d657cad45ac5f38d7c6dce22e0355b373",
+  "base": "dfe0d257c77e545ae1594b16c9cbce43a6c9fcd0",
+  "result": "pass",
+  "reviewer": "acpx reviewer (read-only independent review)",
+  "summary": "首轮审查发现 P1-01（6 参 RunWithFactory ABI 破坏）、P2-01（契约与借用期限文档不全）、P2-02（拒参无副作用/零参数/带参异常测试缺口）；修复提交 473f2b2 全部闭环后定向复审 pass，未解决 P1 为 0。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "定向复审确认原 6 参 RunWithFactory ABI 符号已恢复导出（nm -D -C 核验）、公共契约与 api-reference 已补齐借用与拒参语义、runtime_main 17/17 通过且无新回归。",
+      "evidence": {
+        "reviewer": "acpx reviewer",
+        "scope": "dfe0d257c77e545ae1594b16c9cbce43a6c9fcd0..473f2b2d657cad45ac5f38d7c6dce22e0355b373"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}

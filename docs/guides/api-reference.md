@@ -103,7 +103,7 @@ sequenceDiagram
 
 ### 应用入口和配置
 
-每个应用定义 `int bbtco_main()`。`BBTCO_MAIN_WITH_OPTIONS(expr)` 在启动前取一次 `bbt::co::RuntimeOptions` 值：`initial_workers`、`default_stack`（`StackRequest{usable_bytes, protect}`）和 `stacks` 可选；不用的字段保持默认。完整配置在 `void setup_runtime()` 中设置，返回后冻结，不是运行期调参入口。
+每个应用定义 `int bbtco_main()`（需透传命令行参数时定义 `int bbtco_main(int argc, char* argv[])` 并使用 `BBTCO_MAIN_WITH_*ARGS*`；运行时仅借用 `argc/argv`，不复制数组或字符串，勿将借用带入 detached 任务）。`BBTCO_MAIN_WITH_OPTIONS(expr)` 在启动前取一次 `bbt::co::RuntimeOptions` 值：`initial_workers`、`default_stack`（`StackRequest{usable_bytes, protect}`）和 `stacks` 可选；不用的字段保持默认。完整配置在 `void setup_runtime()` 中设置，返回后冻结，不是运行期调参入口。
 
 `BBTCO_MAIN_WITH_SETUP_AND_HOST_HOOK()` 需要 `void setup_runtime()` 和 `int bbtco_main_host_hook(bbt::co::HostHookContext&)`。host hook 在原生主线程运行，可阻塞但不可使用协程等待原语；不能假定主任务已经就绪。需要主任务完成通知时用 `OnMainTaskDone(callback)`；回调可能在主协程上执行，也可能由登记线程立即执行。回调必须不受执行域限制，不能捕获 `CoRuntimeOnly` 对象、抛异常、阻塞或借用可能失效的栈变量。
 

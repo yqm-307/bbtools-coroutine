@@ -47,4 +47,22 @@ RuntimeMain::Completion RuntimeMain::RunWithSetupHostHookAndOptions(
     });
 }
 
+template <class OptionsFactory>
+RuntimeMain::Completion RuntimeMain::RunWithSetupArgsAndOptions(
+    int argc,
+    char** argv,
+    void (*setup_runtime)(),
+    int (*main_task)(int, char**),
+    int (*native_hook)(),
+    OptionsFactory&& make_options) noexcept
+{
+    const auto evaluate = [&make_options] {
+        return make_options();
+    };
+    return RunWithFactoryArgs(
+        setup_runtime, nullptr, main_task, argc, argv, native_hook, nullptr, &evaluate, [](const void* factory) {
+            return (*static_cast<decltype(evaluate)*>(factory))();
+        });
+}
+
 } // namespace bbt::co

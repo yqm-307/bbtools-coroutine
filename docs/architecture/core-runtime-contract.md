@@ -352,6 +352,24 @@ public:
     static Completion RunWithSetupHostHookAndOptions(void (*setup_runtime)(),
                                                      int (*main_task)(), HostHook host_hook,
                                                      OptionsFactory make_options) noexcept;
+    // 透传原生 main 的 argc/argv；运行时不复制数组或字符串，调用方须保证其在 Run* 返回前有效。
+    // argc < 0 或 (argc > 0 && argv == nullptr) 在 setup/factory/Start 前返回 StartFailed/1
+    // （同样消耗单次进入门）；argc == 0 && argv == nullptr 允许。
+    static Completion RunWithArgs(int argc, char** argv, int (*main_task)(int, char**),
+                                  int (*native_hook)() = nullptr,
+                                  const RuntimeOptions& options = {}) noexcept;
+    static Completion RunWithSetupAndArgs(int argc, char** argv, void (*setup_runtime)(),
+                                          int (*main_task)(int, char**),
+                                          int (*native_hook)() = nullptr,
+                                          const RuntimeOptions& options = {}) noexcept;
+    static Completion RunWithSetupArgsAndHostHook(int argc, char** argv, void (*setup_runtime)(),
+                                                  int (*main_task)(int, char**), HostHook host_hook,
+                                                  const RuntimeOptions& options = {}) noexcept;
+    template<class OptionsFactory>
+    static Completion RunWithSetupArgsAndOptions(int argc, char** argv, void (*setup_runtime)(),
+                                                 int (*main_task)(int, char**),
+                                                 int (*native_hook)(),
+                                                 OptionsFactory make_options) noexcept;
 };
 
 } // namespace bbt::co
@@ -387,6 +405,20 @@ public:
 #define BBTCO_MAIN_WITH_SETUP_HOST_HOOK_AND_OPTIONS(options_expr) \
     int main() { return ::bbt::co::RuntimeMain::RunWithSetupHostHookAndOptions( \
         &setup_runtime, &bbtco_main, &bbtco_main_host_hook, \
+        [] { return (options_expr); }).exit_code; }
+// 透传命令行参数：定义 int bbtco_main(int argc, char* argv[])。
+#define BBTCO_MAIN_WITH_ARGS() \
+    int main(int argc, char* argv[]) { return ::bbt::co::RuntimeMain::RunWithArgs( \
+        argc, argv, &bbtco_main).exit_code; }
+#define BBTCO_MAIN_WITH_SETUP_AND_ARGS() \
+    int main(int argc, char* argv[]) { return ::bbt::co::RuntimeMain::RunWithSetupAndArgs( \
+        argc, argv, &setup_runtime, &bbtco_main).exit_code; }
+#define BBTCO_MAIN_WITH_SETUP_ARGS_AND_HOST_HOOK() \
+    int main(int argc, char* argv[]) { return ::bbt::co::RuntimeMain::RunWithSetupArgsAndHostHook( \
+        argc, argv, &setup_runtime, &bbtco_main, &bbtco_main_host_hook).exit_code; }
+#define BBTCO_MAIN_WITH_SETUP_ARGS_AND_OPTIONS(options_expr) \
+    int main(int argc, char* argv[]) { return ::bbt::co::RuntimeMain::RunWithSetupArgsAndOptions( \
+        argc, argv, &setup_runtime, &bbtco_main, nullptr, \
         [] { return (options_expr); }).exit_code; }
 ```
 

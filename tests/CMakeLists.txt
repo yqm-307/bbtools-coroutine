@@ -200,9 +200,15 @@ foreach(variant RANGE 0 7)
     target_link_libraries(Runtime_main_child_${variant} ${MY_LIBS} ${CMAKE_DL_LIBS})
     target_link_options(Runtime_main_child_${variant} PRIVATE -Wl,--export-dynamic)
 endforeach()
+foreach(variant RANGE 0 4)
+    add_executable(Runtime_main_args_child_${variant} coroutine/runtime_main_args_child.cc)
+    target_compile_definitions(Runtime_main_args_child_${variant} PRIVATE BBT_ARGS_VARIANT=${variant})
+    target_link_libraries(Runtime_main_args_child_${variant} ${MY_LIBS} ${CMAKE_DL_LIBS})
+    target_link_options(Runtime_main_args_child_${variant} PRIVATE -Wl,--export-dynamic)
+endforeach()
 bbt_unit_test(Test_runtime_main
     MODES normal hook_failure start_failure submit_failure main_failure options
-          invalid_options stack_policy reentry detached macros host_publish host_main_done
+          invalid_options stack_policy reentry detached macros args host_publish host_main_done
           host_registration host_exit host_failure
     MODE_ARGS "normal:--run_test=runtime_main/normal"
               "hook_failure:--run_test=runtime_main/hook_failure"
@@ -215,6 +221,7 @@ bbt_unit_test(Test_runtime_main
               "reentry:--run_test=runtime_main/reentry"
               "detached:--run_test=runtime_main/detached"
               "macros:--run_test=runtime_main/macros"
+              "args:--run_test=runtime_main/args"
               "host_publish:--run_test=runtime_main/host_publish"
               "host_main_done:--run_test=runtime_main/host_main_done"
               "host_registration:--run_test=runtime_main/host_registration"
@@ -222,10 +229,13 @@ bbt_unit_test(Test_runtime_main
               "host_failure:--run_test=runtime_main/host_failure"
     TIMEOUT 60 LABELS "unit;integration")
 target_compile_definitions(Test_runtime_main PRIVATE
-    BBT_ENTRY_CHILD_BASE="$<TARGET_FILE_DIR:Runtime_main_child_0>/Runtime_main_child_")
+    BBT_ENTRY_CHILD_BASE="$<TARGET_FILE_DIR:Runtime_main_child_0>/Runtime_main_child_"
+    BBT_ARGS_CHILD_BASE="$<TARGET_FILE_DIR:Runtime_main_args_child_0>/Runtime_main_args_child_")
 add_dependencies(Test_runtime_main Runtime_main_child_0 Runtime_main_child_1 Runtime_main_child_2
                  Runtime_main_child_3 Runtime_main_child_4 Runtime_main_child_5
-                 Runtime_main_child_6 Runtime_main_child_7)
+                 Runtime_main_child_6 Runtime_main_child_7
+                 Runtime_main_args_child_0 Runtime_main_args_child_1 Runtime_main_args_child_2
+                 Runtime_main_args_child_3 Runtime_main_args_child_4)
 
 bbt_unit_test(Test_runtime_objects TIMEOUT 30 LABELS "unit")
 bbt_unit_test(Test_runtime_base_stats TIMEOUT 30 LABELS "unit;smoke")
