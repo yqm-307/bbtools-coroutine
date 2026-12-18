@@ -39,11 +39,23 @@ struct ScopedWaiterDiagnostic {
             return;
         if (timeout_ms >= 0) {
             wait.BeginWithTimeoutMs(
-                diagnostics::WaitResourceKind::CoWaiter, waiter, 0, diagnostics::HolderKind::None, 0, 0, timeout_ms,
+                diagnostics::WaitResourceKind::CoWaiter,
+                waiter,
+                0,
+                diagnostics::HolderKind::None,
+                0,
+                0,
+                timeout_ms,
                 true);
         } else {
             wait.Begin(
-                diagnostics::WaitResourceKind::CoWaiter, waiter, 0, diagnostics::HolderKind::None, 0, 0, deadline,
+                diagnostics::WaitResourceKind::CoWaiter,
+                waiter,
+                0,
+                diagnostics::HolderKind::None,
+                0,
+                0,
+                deadline,
                 true);
         }
     }

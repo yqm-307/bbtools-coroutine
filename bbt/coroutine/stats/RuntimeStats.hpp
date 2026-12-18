@@ -283,4 +283,4 @@ SyncStats GetSyncStats() noexcept;
  */
 ChanSelectStats GetChanSelectStats() noexcept;
 
-}
+} // namespace bbt::coroutine

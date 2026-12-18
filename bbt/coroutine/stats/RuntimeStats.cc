@@ -81,7 +81,7 @@ std::array<uint64_t, kCounterCount> SnapshotCounters() noexcept
         out[i] = sums[i] > 0 ? static_cast<uint64_t>(sums[i]) : 0;
     return out;
 }
-}
+} // namespace
 
 #if defined(__GNUC__) || defined(__clang__)
 thread_local BaseStatsShard* g_tls_base_stats_shard __attribute__((tls_model("initial-exec"))) = nullptr;
@@ -144,8 +144,8 @@ namespace {
 /* 建立计数槽时取起点；其它 TU 的静态初始化若先查询，也只读一次时钟。 */
 [[maybe_unused]] const auto g_stats_initial_time = SampleBaseStatsTime();
 
-}
-}
+} // namespace
+} // namespace bbt::coroutine::detail
 
 namespace bbt::coroutine {
 namespace {
@@ -156,7 +156,7 @@ uint64_t ReadAt(const CounterArray& values, Counter counter) noexcept
 {
     return values[static_cast<std::size_t>(counter)];
 }
-}
+} // namespace
 
 SchedulerStats GetSchedulerStats() noexcept
 {
@@ -290,4 +290,4 @@ ChanSelectStats GetChanSelectStats() noexcept
     return stats;
 }
 
-}
+} // namespace bbt::coroutine
