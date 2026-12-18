@@ -28,7 +28,7 @@
  * 已 close+reuse，回 -1/EBADF 且不回写旧 flags/偏移。
  * 例外：带 MSG_DONTWAIT 的调用直通；close 不分流、不挂起。
  */
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 namespace {
 
@@ -1494,14 +1494,14 @@ struct hostent* Hook_GetHostByAddr(const void* addr, socklen_t len, int type)
     return &tls.ent;
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail
 
 int socket(int domain, int type, int protocol)
 {
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_socket_func(domain, type, protocol);
 
-    return bbt::coroutine::detail::Hook_Socket(domain, type, protocol);
+    return bbt::co::detail::Hook_Socket(domain, type, protocol);
 }
 
 int connect(int socket, const struct sockaddr* address, socklen_t address_len)
@@ -1509,7 +1509,7 @@ int connect(int socket, const struct sockaddr* address, socklen_t address_len)
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_connect_func(socket, address, address_len);
 
-    return bbt::coroutine::detail::Hook_Connect(socket, address, address_len);
+    return bbt::co::detail::Hook_Connect(socket, address, address_len);
 }
 
 /**
@@ -1518,7 +1518,7 @@ int connect(int socket, const struct sockaddr* address, socklen_t address_len)
  */
 int close(int fd)
 {
-    return bbt::coroutine::detail::Hook_Close(fd);
+    return bbt::co::detail::Hook_Close(fd);
 }
 
 unsigned int sleep(unsigned int sec)
@@ -1526,7 +1526,7 @@ unsigned int sleep(unsigned int sec)
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_sleep_func(sec);
 
-    return bbt::coroutine::detail::Hook_Sleep(sec * 1000);
+    return bbt::co::detail::Hook_Sleep(sec * 1000);
 }
 
 ssize_t read(int fd, void* buf, size_t nbytes)
@@ -1534,7 +1534,7 @@ ssize_t read(int fd, void* buf, size_t nbytes)
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_read_func(fd, buf, nbytes);
 
-    return bbt::coroutine::detail::Hook_Read(fd, buf, nbytes);
+    return bbt::co::detail::Hook_Read(fd, buf, nbytes);
 }
 
 ssize_t write(int fd, const void* buf, size_t n)
@@ -1542,7 +1542,7 @@ ssize_t write(int fd, const void* buf, size_t n)
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_write_func(fd, buf, n);
 
-    return bbt::coroutine::detail::Hook_Write(fd, buf, n);
+    return bbt::co::detail::Hook_Write(fd, buf, n);
 }
 
 int accept(int fd, __SOCKADDR_ARG addr, socklen_t* __restrict addr_len)
@@ -1550,7 +1550,7 @@ int accept(int fd, __SOCKADDR_ARG addr, socklen_t* __restrict addr_len)
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_accept_func(fd, addr, addr_len);
 
-    return bbt::coroutine::detail::Hook_Accept(fd, addr, addr_len);
+    return bbt::co::detail::Hook_Accept(fd, addr, addr_len);
 }
 
 ssize_t send(int fd, const void* buf, size_t len, int flags)
@@ -1560,7 +1560,7 @@ ssize_t send(int fd, const void* buf, size_t len, int flags)
         return g_bbt_sys_hook_send_func(fd, buf, len, flags);
     }
 
-    return bbt::coroutine::detail::Hook_Send(fd, buf, len, flags);
+    return bbt::co::detail::Hook_Send(fd, buf, len, flags);
 }
 
 ssize_t recv(int fd, void* buf, size_t len, int flags)
@@ -1570,7 +1570,7 @@ ssize_t recv(int fd, void* buf, size_t len, int flags)
         return g_bbt_sys_hook_recv_func(fd, buf, len, flags);
     }
 
-    return bbt::coroutine::detail::Hook_Recv(fd, buf, len, flags);
+    return bbt::co::detail::Hook_Recv(fd, buf, len, flags);
 }
 
 ssize_t sendto(int fd, const void* buf, size_t len, int flags, const struct sockaddr* dest_addr, socklen_t addrlen)
@@ -1578,7 +1578,7 @@ ssize_t sendto(int fd, const void* buf, size_t len, int flags, const struct sock
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_sendto_func(fd, buf, len, flags, dest_addr, addrlen);
 
-    return bbt::coroutine::detail::Hook_SendTo(fd, buf, len, flags, dest_addr, addrlen);
+    return bbt::co::detail::Hook_SendTo(fd, buf, len, flags, dest_addr, addrlen);
 }
 
 ssize_t recvfrom(int fd, void* buf, size_t len, int flags, struct sockaddr* src_addr, socklen_t* addrlen)
@@ -1586,7 +1586,7 @@ ssize_t recvfrom(int fd, void* buf, size_t len, int flags, struct sockaddr* src_
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_recvfrom_func(fd, buf, len, flags, src_addr, addrlen);
 
-    return bbt::coroutine::detail::Hook_RecvFrom(fd, buf, len, flags, src_addr, addrlen);
+    return bbt::co::detail::Hook_RecvFrom(fd, buf, len, flags, src_addr, addrlen);
 }
 
 ssize_t recvmsg(int fd, struct msghdr* message, int flags)
@@ -1594,7 +1594,7 @@ ssize_t recvmsg(int fd, struct msghdr* message, int flags)
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_recvmsg_func(fd, message, flags);
 
-    return bbt::coroutine::detail::Hook_RecvMsg(fd, message, flags);
+    return bbt::co::detail::Hook_RecvMsg(fd, message, flags);
 }
 
 ssize_t sendmsg(int fd, const struct msghdr* message, int flags)
@@ -1602,7 +1602,7 @@ ssize_t sendmsg(int fd, const struct msghdr* message, int flags)
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_sendmsg_func(fd, message, flags);
 
-    return bbt::coroutine::detail::Hook_SendMsg(fd, message, flags);
+    return bbt::co::detail::Hook_SendMsg(fd, message, flags);
 }
 
 ssize_t readv(int fd, const struct iovec* iov, int iovcnt)
@@ -1610,7 +1610,7 @@ ssize_t readv(int fd, const struct iovec* iov, int iovcnt)
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_readv_func(fd, iov, iovcnt);
 
-    return bbt::coroutine::detail::Hook_Readv(fd, iov, iovcnt);
+    return bbt::co::detail::Hook_Readv(fd, iov, iovcnt);
 }
 
 ssize_t writev(int fd, const struct iovec* iov, int iovcnt)
@@ -1618,7 +1618,7 @@ ssize_t writev(int fd, const struct iovec* iov, int iovcnt)
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_writev_func(fd, iov, iovcnt);
 
-    return bbt::coroutine::detail::Hook_Writev(fd, iov, iovcnt);
+    return bbt::co::detail::Hook_Writev(fd, iov, iovcnt);
 }
 
 int accept4(int fd, __SOCKADDR_ARG addr, socklen_t* __restrict addr_len, int flags)
@@ -1631,14 +1631,14 @@ int accept4(int fd, __SOCKADDR_ARG addr, socklen_t* __restrict addr_len, int fla
          * 降级直通：accept + 手工补 flags，不引入协程挂起逻辑
          */
         int new_fd = g_bbt_sys_hook_accept_func(fd, addr, addr_len);
-        if (new_fd >= 0 && bbt::coroutine::detail::ApplyAccept4Flags(new_fd, flags) != 0) {
+        if (new_fd >= 0 && bbt::co::detail::ApplyAccept4Flags(new_fd, flags) != 0) {
             ::close(new_fd);
             return -1;
         }
         return new_fd;
     }
 
-    return bbt::coroutine::detail::Hook_Accept4(fd, addr, addr_len, flags);
+    return bbt::co::detail::Hook_Accept4(fd, addr, addr_len, flags);
 }
 
 int usleep(useconds_t usec)
@@ -1646,7 +1646,7 @@ int usleep(useconds_t usec)
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_usleep_func(usec);
 
-    return bbt::coroutine::detail::Hook_USleep(usec);
+    return bbt::co::detail::Hook_USleep(usec);
 }
 
 int nanosleep(const struct timespec* req, struct timespec* rem)
@@ -1654,7 +1654,7 @@ int nanosleep(const struct timespec* req, struct timespec* rem)
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_nanosleep_func(req, rem);
 
-    return bbt::coroutine::detail::Hook_Nanosleep(req, rem);
+    return bbt::co::detail::Hook_Nanosleep(req, rem);
 }
 
 int clock_nanosleep(clockid_t clock_id, int flags, const struct timespec* req, struct timespec* rem)
@@ -1662,7 +1662,7 @@ int clock_nanosleep(clockid_t clock_id, int flags, const struct timespec* req, s
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_clock_nanosleep_func(clock_id, flags, req, rem);
 
-    return bbt::coroutine::detail::Hook_ClockNanosleep(clock_id, flags, req, rem);
+    return bbt::co::detail::Hook_ClockNanosleep(clock_id, flags, req, rem);
 }
 
 int poll(struct pollfd* fds, nfds_t nfds, int timeout_ms)
@@ -1670,7 +1670,7 @@ int poll(struct pollfd* fds, nfds_t nfds, int timeout_ms)
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_poll_func(fds, nfds, timeout_ms);
 
-    return bbt::coroutine::detail::Hook_Poll(fds, nfds, timeout_ms);
+    return bbt::co::detail::Hook_Poll(fds, nfds, timeout_ms);
 }
 
 int select(int nfds, fd_set* read_fds, fd_set* write_fds, fd_set* except_fds, struct timeval* timeout)
@@ -1678,7 +1678,7 @@ int select(int nfds, fd_set* read_fds, fd_set* write_fds, fd_set* except_fds, st
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_select_func(nfds, read_fds, write_fds, except_fds, timeout);
 
-    return bbt::coroutine::detail::Hook_Select(nfds, read_fds, write_fds, except_fds, timeout);
+    return bbt::co::detail::Hook_Select(nfds, read_fds, write_fds, except_fds, timeout);
 }
 
 int pselect(
@@ -1696,7 +1696,7 @@ int pselect(
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_pselect_func(nfds, read_fds, write_fds, except_fds, timeout, sigmask);
 
-    return bbt::coroutine::detail::Hook_PSelect(nfds, read_fds, write_fds, except_fds, timeout, sigmask);
+    return bbt::co::detail::Hook_PSelect(nfds, read_fds, write_fds, except_fds, timeout, sigmask);
 }
 
 int getaddrinfo(const char* node, const char* service, const struct addrinfo* req, struct addrinfo** res)
@@ -1704,7 +1704,7 @@ int getaddrinfo(const char* node, const char* service, const struct addrinfo* re
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_getaddrinfo_func(node, service, req, res);
 
-    return bbt::coroutine::detail::Hook_GetAddrInfo(node, service, req, res);
+    return bbt::co::detail::Hook_GetAddrInfo(node, service, req, res);
 }
 
 int getnameinfo(
@@ -1713,7 +1713,7 @@ int getnameinfo(
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_getnameinfo_func(sa, salen, host, hostlen, serv, servlen, flags);
 
-    return bbt::coroutine::detail::Hook_GetNameInfo(sa, salen, host, hostlen, serv, servlen, flags);
+    return bbt::co::detail::Hook_GetNameInfo(sa, salen, host, hostlen, serv, servlen, flags);
 }
 
 struct hostent* gethostbyname(const char* name)
@@ -1721,7 +1721,7 @@ struct hostent* gethostbyname(const char* name)
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_gethostbyname_func(name);
 
-    return bbt::coroutine::detail::Hook_GetHostByName(name);
+    return bbt::co::detail::Hook_GetHostByName(name);
 }
 
 struct hostent* gethostbyaddr(const void* addr, socklen_t len, int type)
@@ -1729,5 +1729,5 @@ struct hostent* gethostbyaddr(const void* addr, socklen_t len, int type)
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_gethostbyaddr_func(addr, len, type);
 
-    return bbt::coroutine::detail::Hook_GetHostByAddr(addr, len, type);
+    return bbt::co::detail::Hook_GetHostByAddr(addr, len, type);
 }

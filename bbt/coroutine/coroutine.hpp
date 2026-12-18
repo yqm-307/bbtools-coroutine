@@ -6,7 +6,7 @@
  * 同步原语（Chan / CoCond / CoMutex / CoRWMutex / CoSignal）、协程池、CoObject 和语法糖。
  *
  * 从哪里读起：
- *  - 启动协程、休眠、让出、defer、等 fd 事件等写法：读 `syntax/SyntaxMacro.hpp` 文件头的
+ *  - 启动协程、休眠、让出、等 fd 事件等写法：读 `syntax/SyntaxMacro.hpp` 文件头的
  *    速查表和每个宏的说明。同一意图优先用语法糖，不要直接调用 Scheduler / Coroutine 内部接口。
  *  - 声明、绑定和执行可能挂起的操作：`bbt_co_async` / `bbt_co_bind` /
  *    `bbt_co_await` / `bbt_co_fire`，见 `syntax/Async.hpp`。
@@ -40,7 +40,7 @@
 
 namespace bbt {
 
-namespace coroutine {
+namespace co {
 
 /**
  * @brief 只读查询当前执行协程 id；受管协程外返回 0，不创建 Processer 或启动运行时。
@@ -62,18 +62,6 @@ bool IsInCoroutineContext();
  */
 void RequireCoroutineContext();
 
-/**
- * @brief 创建指定容量的 `Chan` 并返回共享 owner。
- * @tparam TItem 通道元素类型
- * @tparam ItemMax 缓冲容量
- * @return 新建通道的 shared_ptr
- */
-template <class TItem, int ItemMax> inline typename sync::Chan<TItem, ItemMax>::SPtr Chan()
-{
-    return std::make_shared<bbt::coroutine::sync::Chan<TItem, ItemMax>>();
-}
+} // namespace co
 
-} // namespace coroutine
-
-namespace co = coroutine;
 } // namespace bbt

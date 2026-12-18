@@ -4,7 +4,7 @@
  */
 #pragma once
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 /**
  * @brief 协程锁抽象接口；Lock 被占用时挂起当前协程而不是阻塞 worker 线程。
@@ -32,4 +32,4 @@ public:
     virtual int TryLock(int ms) = 0;
 };
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync

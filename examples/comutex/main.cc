@@ -4,13 +4,13 @@
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/sync/CoLockGuard.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 int bbtco_main()
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = sync::CoMutex::Create();
     auto count = std::make_shared<int>(0);
-    auto done = Chan<int, 1>();
+    auto done = sync::Chan<int, 1>::Create();
     auto increment = [mutex, count]() {
         sync::CoLockGuard<sync::CoMutex> lock(mutex);
         return ++*count;
@@ -23,7 +23,7 @@ int bbtco_main()
     if (done->Read(remote) != 0)
         return 1;
 
-    auto rwmutex = bbtco_make_corwmutex();
+    auto rwmutex = sync::CoRWMutex::Create();
     int snapshot = 0;
     {
         sync::CoWriteLock lock(rwmutex);

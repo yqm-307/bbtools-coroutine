@@ -63,7 +63,7 @@ void EnsureRuntime()
          */
         g_bbt_coroutine_config->m_cfg_static_thread_num = 1;
         g_bbt_coroutine_config->m_cfg_stack_protect = false;
-        bbt::coroutine::detail::Scheduler::GetInstance()->Start();
+        bbt::co::detail::Scheduler::GetInstance()->Start();
     });
 }
 
@@ -116,7 +116,7 @@ inline thread_local uintptr_t t_native_stack_end = 0;
  */
 } // namespace
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 class CoRWMutexTestAccess {
 public:
     static void SetWaitCallbacks(
@@ -126,7 +126,7 @@ public:
         rwlock.m_reader_blocked_callback = reader_blocked;
     }
 };
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync
 
 void* operator new(std::size_t n)
 {
@@ -176,8 +176,8 @@ void operator delete[](void* p, std::size_t) noexcept
     std::free(p);
 }
 
-using namespace bbt::coroutine;
-using namespace bbt::coroutine::detail;
+using namespace bbt::co;
+using namespace bbt::co::detail;
 
 BOOST_AUTO_TEST_SUITE(SyncWaitRegistFailTest)
 
@@ -204,7 +204,7 @@ BOOST_AUTO_TEST_CASE(t_begin)
  */
 BOOST_AUTO_TEST_CASE(t_comutex_lock_regist_fail)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = sync::CoMutex::Create();
 
     /**
      * holder→victim：已持锁
@@ -265,7 +265,7 @@ BOOST_AUTO_TEST_CASE(t_comutex_lock_regist_fail)
  */
 BOOST_AUTO_TEST_CASE(t_comutex_trylock_neg1_contended)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = sync::CoMutex::Create();
     std::atomic_bool holding{false}, can_unlock{false};
     bbt::core::thread::CountDownLatch done{2};
     std::atomic<int> ret{-99};
@@ -299,7 +299,7 @@ BOOST_AUTO_TEST_CASE(t_comutex_trylock_neg1_contended)
  */
 BOOST_AUTO_TEST_CASE(t_comutex_trylock_ms_regist_fail_and_reuse)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = sync::CoMutex::Create();
     std::atomic_bool holding{false}, can_unlock{false};
     bbt::core::thread::CountDownLatch done{2}, reuse{1};
     std::atomic<int> fail_ret{-99}, reacquired{0};
@@ -355,7 +355,7 @@ BOOST_AUTO_TEST_CASE(t_comutex_trylock_ms_regist_fail_and_reuse)
  */
 BOOST_AUTO_TEST_CASE(t_comutex_trylock_stale_mask)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = sync::CoMutex::Create();
     std::atomic_bool holding{false}, can_unlock{false};
     bbt::core::thread::CountDownLatch done{2};
     std::atomic<int> warm_ret{-99}, fail_ret{-99}, mask_ok{0};
@@ -428,7 +428,7 @@ BOOST_AUTO_TEST_CASE(t_comutex_trylock_stale_mask)
  */
 BOOST_AUTO_TEST_CASE(t_rwmutex_rlock_regist_fail)
 {
-    auto rw = bbtco_make_corwmutex();
+    auto rw = sync::CoRWMutex::Create();
     std::atomic_bool holding{false}, can_unlock{false};
     bbt::core::thread::CountDownLatch done{2};
     std::atomic<int> ret{-99};
@@ -463,7 +463,7 @@ BOOST_AUTO_TEST_CASE(t_rwmutex_rlock_regist_fail)
  */
 BOOST_AUTO_TEST_CASE(t_rwmutex_wlock_regist_fail)
 {
-    auto rw = bbtco_make_corwmutex();
+    auto rw = sync::CoRWMutex::Create();
     std::atomic_bool holding{false}, can_unlock{false};
     bbt::core::thread::CountDownLatch done{2}, done2{1};
     std::atomic<int> wret{-99}, rgot{0};
@@ -511,7 +511,7 @@ BOOST_AUTO_TEST_CASE(t_rwmutex_wlock_regist_fail)
  */
 BOOST_AUTO_TEST_CASE(t_rwmutex_tryrlock_ms_regist_fail)
 {
-    auto rw = bbtco_make_corwmutex();
+    auto rw = sync::CoRWMutex::Create();
     std::atomic_bool holding{false}, can_unlock{false};
     bbt::core::thread::CountDownLatch done{2}, done2{1};
     std::atomic<int> fail_ret{-99}, rgot{0};
@@ -552,7 +552,7 @@ BOOST_AUTO_TEST_CASE(t_rwmutex_tryrlock_ms_regist_fail)
  */
 BOOST_AUTO_TEST_CASE(t_rwmutex_trywlock_ms_regist_fail)
 {
-    auto rw = bbtco_make_corwmutex();
+    auto rw = sync::CoRWMutex::Create();
     std::atomic_bool holding{false}, can_unlock{false};
     bbt::core::thread::CountDownLatch done{2}, done2{1};
     std::atomic<int> fail_ret{-99}, rgot{0};
@@ -594,7 +594,7 @@ BOOST_AUTO_TEST_CASE(t_rwmutex_trywlock_ms_regist_fail)
  */
 BOOST_AUTO_TEST_CASE(t_rwmutex_try_neg1_contended)
 {
-    auto rw = bbtco_make_corwmutex();
+    auto rw = sync::CoRWMutex::Create();
     std::atomic_bool holding{false}, can_unlock{false};
     bbt::core::thread::CountDownLatch done{2};
     std::atomic<int> rret{-99}, wret{-99};
@@ -626,8 +626,8 @@ BOOST_AUTO_TEST_CASE(t_rwmutex_try_neg1_contended)
  */
 BOOST_AUTO_TEST_CASE(t_trylock_neg1_free)
 {
-    auto mutex = bbtco_make_comutex();
-    auto rw = bbtco_make_corwmutex();
+    auto mutex = sync::CoMutex::Create();
+    auto rw = sync::CoRWMutex::Create();
     bbt::core::thread::CountDownLatch done{1};
     std::atomic<int> m_ret{-99}, r_ret{-99}, w_ret{-99};
 
@@ -663,7 +663,7 @@ BOOST_AUTO_TEST_CASE(t_normal_paths_preserved)
      * 子场景 A：空闲锁 TryLock()/TryLock(ms) 立即获锁 0。
      */
     {
-        auto free_mutex = bbtco_make_comutex();
+        auto free_mutex = sync::CoMutex::Create();
         bbt::core::thread::CountDownLatch done{1};
         std::atomic<int> r0{-99}, rms{-99};
         bbtco [free_mutex, &r0, &rms, &done]() {
@@ -684,7 +684,7 @@ BOOST_AUTO_TEST_CASE(t_normal_paths_preserved)
      * （can_unlock 在 TryLock 返回后才置位），覆盖 200ms 超时窗口。
      */
     {
-        auto mutex = bbtco_make_comutex();
+        auto mutex = sync::CoMutex::Create();
         std::atomic_bool holding{false}, can_unlock{false};
         bbt::core::thread::CountDownLatch done{2};
         std::atomic<int> try_timeout{-99};
@@ -721,7 +721,7 @@ BOOST_AUTO_TEST_CASE(t_normal_paths_preserved)
  */
 BOOST_AUTO_TEST_CASE(t_guard_regist_fail_observable)
 {
-    auto rw = bbtco_make_corwmutex();
+    auto rw = sync::CoRWMutex::Create();
     std::atomic_bool holding{false}, can_unlock{false};
     bbt::core::thread::CountDownLatch done{2}, reuse{1};
     std::atomic<int> r_ctor{-1}, r_lock{-1}, w_ctor{-1}, w_lock{-1};
@@ -826,7 +826,7 @@ BOOST_AUTO_TEST_CASE(t_guard_regist_fail_observable)
  */
 BOOST_AUTO_TEST_CASE(t_wlock_rewait_fail_keeps_live_writer)
 {
-    auto rw = bbtco_make_corwmutex();
+    auto rw = sync::CoRWMutex::Create();
 
     /**
      * 真实挂起次数（回调内计数）
@@ -917,7 +917,7 @@ BOOST_AUTO_TEST_CASE(t_wlock_rewait_fail_keeps_live_writer)
  */
 BOOST_AUTO_TEST_CASE(t_comutex_wait_prep_bad_alloc_releases_lock)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = sync::CoMutex::Create();
     std::atomic_bool holding{false}, can_unlock{false};
     bbt::core::thread::CountDownLatch done{2}, reuse{1};
     std::atomic<int> caught{0}, holder_unlocked{0}, reacquired{0};
@@ -976,7 +976,7 @@ BOOST_AUTO_TEST_CASE(t_comutex_wait_prep_bad_alloc_releases_lock)
  */
 BOOST_AUTO_TEST_CASE(t_rwmutex_wait_prep_bad_alloc_releases_lock)
 {
-    auto rw = bbtco_make_corwmutex();
+    auto rw = sync::CoRWMutex::Create();
     std::atomic_bool holding{false}, can_unlock{false};
     bbt::core::thread::CountDownLatch done{2}, reuse{1};
     std::atomic<int> caught{0}, writer_unlocked{0}, reacquired{0};
@@ -1159,7 +1159,7 @@ inline void HolderRound(
 BOOST_AUTO_TEST_CASE(t_comutex_lock_callback_oom_last_alloc)
 {
     EnsureRuntime();
-    auto mutex = bbtco_make_comutex();
+    auto mutex = sync::CoMutex::Create();
     bbt::core::thread::CountDownLatch done{2};
     std::atomic<int> held_seq{0}, go_seq{0}, fin_seq{0};
     std::atomic<bool> stop_all{false};
@@ -1284,7 +1284,7 @@ BOOST_AUTO_TEST_CASE(t_comutex_lock_callback_oom_last_alloc)
 BOOST_AUTO_TEST_CASE(t_comutex_trylock_ms_callback_oom_last_alloc)
 {
     EnsureRuntime();
-    auto mutex = bbtco_make_comutex();
+    auto mutex = sync::CoMutex::Create();
     bbt::core::thread::CountDownLatch done{2};
     std::atomic<int> held_seq{0}, go_seq{0}, fin_seq{0};
     std::atomic<bool> stop_all{false};
@@ -1404,7 +1404,7 @@ BOOST_AUTO_TEST_CASE(t_comutex_trylock_ms_callback_oom_last_alloc)
 BOOST_AUTO_TEST_CASE(t_rwmutex_rlock_callback_oom_last_alloc)
 {
     EnsureRuntime();
-    auto rw = bbtco_make_corwmutex();
+    auto rw = sync::CoRWMutex::Create();
     bbt::core::thread::CountDownLatch done{2};
     std::atomic<int> held_seq{0}, go_seq{0}, fin_seq{0};
     std::atomic<int> verify_done{0};
@@ -1537,7 +1537,7 @@ BOOST_AUTO_TEST_CASE(t_rwmutex_rlock_callback_oom_last_alloc)
 BOOST_AUTO_TEST_CASE(t_rwmutex_tryrlock_ms_callback_oom_last_alloc)
 {
     EnsureRuntime();
-    auto rw = bbtco_make_corwmutex();
+    auto rw = sync::CoRWMutex::Create();
     bbt::core::thread::CountDownLatch done{2};
     std::atomic<int> held_seq{0}, go_seq{0}, fin_seq{0};
     std::atomic<int> verify_done{0};
@@ -1890,7 +1890,7 @@ BOOST_AUTO_TEST_CASE(t_coroutine_yield_with_callback_oom_last_alloc)
 BOOST_AUTO_TEST_CASE(t_comutex_tombstone_keeps_healthy_waiters)
 {
     EnsureRuntime();
-    auto mutex = bbtco_make_comutex();
+    auto mutex = sync::CoMutex::Create();
     bbt::core::thread::CountDownLatch done{4};
     std::atomic<int> held_seq{0}, go_seq{0}, fin_seq{0};
     std::atomic<int> phase2{0}, a_queued{0}, b_done{0}, c_queued{0};
@@ -2070,7 +2070,7 @@ BOOST_AUTO_TEST_CASE(t_comutex_tombstone_keeps_healthy_waiters)
 BOOST_AUTO_TEST_CASE(t_rwmutex_writer_tombstone_and_priority)
 {
     EnsureRuntime();
-    auto rw = bbtco_make_corwmutex();
+    auto rw = sync::CoRWMutex::Create();
     bbt::core::thread::CountDownLatch done{4};
     std::atomic<int> held_seq{0}, go_seq{0}, fin_seq{0};
     std::atomic<int> phase2{0}, a_queued{0}, b_done{0}, c_queued{0};
@@ -2229,7 +2229,7 @@ BOOST_AUTO_TEST_CASE(t_rwmutex_writer_tombstone_and_priority)
 BOOST_AUTO_TEST_CASE(t_rwmutex_trywlock_ms_callback_oom_last_alloc)
 {
     EnsureRuntime();
-    auto rw = bbtco_make_corwmutex();
+    auto rw = sync::CoRWMutex::Create();
     bbt::core::thread::CountDownLatch done{2};
     std::atomic<int> held_seq{0}, go_seq{0}, fin_seq{0};
     std::atomic<int> verify_done{0};

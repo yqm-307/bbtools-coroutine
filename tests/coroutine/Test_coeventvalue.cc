@@ -17,7 +17,7 @@
 
 #include <bbt/coroutine/sync/CoEventValue.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 namespace {
 

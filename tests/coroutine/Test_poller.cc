@@ -12,11 +12,10 @@
 #include <bbt/core/clock/Clock.hpp>
 #include <bbt/pollevent/Event.hpp>
 #include <bbt/coroutine/detail/Coroutine.hpp>
-#include <bbt/coroutine/detail/Defer.hpp>
 #include <bbt/coroutine/detail/CoPoller.hpp>
 #include <bbt/coroutine/detail/CoPollEvent.hpp>
 
-using namespace bbt::coroutine::detail;
+using namespace bbt::co::detail;
 
 BOOST_AUTO_TEST_SUITE(CoPollerTest)
 
@@ -627,10 +626,28 @@ BOOST_AUTO_TEST_CASE(t_wait_deadline_after_fd_destruction_flush)
     CoPoller poller;
     int fds[2] = {-1, -1};
     BOOST_REQUIRE_EQUAL(::pipe(fds), 0);
-    Defer close_fds([&] {
-        ::close(fds[0]);
-        ::close(fds[1]);
-    });
+
+    class PipeGuard {
+    public:
+        PipeGuard(int fd0, int fd1)
+            : m_fd0(fd0)
+            , m_fd1(fd1)
+        {
+        }
+
+        ~PipeGuard()
+        {
+            ::close(m_fd0);
+            ::close(m_fd1);
+        }
+
+        PipeGuard(const PipeGuard&) = delete;
+        PipeGuard& operator=(const PipeGuard&) = delete;
+
+    private:
+        int m_fd0{-1};
+        int m_fd1{-1};
+    } close_fds(fds[0], fds[1]);
 
     std::atomic<int> fired{0};
     auto pending = MakeReadableEvent(poller, fds[0], fired);

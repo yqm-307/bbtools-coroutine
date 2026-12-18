@@ -7,7 +7,7 @@
 #include <optional>
 #include <vector>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 /**
  * @brief 页对齐后的精确可用容量与保护属性；0 字节非法。
@@ -60,4 +60,4 @@ struct RuntimeOptions {
     std::optional<StackConfig> stacks;
 };
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

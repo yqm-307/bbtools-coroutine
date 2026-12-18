@@ -5,7 +5,7 @@
 #pragma once
 #include <bbt/coroutine/object/ManagerBase.hpp>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 template <class TKey, class TMember> const TKey& MemberBase<TKey, TMember>::GetMemberId() const
 {
@@ -151,4 +151,4 @@ template <class TKey, class TMember> MemberBase<TKey, TMember>::~MemberBase() no
         manager->_OnMemberDestroy(m_entry);
 }
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

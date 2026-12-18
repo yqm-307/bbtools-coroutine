@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-18",
+  "commit": "79555634b9bce0510f2beb398f9c2ba84f6b0d9f",
+  "base": "43c5cb5f9f45d6656f1df3aa07d73866b4fdde20",
+  "result": "pass",
+  "reviewer": "acpx reviewer",
+  "summary": "两轮独立只读审查及复核均 PASS（0 P0 / 0 P1 / 0 P2 / 0 P3）：确认 bbtco_defer / detail::Defer / _DeferHelper / Test_defer.cc 已彻底清理且未误伤 DriverWakeDeferral / DeferDestroyEvent / std::defer_lock；复核确认 P2-01（chan 与 coroutine 示例局部 RAII 关闭守卫）、P2-02（迁移说明零旧标识符残留）与 P3-01（fd 守卫改用不可复制私有 class）全部关闭。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "首轮审查给出 P2-01/P2-02 与 P3-01；增量复核 7955563 确认全部关闭（0 P0 / 0 P1 / 0 P2 / 0 P3），17 个公共头文件与 plugin.py SHA-256 全部一致。",
+      "evidence": {
+        "reviewer": "acpx reviewer",
+        "scope": "43c5cb5f9f45d6656f1df3aa07d73866b4fdde20..79555634b9bce0510f2beb398f9c2ba84f6b0d9f (commits bf34ac4, 7955563)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      "review_prep R-409 coroutine-sugar 对 ::Create() 命中来自 third-party/bbtools-pub 上游规则仍引用已移除宏，属已知预期提示（未改 submodule）。"
+    ]
+  }
+}

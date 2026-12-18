@@ -26,8 +26,7 @@ namespace {
  * 把 libbbt_coroutine.so 晚期 dlopen（initial-exec 变量在 dlopen 库中会
  * 解析失败）。本诊断仅服务启动期链接的诊断构建，不承诺 dlopen 场景。
  */
-thread_local bbt::coroutine::detail::StackBudgetState* t_active_state
-    __attribute__((tls_model("initial-exec"))){nullptr};
+thread_local bbt::co::detail::StackBudgetState* t_active_state __attribute__((tls_model("initial-exec"))){nullptr};
 
 /**
  * 读真实硬件 SP。必须用 %rsp 而不是局部变量地址：局部变量落在编译器
@@ -42,7 +41,7 @@ __attribute__((noinline, no_instrument_function)) inline uintptr_t ReadHardwareS
 
 } // namespace
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 __attribute__((noinline, no_instrument_function)) StackBudgetState*
 ExchangeActiveStackBudgetState(StackBudgetState* next) noexcept
@@ -57,7 +56,7 @@ __attribute__((noinline, no_instrument_function)) StackBudgetState* GetActiveSta
     return t_active_state;
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail
 
 /**
  * hook 只做基本整数/指针操作：不分配、不日志、不抛异常、不取锁、
@@ -74,7 +73,7 @@ __attribute__((noinline, no_instrument_function)) StackBudgetState* GetActiveSta
 extern "C" __attribute__((no_instrument_function)) void
 __cyg_profile_func_enter(void* this_fn, void* call_site) noexcept
 {
-    using bbt::coroutine::detail::StackBudgetState;
+    using bbt::co::detail::StackBudgetState;
 
     StackBudgetState* state = t_active_state;
     if (state == nullptr)

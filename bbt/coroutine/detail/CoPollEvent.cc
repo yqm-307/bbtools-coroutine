@@ -31,7 +31,7 @@
  * CommitPark 在 Processer 线程消费；终态之后任何触发都返回 -1。
  * 槽位 epoch>0 后永不擦除，恢复侧才能事后比对代际；close 线性化见 hpp 的 BeginFdClose/EndFdClose。
  */
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 namespace {
 using Counter = BaseStatsCounter;
@@ -927,4 +927,4 @@ int CoPollEvent::_Complete(short trigger_events)
     return 0;
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

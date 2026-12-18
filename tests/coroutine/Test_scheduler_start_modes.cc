@@ -29,8 +29,8 @@
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 
-using namespace bbt::coroutine;
-using namespace bbt::coroutine::detail;
+using namespace bbt::co;
+using namespace bbt::co::detail;
 
 BOOST_AUTO_TEST_SUITE(SchedulerStartModesTest)
 

@@ -12,7 +12,7 @@
 #define BBTCO_MAIN()                                                                                                   \
     int main()                                                                                                         \
     {                                                                                                                  \
-        return ::bbt::coroutine::RuntimeMain::Run(&bbtco_main).exit_code;                                              \
+        return ::bbt::co::RuntimeMain::Run(&bbtco_main).exit_code;                                                     \
     }
 
 /**
@@ -21,7 +21,7 @@
 #define BBTCO_MAIN_WITH_HOOK()                                                                                         \
     int main()                                                                                                         \
     {                                                                                                                  \
-        return ::bbt::coroutine::RuntimeMain::Run(&bbtco_main, &bbtco_main_thread_hook).exit_code;                     \
+        return ::bbt::co::RuntimeMain::Run(&bbtco_main, &bbtco_main_thread_hook).exit_code;                            \
     }
 
 /**
@@ -30,8 +30,7 @@
 #define BBTCO_MAIN_WITH_OPTIONS(options_expr)                                                                          \
     int main()                                                                                                         \
     {                                                                                                                  \
-        return ::bbt::coroutine::RuntimeMain::RunWithOptions(&bbtco_main, nullptr, [] { return (options_expr); })      \
-            .exit_code;                                                                                                \
+        return ::bbt::co::RuntimeMain::RunWithOptions(&bbtco_main, nullptr, [] { return (options_expr); }).exit_code;  \
     }
 
 /**
@@ -40,7 +39,7 @@
 #define BBTCO_MAIN_WITH_HOOK_AND_OPTIONS(options_expr)                                                                 \
     int main()                                                                                                         \
     {                                                                                                                  \
-        return ::bbt::coroutine::RuntimeMain::RunWithOptions(                                                          \
+        return ::bbt::co::RuntimeMain::RunWithOptions(                                                                 \
                    &bbtco_main, &bbtco_main_thread_hook, [] { return (options_expr); })                                \
             .exit_code;                                                                                                \
     }
@@ -51,7 +50,7 @@
 #define BBTCO_MAIN_WITH_SETUP()                                                                                        \
     int main()                                                                                                         \
     {                                                                                                                  \
-        return ::bbt::coroutine::RuntimeMain::RunWithSetup(&setup_runtime, &bbtco_main).exit_code;                     \
+        return ::bbt::co::RuntimeMain::RunWithSetup(&setup_runtime, &bbtco_main).exit_code;                            \
     }
 
 /**
@@ -60,8 +59,7 @@
 #define BBTCO_MAIN_WITH_SETUP_AND_HOOK()                                                                               \
     int main()                                                                                                         \
     {                                                                                                                  \
-        return ::bbt::coroutine::RuntimeMain::RunWithSetup(&setup_runtime, &bbtco_main, &bbtco_main_thread_hook)       \
-            .exit_code;                                                                                                \
+        return ::bbt::co::RuntimeMain::RunWithSetup(&setup_runtime, &bbtco_main, &bbtco_main_thread_hook).exit_code;   \
     }
 
 /**
@@ -70,7 +68,7 @@
 #define BBTCO_MAIN_WITH_SETUP_AND_OPTIONS(options_expr)                                                                \
     int main()                                                                                                         \
     {                                                                                                                  \
-        return ::bbt::coroutine::RuntimeMain::RunWithSetupAndOptions(                                                  \
+        return ::bbt::co::RuntimeMain::RunWithSetupAndOptions(                                                         \
                    &setup_runtime, &bbtco_main, nullptr, [] { return (options_expr); })                                \
             .exit_code;                                                                                                \
     }
@@ -81,7 +79,7 @@
 #define BBTCO_MAIN_WITH_SETUP_HOOK_AND_OPTIONS(options_expr)                                                           \
     int main()                                                                                                         \
     {                                                                                                                  \
-        return ::bbt::coroutine::RuntimeMain::RunWithSetupAndOptions(                                                  \
+        return ::bbt::co::RuntimeMain::RunWithSetupAndOptions(                                                         \
                    &setup_runtime, &bbtco_main, &bbtco_main_thread_hook, [] { return (options_expr); })                \
             .exit_code;                                                                                                \
     }
@@ -92,8 +90,7 @@
 #define BBTCO_MAIN_WITH_SETUP_AND_HOST_HOOK()                                                                          \
     int main()                                                                                                         \
     {                                                                                                                  \
-        return ::bbt::coroutine::RuntimeMain::RunWithSetupAndHostHook(                                                 \
-                   &setup_runtime, &bbtco_main, &bbtco_main_host_hook)                                                 \
+        return ::bbt::co::RuntimeMain::RunWithSetupAndHostHook(&setup_runtime, &bbtco_main, &bbtco_main_host_hook)     \
             .exit_code;                                                                                                \
     }
 
@@ -103,7 +100,7 @@
 #define BBTCO_MAIN_WITH_SETUP_HOST_HOOK_AND_OPTIONS(options_expr)                                                      \
     int main()                                                                                                         \
     {                                                                                                                  \
-        return ::bbt::coroutine::RuntimeMain::RunWithSetupHostHookAndOptions(                                          \
+        return ::bbt::co::RuntimeMain::RunWithSetupHostHookAndOptions(                                                 \
                    &setup_runtime, &bbtco_main, &bbtco_main_host_hook, [] { return (options_expr); })                  \
             .exit_code;                                                                                                \
     }

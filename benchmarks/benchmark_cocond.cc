@@ -1,6 +1,6 @@
 #include <bbt/coroutine/coroutine.hpp>
 
-using CoId = bbt::coroutine::detail::CoroutineId;
+using CoId = bbt::co::detail::CoroutineId;
 
 class WatchDog {
 public:
@@ -32,7 +32,7 @@ int main()
     volatile bool is_stop{false};
     g_scheduler->Start();
 
-    auto cocond = bbtco_make_cocond();
+    auto cocond = bbt::co::sync::CoCond::Create();
 
     for (int i = 0; i < ncount; ++i) {
         bbtco_desc("这个协程不停的 wait, 在醒来后将自己wait次数加1") [&, i]() {

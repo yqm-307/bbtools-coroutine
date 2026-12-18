@@ -5,7 +5,7 @@
 #pragma once
 #include <bbt/coroutine/sync/CoLockGuard.hpp>
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 template <typename Mutex>
 CoLockGuard<Mutex>::CoLockGuard(const std::shared_ptr<Mutex>& m) noexcept(false)
@@ -137,4 +137,4 @@ template <typename Mutex> std::shared_ptr<Mutex> CoUniqueLock<Mutex>::mutex() co
     return m_mutex;
 }
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync

@@ -5,7 +5,7 @@
 #pragma once
 #include <iostream>
 
-namespace bbt::coroutine::utils {
+namespace bbt::co::utils {
 
 /**
  * @brief 调试打印的唯一入口：vfprintf 到 stdout 后立即 flush（崩溃时最后几行还在）。
@@ -18,7 +18,7 @@ void VPrint(const char* fmt, ...);
 /**
  * @brief 格式化打印；开启调试时才展开成一次 VPrint 调用
  */
-#define __g_bbt_debug_printf(fmt, ...) bbt::coroutine::utils::VPrint(fmt, ##__VA_ARGS__)
+#define __g_bbt_debug_printf(fmt, ...) bbt::co::utils::VPrint(fmt, ##__VA_ARGS__)
 
 /**
  * @brief 带 `[文件:行 函数]` 前缀的打印，用来定位调用点
@@ -51,4 +51,4 @@ void VPrint(const char* fmt, ...);
 #define g_bbt_dbgp_full(msg)
 #endif
 
-} // namespace bbt::coroutine::utils
+} // namespace bbt::co::utils

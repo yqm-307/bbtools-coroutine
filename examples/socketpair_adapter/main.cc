@@ -7,7 +7,7 @@
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 using namespace std::chrono_literals;
 
 bool ReceiveFd()
@@ -17,11 +17,28 @@ bool ReceiveFd()
         std::perror("socketpair");
         return false;
     }
-    bbtco_defer
-    {
-        ::close(fds[0]);
-        ::close(fds[1]);
-    };
+
+    class SocketPairGuard {
+    public:
+        SocketPairGuard(int fd0, int fd1)
+            : m_fd0(fd0)
+            , m_fd1(fd1)
+        {
+        }
+
+        ~SocketPairGuard()
+        {
+            ::close(m_fd0);
+            ::close(m_fd1);
+        }
+
+        SocketPairGuard(const SocketPairGuard&) = delete;
+        SocketPairGuard& operator=(const SocketPairGuard&) = delete;
+
+    private:
+        int m_fd0{-1};
+        int m_fd1{-1};
+    } close_guard(fds[0], fds[1]);
 
     sync::CombinedWaitOptions options;
     options.want_readable = true;

@@ -25,7 +25,7 @@
 #include <bbt/coroutine/diagnostic/detail/SyncWaitDiagnostics.hpp>
 #include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 /**
  * @name stream operators
@@ -847,6 +847,11 @@ private:
 #endif
 };
 
+template <class TItem, int Max> typename Chan<TItem, Max>::SPtr Chan<TItem, Max>::Create()
+{
+    return std::make_shared<Chan<TItem, Max>>();
+}
+
 template <class TItem, int Max>
 Chan<TItem, Max>::Chan()
     : m_core(std::make_shared<Core>())
@@ -939,6 +944,11 @@ template <class TItem, int Max> size_t Chan<TItem, Max>::size() const
 template <class TItem, int Max> ChanInstanceStats Chan<TItem, Max>::Stats() const noexcept
 {
     return m_core->Stats();
+}
+
+template <class TItem> typename Chan<TItem, 0>::SPtr Chan<TItem, 0>::Create()
+{
+    return std::make_shared<Chan<TItem, 0>>();
 }
 
 template <class TItem>

@@ -16,7 +16,7 @@
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/detail/GlobalConfig.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 namespace {
 
@@ -1170,4 +1170,4 @@ ProcesserDriverStatus Processer::_UnregisterDriver(uint64_t generation)
     return ProcesserDriverStatus::Ok;
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

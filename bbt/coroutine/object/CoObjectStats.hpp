@@ -8,7 +8,7 @@
 #include <mutex>
 #include <string_view>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 /**
  * @brief 某个 kind 的对象计数快照。
@@ -93,4 +93,4 @@ private:
 CoObjectCounters& GetOrCreateCoObjectCounters(std::string_view kind);
 
 } // namespace detail
-} // namespace bbt::coroutine
+} // namespace bbt::co

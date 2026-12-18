@@ -272,7 +272,7 @@ scaling_probe_replace("    _WaitEnqueueQuiescent();"
 scaling_probe_replace("\n}\n\nbool Processer::_HasDriverOwnership()"
     "\n    ::ScalingAdmissionProbe(this, 4);\n}\n\nbool Processer::_HasDriverOwnership()")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/Processer_scaling_probe.cc"
-    "#include <bbt/coroutine/detail/Processer.hpp>\nvoid ScalingAdmissionProbe(bbt::coroutine::detail::Processer*, int);\n${_sc_probe}")
+    "#include <bbt/coroutine/detail/Processer.hpp>\nvoid ScalingAdmissionProbe(bbt::co::detail::Processer*, int);\n${_sc_probe}")
 target_sources(Test_scheduler_scaling PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/Processer_scaling_probe.cc")
 set(_sc_scheduler "${PROJECT_SOURCE_DIR}/bbt/coroutine/detail/Scheduler.cc")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_sc_scheduler}")
@@ -382,7 +382,6 @@ bbt_unit_test(Test_coselect TIMEOUT 30 LABELS "unit")
 bbt_unit_test(Test_comutex LABELS "smoke;unit" TIMEOUT 60)
 bbt_unit_test(Test_lockguard LABELS "unit")
 bbt_unit_test(Test_rwlock_guard LABELS "unit")
-bbt_unit_test(Test_defer LABELS "unit")
 bbt_unit_test(Test_profiler LABELS "unit")
 bbt_unit_test(Test_co_rwmutex TIMEOUT 30 LABELS "unit")
 bbt_unit_test(Test_coevent LABELS "smoke;unit" TIMEOUT 60)
@@ -508,20 +507,20 @@ file(MAKE_DIRECTORY ${BBT_NEGATIVE_DIR})
 # 正向对照：同款 include + 合法 24B 载荷 + 合法自定义登记 ID 必须通过编译，
 # 证明后续负例的失败只来自被检查的断言，而非公共头/命名空间本身。
 file(WRITE ${BBT_NEGATIVE_DIR}/ok_24b.cc
-    "#include <bbt/coroutine/sync/CoEventValue.hpp>\nstruct OkPayload { unsigned char b[24]; };\nBBT_COEVENT_VALUE_REGISTER_TYPE(OkPayload, 0x100);\nint main() { auto v = bbt::coroutine::CoEventValue::From(OkPayload{}); (void)v; return 0; }\n")
+    "#include <bbt/coroutine/sync/CoEventValue.hpp>\nstruct OkPayload { unsigned char b[24]; };\nBBT_COEVENT_VALUE_REGISTER_TYPE(OkPayload, 0x100);\nint main() { auto v = bbt::co::CoEventValue::From(OkPayload{}); (void)v; return 0; }\n")
 
 # 容量负例：类型已合法登记（ID 合法），唯一可能的编译错误就是 24B 容量断言。
 file(WRITE ${BBT_NEGATIVE_DIR}/too_large.cc
-    "#include <bbt/coroutine/sync/CoEventValue.hpp>\nstruct Oversize { unsigned char b[25]; };\nBBT_COEVENT_VALUE_REGISTER_TYPE(Oversize, 0x1ff);\nint main() { auto v = bbt::coroutine::CoEventValue::From(Oversize{}); (void)v; return 0; }\n")
+    "#include <bbt/coroutine/sync/CoEventValue.hpp>\nstruct Oversize { unsigned char b[25]; };\nBBT_COEVENT_VALUE_REGISTER_TYPE(Oversize, 0x1ff);\nint main() { auto v = bbt::co::CoEventValue::From(Oversize{}); (void)v; return 0; }\n")
 # ID 负例：登记 ID=1 越出自定义区间，须命中区间断言。
 file(WRITE ${BBT_NEGATIVE_DIR}/bad_id.cc
-    "#include <bbt/coroutine/sync/CoEventValue.hpp>\nstruct BadId { int a; };\nBBT_COEVENT_VALUE_REGISTER_TYPE(BadId, 1);\nint main() { return (int)bbt::coroutine::CoEventValueTraits<BadId>::id; }\n")
+    "#include <bbt/coroutine/sync/CoEventValue.hpp>\nstruct BadId { int a; };\nBBT_COEVENT_VALUE_REGISTER_TYPE(BadId, 1);\nint main() { return (int)bbt::co::CoEventValueTraits<BadId>::id; }\n")
 
 # 指针层级负例：超过 kCoEventValueMaxPointerDepth 的层级 ID 会 uint32 回绕并
 # 与低位类型撞号，必须由 traits 的 static_assert 拒绝（而非静默回绕）。
 # 正向对照：合法深度见 ok_24b.cc 与 Test_coeventvalue 的 t_pointer_depth_within_capacity。
 file(WRITE ${BBT_NEGATIVE_DIR}/too_deep.cc
-    "#include <bbt/coroutine/sync/CoEventValue.hpp>\nusing P1 = int*; using P2 = P1*; using P3 = P2*; using P4 = P3*;\nusing P5 = P4*; using P6 = P5*; using P7 = P6*; using P8 = P7*;\nint main() { return (int)bbt::coroutine::CoEventValueTraits<P8>::id; }\n")
+    "#include <bbt/coroutine/sync/CoEventValue.hpp>\nusing P1 = int*; using P2 = P1*; using P3 = P2*; using P4 = P3*;\nusing P5 = P4*; using P6 = P5*; using P7 = P6*; using P8 = P7*;\nint main() { return (int)bbt::co::CoEventValueTraits<P8>::id; }\n")
 
 try_compile(_bbt_pos_compiled
     ${PROJECT_BINARY_DIR}/negative_compile/ok_24b

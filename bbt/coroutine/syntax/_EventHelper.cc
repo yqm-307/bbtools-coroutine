@@ -3,7 +3,7 @@
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/pool/CoPool.hpp>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 _EventHelper::_EventHelper(int fd, short event, int ms)
     : m_fd(fd)
@@ -75,4 +75,4 @@ int _EventHelper::operator-(const ExtCoEventCallback& event_handle)
     return m_pollevent->StartListen(m_timeout);
 }
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

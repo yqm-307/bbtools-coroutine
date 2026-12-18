@@ -15,7 +15,7 @@ namespace {
 void EnsureRuntime()
 {
     static std::once_flag once;
-    std::call_once(once, []() { bbt::coroutine::detail::Scheduler::GetInstance()->Start(); });
+    std::call_once(once, []() { bbt::co::detail::Scheduler::GetInstance()->Start(); });
 }
 } // namespace
 
@@ -26,7 +26,7 @@ BOOST_AUTO_TEST_SUITE(ProfilerTest)
  */
 BOOST_AUTO_TEST_CASE(t_event_counters)
 {
-    auto& profiler = bbt::coroutine::detail::Profiler::GetInstance();
+    auto& profiler = bbt::co::detail::Profiler::GetInstance();
     BOOST_REQUIRE(profiler != nullptr);
     profiler->Reset();
 
@@ -72,7 +72,7 @@ BOOST_AUTO_TEST_CASE(t_event_counters)
  */
 BOOST_AUTO_TEST_CASE(t_profileinfo_zero_elapsed)
 {
-    auto& profiler = bbt::coroutine::detail::Profiler::GetInstance();
+    auto& profiler = bbt::co::detail::Profiler::GetInstance();
     BOOST_REQUIRE(profiler != nullptr);
 
     /**
@@ -95,7 +95,7 @@ BOOST_AUTO_TEST_CASE(t_profileinfo_zero_elapsed)
  */
 BOOST_AUTO_TEST_CASE(t_dumpstderr_empty)
 {
-    auto& profiler = bbt::coroutine::detail::Profiler::GetInstance();
+    auto& profiler = bbt::co::detail::Profiler::GetInstance();
     BOOST_REQUIRE(profiler != nullptr);
 
     profiler->OnEvent_StartScheudler();
@@ -112,11 +112,11 @@ BOOST_AUTO_TEST_CASE(t_dumpstderr_empty)
  */
 BOOST_AUTO_TEST_CASE(t_processer_lifecycle)
 {
-    auto& profiler = bbt::coroutine::detail::Profiler::GetInstance();
+    auto& profiler = bbt::co::detail::Profiler::GetInstance();
     BOOST_REQUIRE(profiler != nullptr);
     profiler->Reset();
 
-    auto proc = bbt::coroutine::detail::Processer::Create();
+    auto proc = bbt::co::detail::Processer::Create();
     BOOST_REQUIRE(proc != nullptr);
 
     profiler->OnEvent_StartProcesser(proc);
@@ -163,7 +163,7 @@ BOOST_AUTO_TEST_CASE(t_scheduler_run_then_profile)
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
 
-    auto& profiler = bbt::coroutine::detail::Profiler::GetInstance();
+    auto& profiler = bbt::co::detail::Profiler::GetInstance();
     std::string info;
     profiler->ProfileInfo(info);
     BOOST_TEST(!info.empty());

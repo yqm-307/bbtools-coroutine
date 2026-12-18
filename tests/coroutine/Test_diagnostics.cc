@@ -4,7 +4,7 @@
 
 #include <bbt/coroutine/diagnostic/Diagnostics.hpp>
 
-using namespace bbt::coroutine::diagnostics;
+using namespace bbt::co::diagnostics;
 
 #ifndef BBT_COROUTINE_ENABLE_DIAGNOSTICS
 
@@ -35,7 +35,7 @@ BOOST_AUTO_TEST_CASE(disabled_build_has_only_stubs)
 #include <vector>
 #include <bbt/coroutine/coroutine.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 using namespace std::chrono_literals;
 
 namespace {
@@ -187,7 +187,7 @@ BOOST_AUTO_TEST_CASE(window_control_validates_clamps_invalidates_and_reuses)
     BOOST_CHECK(Enable() == SwitchStatus::Busy);
     BOOST_CHECK_EQUAL(Status().generation, first.generation);
 
-    auto gate = std::make_shared<sync::CoSignal>();
+    auto gate = sync::CoSignal::Create();
     auto pending = Post([gate] { return gate->Wait(WaitDeadline()); });
     RequireParked(1);
     BOOST_REQUIRE(WaitUntil([&] {
@@ -223,7 +223,7 @@ BOOST_AUTO_TEST_CASE(timed_two_mutex_cycle_disappears_after_release)
     BOOST_REQUIRE(Enable() == SwitchStatus::Ok);
     auto a = sync::CoMutex::Create();
     auto b = sync::CoMutex::Create();
-    auto gate = std::make_shared<sync::Chan<int, 1>>();
+    auto gate = sync::Chan<int, 1>::Create();
     auto first = Post([=] {
         a->Lock();
         const int ready = WaitForGate(gate);
@@ -305,7 +305,7 @@ BOOST_AUTO_TEST_CASE(shared_readers_are_not_a_unique_holder_or_cycle)
     const DisableOnExit cleanup;
     BOOST_REQUIRE(Enable() == SwitchStatus::Ok);
     auto rw = sync::CoRWMutex::Create();
-    auto gate = std::make_shared<sync::CoSignal>();
+    auto gate = sync::CoSignal::Create();
     const auto read = [=] {
         if (rw->RLock() != 0)
             return false;
@@ -358,7 +358,7 @@ BOOST_AUTO_TEST_CASE(hotspot_rankings_separate_completed_time_from_frequency_and
             return result;
         });
     };
-    auto short_gate = std::make_shared<sync::CoSignal>();
+    auto short_gate = sync::CoSignal::Create();
     auto short_holder = hold(frequent, short_gate);
     RequireParked(1);
     BOOST_REQUIRE_EQUAL(
@@ -386,7 +386,7 @@ BOOST_AUTO_TEST_CASE(hotspot_rankings_separate_completed_time_from_frequency_and
     BOOST_REQUIRE_GT(short_stats.total_wait_ns, 0u);
     BOOST_REQUIRE_LT(short_stats.total_wait_ns, 1'000'000'000u);
 
-    auto slow_gate = std::make_shared<sync::CoSignal>();
+    auto slow_gate = sync::CoSignal::Create();
     auto slow_holder = hold(slow, slow_gate);
     RequireParked(1);
     auto contender = Post([slow] {
@@ -439,10 +439,10 @@ BOOST_AUTO_TEST_CASE(non_lock_waits_and_pool_slices_have_the_right_attribution)
     const DisableOnExit cleanup;
     BOOST_REQUIRE(Enable() == SwitchStatus::Ok);
     auto cond = sync::CoCond::Create();
-    auto signal = std::make_shared<sync::CoSignal>();
+    auto signal = sync::CoSignal::Create();
     auto waiter = sync::CoWaiter::Create();
-    auto channel = std::make_shared<sync::Chan<int, 1>>();
-    auto selected = std::make_shared<sync::Chan<int, 1>>();
+    auto channel = sync::Chan<int, 1>::Create();
+    auto selected = sync::Chan<int, 1>::Create();
     auto on_cond = Post([cond] { return cond->WaitFor(kWaitMs); });
     auto on_signal = Post([signal] { return signal->Wait(WaitDeadline()); });
     auto on_waiter = Post([waiter] { return waiter->WaitWithTimeout(kWaitMs); });
@@ -473,7 +473,7 @@ BOOST_AUTO_TEST_CASE(non_lock_waits_and_pool_slices_have_the_right_attribution)
     RequireDrained();
 
     auto work_pool = pool::CoPool::Create(1);
-    auto gate = std::make_shared<sync::CoSignal>();
+    auto gate = sync::CoSignal::Create();
     auto task = work_pool->SubmitWithFuture([gate] {
         if (gate->Wait(WaitDeadline()) != WaitStatus::Completed)
             throw std::runtime_error("Pool task was not released");
@@ -520,7 +520,7 @@ BOOST_AUTO_TEST_CASE(oversized_queries_cap_each_output_list)
     const DisableOnExit cleanup;
     BOOST_REQUIRE(Enable() == SwitchStatus::Ok);
     constexpr std::size_t limit = 100;
-    auto gate = std::make_shared<sync::CoSignal>();
+    auto gate = sync::CoSignal::Create();
     std::vector<std::future<WaitStatus>> waiting;
     for (std::size_t i = 0; i < limit + 8; ++i)
         waiting.push_back(Post([gate] { return gate->Wait(WaitDeadline()); }));

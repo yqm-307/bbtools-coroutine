@@ -8,7 +8,7 @@
 #include <vector>
 #include <bbt/coroutine/detail/Stack.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 /**
  * @brief 池与桶共用的历史计数；全部由池锁保护。
@@ -77,4 +77,4 @@ struct StackBucket {
     StackPoolCounters counters;
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

@@ -9,7 +9,7 @@
 #include <bbt/coroutine/detail/Define.hpp>
 #include <bbt/coroutine/detail/GlobalConfig.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 detail::Coroutine::Ptr current_coroutine = nullptr;
 
 /**
@@ -29,7 +29,7 @@ BOOST_AUTO_TEST_CASE(t_coroutine_run)
 
     std::atomic_int sign_value = 0;
 
-    current_coroutine = bbt::coroutine::detail::Coroutine::Create(kHeavyCoStackSize, [&sign_value, &ncount]() {
+    current_coroutine = bbt::co::detail::Coroutine::Create(kHeavyCoStackSize, [&sign_value, &ncount]() {
         for (int i = 0; i < 10000; ++i) {
             BOOST_CHECK_EQUAL(sign_value, 1);
             sign_value--;

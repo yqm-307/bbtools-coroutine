@@ -12,7 +12,7 @@
 #include <bbt/coroutine/stats/RuntimeStats.hpp>
 #include <bbt/coroutine/utils/lockfree/concurrentqueue.h>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 /**
  * @brief 一个 Processer 单槽 driver 绑定的「代」（generation）。
@@ -360,4 +360,4 @@ private:
 #endif
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

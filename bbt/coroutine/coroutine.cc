@@ -9,7 +9,7 @@
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/detail/CoPoller.hpp>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 bool IsInCoroutineContext()
 {
@@ -63,4 +63,4 @@ size_t GetLocalCoroutineStackSize()
     return coroutine->GetStackSize();
 }
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

@@ -10,7 +10,7 @@
 #include <mutex>
 #include <boost/intrusive/set.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 class Coroutine;
 class CfsRunQueue;
 
@@ -86,6 +86,6 @@ private:
     double m_floor{0};
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail
 
 #include <bbt/coroutine/detail/__TCfsRunQueue.hpp>

@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 enum class BaseStatsCounter : std::size_t {
     PollEventRegistered,
@@ -190,4 +190,4 @@ template <class Snapshot> void StampBaseStats(Snapshot& snapshot) noexcept
     snapshot.sample_time_ns = time.sample_time_ns;
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

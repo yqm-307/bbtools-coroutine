@@ -42,12 +42,12 @@ namespace {
 void EnsureRuntime()
 {
     static std::once_flag once;
-    std::call_once(once, []() { bbt::coroutine::detail::Scheduler::GetInstance()->Start(); });
+    std::call_once(once, []() { bbt::co::detail::Scheduler::GetInstance()->Start(); });
 }
 } // namespace
 
-using namespace bbt::coroutine;
-using namespace bbt::coroutine::sync;
+using namespace bbt::co;
+using namespace bbt::co::sync;
 
 namespace {
 
@@ -100,7 +100,7 @@ BOOST_AUTO_TEST_CASE(t_DL_01_hold_lock_await)
 {
     BOOST_TEST_MESSAGE("[DL-01] Hold lock + bbtco_sleep: verifying no deadlock");
 
-    auto mutex = bbtco_make_comutex();
+    auto mutex = sync::CoMutex::Create();
     const int nco = 20;
 
     /**
@@ -162,7 +162,7 @@ BOOST_AUTO_TEST_CASE(t_DL_02_destructor_race_deadlock)
 {
     BOOST_TEST_MESSAGE("[DL-02] 2-thread comutex stress: verifying no destructor-race deadlock (regression)");
 
-    auto mutex = bbtco_make_comutex();
+    auto mutex = sync::CoMutex::Create();
     const int nco = 10;
     const int duration_ms = 5000;
     std::atomic_int ops{0};
@@ -387,7 +387,7 @@ BOOST_AUTO_TEST_CASE(t_UAF_03_raii_shared_ptr_guard)
      * 注意：Lock() 必须在协程内调用，此处只验证编译期类型约束
      */
     {
-        auto mutex = bbtco_make_comutex();
+        auto mutex = sync::CoMutex::Create();
         {
             /**
              * CoLockGuard 接受 shared_ptr — 编译通过即验证成功
@@ -409,7 +409,7 @@ BOOST_AUTO_TEST_CASE(t_UAF_03_raii_shared_ptr_guard)
      * 验证 CoReadLock / CoWriteLock 接受 CoRWMutex::SPtr（defer_lock 不实际加锁）
      */
     {
-        auto rwlock = bbtco_make_corwmutex();
+        auto rwlock = sync::CoRWMutex::Create();
         {
             CoReadLock guard(rwlock, std::defer_lock);
             BOOST_TEST(!guard.owns_lock());
@@ -437,7 +437,7 @@ BOOST_AUTO_TEST_CASE(t_UAF_04_cowaiter_shared_ptr)
 {
     BOOST_TEST_MESSAGE("[UAF-04] CoCond shared_ptr<CoWaiter>: verifying no stack UAF (regression)");
 
-    auto cond = bbtco_make_cocond();
+    auto cond = sync::CoCond::Create();
     const int n_waiters = 100;
     std::atomic_int woken{0};
     bbt::core::thread::CountDownLatch ready{n_waiters};
@@ -737,7 +737,7 @@ BOOST_AUTO_TEST_CASE(t_ML_02_copool_task_leak)
 {
     BOOST_TEST_MESSAGE("[ML-02] CoPool task leak: verifying task completion ratio");
 
-    auto pool = bbtco_make_copool(4);
+    auto pool = pool::CoPool::Create(4);
     const int n_tasks = 100;
     std::atomic_int completed{0};
     bbt::core::thread::CountDownLatch all_submitted{n_tasks};
@@ -865,7 +865,7 @@ BOOST_AUTO_TEST_CASE(t_UB_03_yieldwithcallback_lock)
 {
     BOOST_TEST_MESSAGE("[UB-03] YieldWithCallback callback lock: verifying correct unlock-before-yield pattern");
 
-    auto mutex = bbtco_make_comutex();
+    auto mutex = sync::CoMutex::Create();
     std::atomic_bool callback_called{false};
     std::atomic_int shared{0};
 
@@ -940,7 +940,7 @@ BOOST_AUTO_TEST_CASE(t_EX_01_cocond_exception_safety)
     std::atomic_int normal_woken{0};
     std::atomic_int exception_thrown{0};
 
-    auto cond = bbtco_make_cocond();
+    auto cond = sync::CoCond::Create();
     bbt::core::thread::CountDownLatch all_ready{n_normal + 1};
 
     /**

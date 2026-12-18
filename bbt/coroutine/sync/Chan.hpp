@@ -13,7 +13,7 @@
 #include <bbt/coroutine/sync/interface/IChan.hpp>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 template <class TItem, int Max> class ChannelCore;
 class CoSelect;
@@ -26,6 +26,11 @@ template <class TItem, int Max> class Chan : public IChan<TItem>, boost::noncopy
 public:
     typedef TItem ItemType;
     typedef std::shared_ptr<Chan> SPtr;
+
+    /**
+     * @brief 创建有缓冲 Chan。
+     */
+    static SPtr Create();
 
     /**
      * @brief 构造空缓冲 Chan，初始为打开状态。
@@ -141,6 +146,11 @@ template <class TItem> class Chan<TItem, 0> : private IChan<TItem>, boost::nonco
 public:
     using ItemType = TItem;
     using SPtr = std::shared_ptr<Chan>;
+
+    /**
+     * @brief 创建零缓冲 Chan。
+     */
+    static SPtr Create();
 
     Chan();
     ~Chan();
@@ -276,6 +286,6 @@ private:
     std::shared_ptr<Chan<TItem, Max>> m_chan;
 };
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync
 
 #include <bbt/coroutine/sync/__TChan.hpp>

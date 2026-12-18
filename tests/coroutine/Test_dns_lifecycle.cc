@@ -23,7 +23,7 @@ namespace {
 void EnsureRuntime()
 {
     static std::once_flag once;
-    std::call_once(once, []() { bbt::coroutine::detail::Scheduler::GetInstance()->Start(); });
+    std::call_once(once, []() { bbt::co::detail::Scheduler::GetInstance()->Start(); });
 }
 } // namespace
 
@@ -63,9 +63,9 @@ BOOST_AUTO_TEST_CASE(t_dns_bounded_wait_keeps_worker_owned)
     bbt::core::thread::CountDownLatch done{1};
     std::atomic_int status{-1};
     bbtco [gate, &done, &status]() {
-        bbt::coroutine::sync::CombinedWaitOptions options;
+        bbt::co::sync::CombinedWaitOptions options;
         options.deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds{100};
-        auto result = bbt::coroutine::detail::DnsResolver::GetInstance()->AwaitBounded(
+        auto result = bbt::co::detail::DnsResolver::GetInstance()->AwaitBounded(
             [gate]() {
                 std::unique_lock<std::mutex> lock(gate->mutex);
                 gate->cv.wait(lock, [&] { return gate->release; });
@@ -80,7 +80,7 @@ BOOST_AUTO_TEST_CASE(t_dns_bounded_wait_keeps_worker_owned)
         gate->release = true;
     }
     gate->cv.notify_all();
-    BOOST_CHECK_EQUAL(status.load(), static_cast<int>(bbt::coroutine::sync::CombinedWaitStatus::TimedOut));
+    BOOST_CHECK_EQUAL(status.load(), static_cast<int>(bbt::co::sync::CombinedWaitStatus::TimedOut));
 }
 
 BOOST_AUTO_TEST_CASE(t_dns_expired_deadline_does_not_enqueue)
@@ -90,15 +90,15 @@ BOOST_AUTO_TEST_CASE(t_dns_expired_deadline_does_not_enqueue)
     std::atomic_int status{-1};
     std::atomic_bool ran{false};
     bbtco [&]() {
-        bbt::coroutine::sync::CombinedWaitOptions options;
+        bbt::co::sync::CombinedWaitOptions options;
         options.deadline = std::chrono::steady_clock::now() - std::chrono::seconds{1};
         status.store(
             static_cast<int>(
-                bbt::coroutine::detail::DnsResolver::GetInstance()->AwaitBounded([&]() { ran.store(true); }, options)));
+                bbt::co::detail::DnsResolver::GetInstance()->AwaitBounded([&]() { ran.store(true); }, options)));
         done.Down();
     };
     BOOST_REQUIRE_EQUAL(done.WaitTimeout(2000), 0);
-    BOOST_CHECK_EQUAL(status.load(), static_cast<int>(bbt::coroutine::sync::CombinedWaitStatus::TimedOut));
+    BOOST_CHECK_EQUAL(status.load(), static_cast<int>(bbt::co::sync::CombinedWaitStatus::TimedOut));
     BOOST_CHECK(!ran.load());
 }
 
@@ -121,14 +121,14 @@ BOOST_AUTO_TEST_CASE(t_dns_coroutine_cancel_while_worker_runs)
     auto gate = std::make_shared<Gate>();
     bbt::core::thread::CountDownLatch done{1};
     std::atomic_int status{-1};
-    std::atomic<bbt::coroutine::detail::Coroutine*> co_p{nullptr};
+    std::atomic<bbt::co::detail::Coroutine*> co_p{nullptr};
 
     bbtco [gate, &done, &status, &co_p]() {
         co_p.store(g_bbt_tls_coroutine_co);
-        bbt::coroutine::sync::CombinedWaitOptions options;
+        bbt::co::sync::CombinedWaitOptions options;
         options.deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
         status.store(
-            static_cast<int>(bbt::coroutine::detail::DnsResolver::GetInstance()->AwaitBounded(
+            static_cast<int>(bbt::co::detail::DnsResolver::GetInstance()->AwaitBounded(
                 [gate]() {
                     std::unique_lock<std::mutex> lock(gate->mutex);
                     gate->entered = true;
@@ -142,15 +142,15 @@ BOOST_AUTO_TEST_CASE(t_dns_coroutine_cancel_while_worker_runs)
      * 主线程侧有界等待：协程真正挂起在 DNS 等待上（CO_SUSPEND）后再取消
      */
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds{3000};
-    while ((co_p.load() == nullptr || co_p.load()->GetStatus() != bbt::coroutine::detail::CoroutineStatus::CO_SUSPEND)
+    while ((co_p.load() == nullptr || co_p.load()->GetStatus() != bbt::co::detail::CoroutineStatus::CO_SUSPEND)
            && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     BOOST_REQUIRE(co_p.load() != nullptr);
-    BOOST_REQUIRE(co_p.load()->GetStatus() == bbt::coroutine::detail::CoroutineStatus::CO_SUSPEND);
+    BOOST_REQUIRE(co_p.load()->GetStatus() == bbt::co::detail::CoroutineStatus::CO_SUSPEND);
 
     co_p.load()->RequestCancel();
     BOOST_REQUIRE_EQUAL(done.WaitTimeout(5000), 0);
-    BOOST_CHECK_EQUAL(status.load(), static_cast<int>(bbt::coroutine::sync::CombinedWaitStatus::Cancelled));
+    BOOST_CHECK_EQUAL(status.load(), static_cast<int>(bbt::co::sync::CombinedWaitStatus::Cancelled));
 
     /**
      * 晚到的 work 仍会完成：释放 worker，证明池仍持有它能收尾
@@ -178,15 +178,15 @@ BOOST_AUTO_TEST_CASE(t_dns_pre_cancel_before_await_returns_cancelled)
          * 先请求取消，再进入等待
          */
         g_bbt_tls_coroutine_co->RequestCancel();
-        bbt::coroutine::sync::CombinedWaitOptions options;
+        bbt::co::sync::CombinedWaitOptions options;
         options.deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
         status.store(
             static_cast<int>(
-                bbt::coroutine::detail::DnsResolver::GetInstance()->AwaitBounded([&]() { ran.store(true); }, options)));
+                bbt::co::detail::DnsResolver::GetInstance()->AwaitBounded([&]() { ran.store(true); }, options)));
         done.Down();
     };
     BOOST_REQUIRE_EQUAL(done.WaitTimeout(5000), 0);
-    BOOST_CHECK_EQUAL(status.load(), static_cast<int>(bbt::coroutine::sync::CombinedWaitStatus::Cancelled));
+    BOOST_CHECK_EQUAL(status.load(), static_cast<int>(bbt::co::sync::CombinedWaitStatus::Cancelled));
     BOOST_CHECK(!ran.load());
 }
 

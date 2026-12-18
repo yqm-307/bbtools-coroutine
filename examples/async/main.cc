@@ -4,7 +4,7 @@
 
 #include <bbt/coroutine/coroutine.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 bbt_co_async int Fetch(int value)
 {
@@ -27,7 +27,7 @@ int bbtco_main()
     if (!answer)
         return 1;
 
-    auto published = Chan<int, 1>();
+    auto published = sync::Chan<int, 1>::Create();
     auto operation =
         bbt_co_bind([published](std::unique_ptr<int> value) { (void)published->TryWrite(*value); }, std::move(answer));
     bbt_co_fire std::move(operation);

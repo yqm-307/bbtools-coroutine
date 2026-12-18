@@ -6,9 +6,9 @@
  * 如果a和b不相等，则说明有协程在写的时候被切换了
  */
 
-using namespace bbt::coroutine::sync;
+using namespace bbt::co::sync;
 const int nco_num = 100;
-auto mutex = StdLockWapper{bbtco_make_comutex()};
+auto mutex = StdLockWapper{CoMutex::Create()};
 
 int a = 0;
 int b = 0;

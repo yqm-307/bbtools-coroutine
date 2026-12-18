@@ -4,7 +4,7 @@
 #include <mutex>
 #include <string>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 namespace {
 
 struct KindCounters {
@@ -97,4 +97,4 @@ CoObjectCounters& GetOrCreateCoObjectCounters(std::string_view kind)
 }
 
 } // namespace detail
-} // namespace bbt::coroutine
+} // namespace bbt::co

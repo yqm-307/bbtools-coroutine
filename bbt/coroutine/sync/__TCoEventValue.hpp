@@ -5,7 +5,7 @@
 #pragma once
 #include <bbt/coroutine/sync/CoEventValue.hpp>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 inline bool CoEventValue::HasValue() const noexcept
 {
@@ -38,4 +38,4 @@ template <class T> bool CoEventValue::Get(T& out) const noexcept
     return true;
 }
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

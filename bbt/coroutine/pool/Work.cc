@@ -4,7 +4,7 @@
  */
 #include <bbt/coroutine/pool/Work.hpp>
 
-namespace bbt::coroutine::pool {
+namespace bbt::co::pool {
 
 Work::Work(CoPoolWorkCallback&& workfunc)
     : m_callback(std::move(workfunc))
@@ -52,4 +52,4 @@ void Work::SetFinished() noexcept
         m_promise->set_value();
 }
 
-} // namespace bbt::coroutine::pool
+} // namespace bbt::co::pool

@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 /**
  * @brief 单个 worker 的计数；steal、global pull 和 admit 按任务而非批次计。
@@ -283,4 +283,4 @@ SyncStats GetSyncStats() noexcept;
  */
 ChanSelectStats GetChanSelectStats() noexcept;
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

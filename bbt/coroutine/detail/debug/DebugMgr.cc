@@ -4,7 +4,7 @@
 #include <bbt/coroutine/detail/GlobalConfig.hpp>
 #include <cstdio>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 std::unique_ptr<DebugMgr>& DebugMgr::GetInstance()
 {
@@ -153,4 +153,4 @@ void DebugMgr::Check_Trigger(CoPollEventId id)
     Assert(m_event_map.find(id) != m_event_map.end());
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

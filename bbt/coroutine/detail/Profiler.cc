@@ -5,7 +5,7 @@
 /**
  * Profiler 实现：计数器自增、worker registry 维护，以及两种输出格式（可读文本/紧凑采样）。
  */
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 Profiler::UPtr& Profiler::GetInstance()
 {
@@ -198,4 +198,4 @@ void Profiler::DumpStderr()
     }
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

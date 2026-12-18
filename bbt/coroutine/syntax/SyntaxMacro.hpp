@@ -1,7 +1,6 @@
 #pragma once
 #include <bbt/coroutine/syntax/Async.hpp>
 #include <bbt/coroutine/syntax/_CoHelper.hpp>
-#include <bbt/coroutine/syntax/_DeferHelper.hpp>
 #include <bbt/coroutine/syntax/_EventHelper.hpp>
 #include <bbt/coroutine/syntax/_WaitForHelper.hpp>
 
@@ -22,7 +21,6 @@
  *   启动并带诊断描述     bbtco_desc("name") [=]() {...};        RegistCoroutineTask(cb, desc)
  *   休眠（协程内）       bbtco_sleep(ms)                        Hook_Sleep
  *   让出执行权（协程内） bbtco_yield;                           Coroutine::YieldAndPushGCoQueue
- *   作用域结束时执行     bbtco_defer {...};                     detail::Defer（RAII 对象）
  *   等 fd 事件（协程内） bbtco_wait_for(fd, event, ms);         Coroutine::YieldUntilFdEx
  *   事件触发后起协程     bbtco_ev_r(fd) [=](int fd, short ev){} _EventHelper + CoPoller::CreateEvent
  *   绑定待执行操作       bbt_co_bind(callable, args...)
@@ -30,7 +28,6 @@
  *   顺序调用             bbt_co_await Fetch();                    普通 C++ 调用
  *   消费已保存的操作     bbt_co_await std::move(task).Run();       AsyncOperation::Run
  *   投递已绑定的操作     bbt_co_fire std::move(task);              RegistCoroutineTask(cb, bool&)
- *   创建同步原语         bbtco_make_comutex() / _cocond / _corwmutex / _copool(n)
  * @endverbatim
  *
  * 共同约定：
@@ -66,7 +63,7 @@
  *      需要不抛异常、自己处理失败时用 bbtco_noexcept。
  * 可在协程内、worker 线程或任意已初始化运行时之后的原生线程调用。
  */
-#define bbtco bbt::coroutine::_CoHelper() -
+#define bbtco bbt::co::_CoHelper() -
 
 /**
  * @brief 启动一个协程并默认引用捕获：`bbtco_ref { ... };`
@@ -83,7 +80,7 @@
  * 转调 `RegistCoroutineTask(cb, bool&)`（noexcept）：注册成功写 true，任何异常都被吞掉并写 false。
  * 注册失败时协程没有被创建，lambda 不会执行；调用者负责处理失败（重试、释放已持有资源等）。
  */
-#define bbtco_noexcept(succ) bbt::coroutine::_CoHelper(succ) +
+#define bbtco_noexcept(succ) bbt::co::_CoHelper(succ) +
 
 /**
  * @brief 启动一个带描述的协程：`bbtco_desc("name") [=]() { ... };`
@@ -91,7 +88,7 @@
  * desc 传给 `RegistCoroutineTask(cb, desc)` 并落入协程，worker 卡顿告警、诊断快照会读回它。
  * desc 必须是在协程整个生命期内有效的字符串（字面量最安全）；其余语义与 bbtco 一致。
  */
-#define bbtco_desc(desc) bbt::coroutine::_CoHelper(desc) -
+#define bbtco_desc(desc) bbt::co::_CoHelper(desc) -
 
 /**
  * @brief 协程内休眠：`bbtco_sleep(ms)`
@@ -100,24 +97,11 @@
  * 必须在协程内调用（否则断言失败）；ms <= 0 不休眠、直接返回 -1。返回值是挂起结果，
  * 不是剩余时间。
  */
-#define bbtco_sleep(ms) bbt::coroutine::detail::Hook_Sleep(ms)
+#define bbtco_sleep(ms) bbt::co::detail::Hook_Sleep(ms)
 
 #define __bbtco_concat_impl(x, y) x##y
 #define __bbtco_concat(x, y) __bbtco_concat_impl(x, y)
 #define __bbtco_joint_suffix(name, suffix) __bbtco_concat(name, suffix)
-
-#define __bbtco_defer_ex                                                                                               \
-    bbt::coroutine::detail::Defer __bbtco_joint_suffix(bbtco_defer_, __COUNTER__) = bbt::coroutine::_DeferHelper() -
-
-/**
- * @brief 作用域结束时执行：`bbtco_defer { ... };`
- *
- * 展开为一个局部 `detail::Defer` 对象，lambda 默认引用捕获 `[&]`；在对象所在作用域结束
- * （包括 return、异常展开）时执行，顺序与 C++ 析构一致：后声明的先执行。
- * 这是作用域级而不是“协程结束时”：写在函数里就是函数返回时执行。
- * 已有类型的析构能表达的清理仍用 RAII 对象，不必为了用宏再包一层 lambda。
- */
-#define bbtco_defer __bbtco_defer_ex[&]()
 
 /**
  * @brief 让出执行权：`bbtco_yield;`
@@ -138,23 +122,11 @@
     } while (0);
 
 /**
- * sync：创建同步原语，均返回 shared_ptr；协程内使用，等待只挂起协程不阻塞线程
- */
-#define bbtco_make_cocond() bbt::coroutine::sync::CoCond::Create()
-#define bbtco_make_comutex() bbt::coroutine::sync::CoMutex::Create()
-#define bbtco_make_corwmutex() bbt::coroutine::sync::CoRWMutex::Create()
-
-/**
- * copool：用最大协程数或 `CoPoolOptions` 创建池；配合 bbtco_ev_*_with_copool 使用。
- */
-#define bbtco_make_copool(pool_max_co) bbt::coroutine::pool::CoPool::Create(pool_max_co)
-
-/**
  * 禁止直接使用
  */
-#define __bbtco_event_regist_ex(fd, event, time) (*std::make_shared<bbt::coroutine::_EventHelper>(fd, event, time)) -
+#define __bbtco_event_regist_ex(fd, event, time) (*std::make_shared<bbt::co::_EventHelper>(fd, event, time)) -
 #define __bbtco_event_regist_with_copool_ex(fd, event, time, copool)                                                   \
-    (*std::make_shared<bbt::coroutine::_EventHelper>(fd, event, time, copool)) -
+    (*std::make_shared<bbt::co::_EventHelper>(fd, event, time, copool)) -
 
 #define bbtco_emev_timeout bbt::pollevent::EventOpt::TIMEOUT
 #define bbtco_emev_readable bbt::pollevent::EventOpt::READABLE
@@ -226,7 +198,7 @@
  * @param ms 超时时间，单位毫秒
  */
 #define bbtco_wait_for(fd, event, ms)                                                                                  \
-    bbt::coroutine::_WaitForHelper __bbtco_joint_suffix(_WaitForHelper_, __COUNTER__)                                  \
+    bbt::co::_WaitForHelper __bbtco_joint_suffix(_WaitForHelper_, __COUNTER__)                                         \
     {                                                                                                                  \
         fd, event, ms                                                                                                  \
     }

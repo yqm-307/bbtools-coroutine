@@ -23,7 +23,7 @@
 #include <utility>
 #include <vector>
 
-namespace bbt::coroutine::pool {
+namespace bbt::co::pool {
 
 /**
  * @brief 一个精确栈规格的 worker、队列与任务统计；request 已规范化。
@@ -342,4 +342,4 @@ private:
     std::atomic_uint64_t m_rejected_no_class{0};
 };
 
-} // namespace bbt::coroutine::pool
+} // namespace bbt::co::pool

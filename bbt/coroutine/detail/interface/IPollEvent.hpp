@@ -4,7 +4,7 @@
  * @file IPollEvent.hpp
  * @brief 轮询事件的遗留抽象：由 IPoller 在就绪时回调 Trigger。
  */
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 class IPoller;
 
 /**
@@ -23,4 +23,4 @@ public:
     virtual int GetEvent() const = 0;
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

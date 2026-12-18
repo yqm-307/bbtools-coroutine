@@ -8,7 +8,7 @@
 #pragma once
 #include <bbt/coroutine/detail/CfsRunQueue.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 inline bool CfsRunQueue::Earlier::operator()(const CfsEntity& a, const CfsEntity& b) const noexcept
 {
@@ -88,4 +88,4 @@ inline size_t CfsRunQueue::Size() const
     return m_queue.size();
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

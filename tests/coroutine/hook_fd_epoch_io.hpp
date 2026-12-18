@@ -22,17 +22,17 @@
 #ifdef BBT_TSAN_ENABLED
 inline ssize_t FdEpochRead(int fd, void* buf, size_t n)
 {
-    return bbt::coroutine::detail::Hook_Read(fd, buf, n);
+    return bbt::co::detail::Hook_Read(fd, buf, n);
 }
 
 inline ssize_t FdEpochWrite(int fd, const void* buf, size_t n)
 {
-    return bbt::coroutine::detail::Hook_Write(fd, buf, n);
+    return bbt::co::detail::Hook_Write(fd, buf, n);
 }
 
 inline int FdEpochClose(int fd)
 {
-    return bbt::coroutine::detail::Hook_Close(fd);
+    return bbt::co::detail::Hook_Close(fd);
 }
 #else
 inline ssize_t FdEpochRead(int fd, void* buf, size_t n)

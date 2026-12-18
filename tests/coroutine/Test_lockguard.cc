@@ -16,11 +16,11 @@ namespace {
 void EnsureRuntime()
 {
     static std::once_flag once;
-    std::call_once(once, []() { bbt::coroutine::detail::Scheduler::GetInstance()->Start(); });
+    std::call_once(once, []() { bbt::co::detail::Scheduler::GetInstance()->Start(); });
 }
 } // namespace
 
-using namespace bbt::coroutine::sync;
+using namespace bbt::co::sync;
 
 BOOST_AUTO_TEST_SUITE(LockGuardTest)
 
@@ -38,7 +38,7 @@ BOOST_AUTO_TEST_CASE(t_scheduler_start)
  */
 BOOST_AUTO_TEST_CASE(t_lockguard_basic)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     int a = 0;
     const int nco_num = 20;
     const int nsec = 500;
@@ -64,7 +64,7 @@ BOOST_AUTO_TEST_CASE(t_lockguard_basic)
  */
 BOOST_AUTO_TEST_CASE(t_lockguard_releases_lock)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [mutex, &l]() {
@@ -108,7 +108,7 @@ BOOST_AUTO_TEST_CASE(t_unique_default_ctor)
  */
 BOOST_AUTO_TEST_CASE(t_unique_lock_basic)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [mutex, &l]() {
@@ -127,7 +127,7 @@ BOOST_AUTO_TEST_CASE(t_unique_lock_basic)
  */
 BOOST_AUTO_TEST_CASE(t_unique_defer_lock)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [mutex, &l]() {
@@ -150,7 +150,7 @@ BOOST_AUTO_TEST_CASE(t_unique_defer_lock)
  */
 BOOST_AUTO_TEST_CASE(t_unique_try_to_lock)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [mutex, &l]() {
@@ -171,7 +171,7 @@ BOOST_AUTO_TEST_CASE(t_unique_try_to_lock)
  */
 BOOST_AUTO_TEST_CASE(t_unique_try_lock_for_timeout)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{2};
 
     /**
@@ -211,7 +211,7 @@ BOOST_AUTO_TEST_CASE(t_unique_try_lock_for_timeout)
  */
 BOOST_AUTO_TEST_CASE(t_unique_try_lock_for_success)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [mutex, &l]() {
@@ -230,7 +230,7 @@ BOOST_AUTO_TEST_CASE(t_unique_try_lock_for_success)
  */
 BOOST_AUTO_TEST_CASE(t_unique_adopt_lock)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [mutex, &l]() {
@@ -260,7 +260,7 @@ BOOST_AUTO_TEST_CASE(t_unique_adopt_lock)
  */
 BOOST_AUTO_TEST_CASE(t_unique_move_ctor)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [mutex, &l]() {
@@ -283,7 +283,7 @@ BOOST_AUTO_TEST_CASE(t_unique_move_ctor)
  */
 BOOST_AUTO_TEST_CASE(t_unique_move_assign)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [mutex, &l]() {
@@ -304,7 +304,7 @@ BOOST_AUTO_TEST_CASE(t_unique_move_assign)
  */
 BOOST_AUTO_TEST_CASE(t_unique_move_assign_release)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [mutex, &l]() {
@@ -330,7 +330,7 @@ BOOST_AUTO_TEST_CASE(t_unique_move_assign_release)
  */
 BOOST_AUTO_TEST_CASE(t_unique_destructor_unlocks)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{2};
 
     bbtco [mutex, &l]() {
@@ -359,7 +359,7 @@ BOOST_AUTO_TEST_CASE(t_unique_destructor_unlocks)
  */
 BOOST_AUTO_TEST_CASE(t_unique_exception_safety)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{2};
 
     bbtco [mutex, &l]() {
@@ -388,7 +388,7 @@ BOOST_AUTO_TEST_CASE(t_unique_exception_safety)
  */
 BOOST_AUTO_TEST_CASE(t_unique_move_then_release)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{2};
 
     bbtco [mutex, &l]() {
@@ -426,7 +426,7 @@ BOOST_AUTO_TEST_CASE(t_unique_move_then_release)
  */
 BOOST_AUTO_TEST_CASE(t_lockguard_exception_safety)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{2};
 
     bbtco [mutex, &l]() {

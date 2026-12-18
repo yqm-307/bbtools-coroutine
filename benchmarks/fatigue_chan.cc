@@ -1,7 +1,7 @@
 #include <bbt/core/clock/Clock.hpp>
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/sync/Chan.hpp>
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 int main()
 {
@@ -40,7 +40,7 @@ int main()
      * 有缓冲 channel
      */
     bbt::co::sync::Chan<uint64_t, 10000> chan2;
-    auto cond = bbtco_make_cocond();
+    auto cond = sync::CoCond::Create();
 
     bbtco_desc("写者2") [&]() {
         while (true) {

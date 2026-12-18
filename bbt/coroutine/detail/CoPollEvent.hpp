@@ -14,7 +14,7 @@
 #include <bbt/coroutine/detail/Define.hpp>
 #include <bbt/coroutine/sync/CoEventValue.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 /**
  * CoroutineEvent：一次等待的生命周期（CAS 无互斥锁）。
@@ -75,9 +75,9 @@ public:
      * 并发约定：所有读写都在拥有本事件的 CoWaiter::m_notify_mutex 临界区
      * 内完成，故本类型不再自带锁。
      */
-    void SetNotifyValue(const bbt::coroutine::CoEventValue& value) { m_notify_value = value; }
+    void SetNotifyValue(const bbt::co::CoEventValue& value) { m_notify_value = value; }
 
-    bbt::coroutine::CoEventValue GetNotifyValue() const { return m_notify_value; }
+    bbt::co::CoEventValue GetNotifyValue() const { return m_notify_value; }
 
     /**
      * 绑 fd、事件位与超时；锁内采样 fd 代际作为本次等待基线（m_wait_epoch）。若此刻 fd 已
@@ -254,7 +254,7 @@ private:
     /**
      * 本轮首胜 Notify 的载荷（见 SetNotifyValue/GetNotifyValue 的并发约定）
      */
-    bbt::coroutine::CoEventValue m_notify_value{};
+    bbt::co::CoEventValue m_notify_value{};
 
     /**
      * 建立等待时（InitFdEvent）锁内采样的 fd 代际基线（establish-epoch）；
@@ -266,4 +266,4 @@ private:
     uint64_t m_wait_epoch{0};
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

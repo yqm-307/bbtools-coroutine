@@ -5,7 +5,7 @@
 #include <bbt/coroutine/detail/LocalThread.hpp>
 #include <bbt/coroutine/detail/Processer.hpp>
 
-using namespace bbt::coroutine::detail;
+using namespace bbt::co::detail;
 
 int main()
 {

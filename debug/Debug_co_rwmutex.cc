@@ -1,6 +1,6 @@
 #include <bbt/coroutine/coroutine.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 void rwlock_test()
 {
@@ -11,7 +11,7 @@ void rwlock_test()
     int m = 0;
 
     bbtco [&]() {
-        auto rwlock = bbtco_make_corwmutex();
+        auto rwlock = sync::CoRWMutex::Create();
 
         for (int i = 0; i < nread_co; ++i) {
             bbtco [&, rwlock, i]() {

@@ -38,14 +38,14 @@ namespace {
 void EnsureRuntime()
 {
     static std::once_flag once;
-    std::call_once(once, []() { bbt::coroutine::detail::Scheduler::GetInstance()->Start(); });
+    std::call_once(once, []() { bbt::co::detail::Scheduler::GetInstance()->Start(); });
 }
 
 /**
  * 等待位探针：以 m_co_event 是否占用判定等待登记已完成，作为
  * 「第二个等待者必然落在判重分支」的阶段证据，不靠时间猜测。
  */
-struct ProbeWaiter : bbt::coroutine::sync::CoWaiter {
+struct ProbeWaiter : bbt::co::sync::CoWaiter {
     bool Busy()
     {
         std::lock_guard<std::mutex> lock(m_notify_mutex);
@@ -54,8 +54,8 @@ struct ProbeWaiter : bbt::coroutine::sync::CoWaiter {
 };
 } // namespace
 
-using namespace bbt::coroutine;
-using namespace bbt::coroutine::detail;
+using namespace bbt::co;
+using namespace bbt::co::detail;
 
 namespace {
 

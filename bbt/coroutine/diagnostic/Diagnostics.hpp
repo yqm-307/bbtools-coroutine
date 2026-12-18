@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace bbt::coroutine::diagnostics {
+namespace bbt::co::diagnostics {
 
 /**
  * @brief 控制与查询结果；Busy 表示诊断容量或并发额度暂不可用。

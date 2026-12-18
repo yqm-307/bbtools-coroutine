@@ -18,7 +18,7 @@ namespace {
 void EnsureRuntime()
 {
     static std::once_flag once;
-    std::call_once(once, []() { bbt::coroutine::detail::Scheduler::GetInstance()->Start(); });
+    std::call_once(once, []() { bbt::co::detail::Scheduler::GetInstance()->Start(); });
 }
 
 /**
@@ -52,7 +52,7 @@ void WaitCountBounded(std::atomic_int& count, int target, int timeout_ms)
 }
 } // namespace
 
-using namespace bbt::coroutine::sync;
+using namespace bbt::co::sync;
 
 BOOST_AUTO_TEST_SUITE(CoMutexTest)
 
@@ -73,7 +73,7 @@ BOOST_AUTO_TEST_CASE(t_scheduler_start)
  */
 BOOST_AUTO_TEST_CASE(t_lock_unlock)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     const int nco_num = 100;
     const int nsec = 2000;
     int a = 0;
@@ -103,7 +103,7 @@ BOOST_AUTO_TEST_CASE(t_lock_unlock)
  */
 BOOST_AUTO_TEST_CASE(t_try_lock)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     const int nco_num = 100;
 
     /**
@@ -146,7 +146,7 @@ BOOST_AUTO_TEST_CASE(t_try_lock)
  */
 BOOST_AUTO_TEST_CASE(t_reentry_lock_unlock_lock)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [mutex, &l]() {
@@ -166,7 +166,7 @@ BOOST_AUTO_TEST_CASE(t_reentry_lock_unlock_lock)
  */
 BOOST_AUTO_TEST_CASE(t_reentry_lock_unlock_loop)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [mutex, &l]() {
@@ -186,7 +186,7 @@ BOOST_AUTO_TEST_CASE(t_reentry_lock_unlock_loop)
  */
 BOOST_AUTO_TEST_CASE(t_trylock_immediate_fails_when_locked)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch holder_got_lock{1};
     bbt::core::thread::CountDownLatch holder_done{1};
     bbt::core::thread::CountDownLatch waiter_done{1};
@@ -216,7 +216,7 @@ BOOST_AUTO_TEST_CASE(t_trylock_immediate_fails_when_locked)
  */
 BOOST_AUTO_TEST_CASE(t_trylock_timeout_returns_on_timeout)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch holder_got_lock{1};
     bbt::core::thread::CountDownLatch holder_done{1};
     bbt::core::thread::CountDownLatch waiter_done{1};
@@ -251,7 +251,7 @@ BOOST_AUTO_TEST_CASE(t_trylock_timeout_returns_on_timeout)
  */
 BOOST_AUTO_TEST_CASE(t_trylock_timeout_no_dirty_state)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{1};
     int ok = 0;
 
@@ -277,7 +277,7 @@ BOOST_AUTO_TEST_CASE(t_trylock_timeout_no_dirty_state)
  */
 BOOST_AUTO_TEST_CASE(t_trylock_immediate_succeeds_when_free)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [mutex, &l]() {
@@ -295,7 +295,7 @@ BOOST_AUTO_TEST_CASE(t_trylock_immediate_succeeds_when_free)
  */
 BOOST_AUTO_TEST_CASE(t_trylock_ms_succeeds_when_free)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [mutex, &l]() {
@@ -325,7 +325,7 @@ BOOST_AUTO_TEST_CASE(t_trylock_ms_succeeds_when_free)
 BOOST_AUTO_TEST_CASE(t_unlock_handoff_single_wake_payload_visible)
 {
     struct CaseState {
-        CoMutex::SPtr mutex{bbtco_make_comutex()};
+        CoMutex::SPtr mutex{CoMutex::Create()};
         std::atomic_int x{0};
         std::atomic_int attempts{0};
         std::atomic_int acquired{0};
@@ -398,7 +398,7 @@ BOOST_AUTO_TEST_CASE(t_unlock_handoff_single_wake_payload_visible)
 BOOST_AUTO_TEST_CASE(t_trylock_timeout_dead_waiter_skipped)
 {
     struct CaseState {
-        CoMutex::SPtr mutex{bbtco_make_comutex()};
+        CoMutex::SPtr mutex{CoMutex::Create()};
         std::atomic_int b_ret{-999};
         std::atomic_int b_done{0};
         std::atomic_int c_acquired{0};

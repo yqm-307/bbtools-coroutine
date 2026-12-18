@@ -2,16 +2,27 @@
 
 #include <bbt/coroutine/coroutine.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 template <int Capacity> bool ReceiveJobs()
 {
-    auto jobs = Chan<int, Capacity>();
+    auto jobs = sync::Chan<int, Capacity>::Create();
     bbtco [jobs]() {
-        bbtco_defer
-        {
-            jobs->Close();
-        };
+        using ChanSPtr = typename sync::Chan<int, Capacity>::SPtr;
+        class ChanCloseGuard {
+        public:
+            explicit ChanCloseGuard(const ChanSPtr& ch)
+                : m_ch(ch)
+            {
+            }
+            ~ChanCloseGuard() { m_ch->Close(); }
+            ChanCloseGuard(const ChanCloseGuard&) = delete;
+            ChanCloseGuard& operator=(const ChanCloseGuard&) = delete;
+
+        private:
+            ChanSPtr m_ch;
+        } close_guard(jobs);
+
         for (int value : {10, 20, 30}) {
             if (jobs->Write(value) != 0)
                 return;

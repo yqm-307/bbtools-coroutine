@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-18",
+  "commit": "ba50c79f61081e3898f370826a888d9c3632edc7",
+  "base": "2736ecffffc11fd9af19923cc774e3c863ce5427",
+  "result": "pass",
+  "reviewer": "acpx reviewer",
+  "summary": "两轮独立只读复核通过（0 P0 / 0 P1 / 0 P2）：首轮确认统一 ::Create() 工厂（含 Chan<T, Max> / Chan<T, 0> / CoSignal）、移除 bbtco_make_* 与自由函数 Chan<>() 及全仓命名空间收口为 bbt::co；复核确认 P2-01（35 处 make_shared 迁移与 SPtr 别名）、P2-02（plugin.json 17 头摘要一致、零缓冲 Chan USR 识别、全工厂及漂移 fail-closed 回归）与 P2-03（API 手册与契约迁移说明）全部关闭。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "独立只读审查及增量复核均 PASS：首轮给出 3 项 P2，增量复核验证 ba50c79 将 P2-01/P2-02/P2-03 全部关闭，17 个契约头与 plugin.py SHA-256 全部一致。",
+      "evidence": {
+        "reviewer": "acpx reviewer",
+        "scope": "2736ecffffc11fd9af19923cc774e3c863ce5427..ba50c79f61081e3898f370826a888d9c3632edc7 (commits 302c4b0, ba50c79)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      "review_prep R-409 coroutine-sugar 对 CoCond/CoMutex/CoRWMutex/CoPool::Create 命中来自 third-party/bbtools-pub 上游规则仍引用已移除宏，属已知预期提示（未改 submodule）。"
+    ]
+  }
+}

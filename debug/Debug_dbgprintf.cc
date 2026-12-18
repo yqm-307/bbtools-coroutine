@@ -1,7 +1,7 @@
 #include <bbt/coroutine/detail/Coroutine.hpp>
 #include <bbt/coroutine/utils/DebugPrint.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 const char msg[] = "this is a message";
 

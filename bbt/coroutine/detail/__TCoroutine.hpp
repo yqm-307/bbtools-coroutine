@@ -5,7 +5,7 @@
 #include <utility>
 #include <bbt/coroutine/detail/Coroutine.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 template <class Event> std::shared_ptr<Event> Coroutine::_CreateCustomWait(std::function<bool(short)> on_interrupt)
 {
@@ -27,4 +27,4 @@ bool Coroutine::_WaitForOperation(
     return event && _ParkOperation(event, deadline, [&] { return publish(event); });
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

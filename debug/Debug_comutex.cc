@@ -1,11 +1,11 @@
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/sync/CoMutex.hpp>
 
-using namespace bbt::coroutine::sync;
+using namespace bbt::co::sync;
 
 void RunOnce()
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     const int nco_num = 100;
     const int nsec = 2000;
     int a = 0;
@@ -33,7 +33,7 @@ void RunOnce()
 
 void DeadLockAssert()
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = CoMutex::Create();
     bbtco [&]() {
         mutex->Lock();
 

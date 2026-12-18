@@ -10,7 +10,7 @@
 #include <bbt/pollevent/Event.hpp>
 #include <bbt/coroutine/detail/CoPoller.hpp>
 
-using namespace bbt::coroutine::detail;
+using namespace bbt::co::detail;
 
 namespace {
 

@@ -25,7 +25,7 @@
 #include <thread>
 #include <utility>
 
-namespace bbt::coroutine::pool {
+namespace bbt::co::pool {
 
 namespace {
 using ClassKey = std::pair<size_t, bool>;
@@ -860,4 +860,4 @@ void CoPool::_WorkCoRoute(ClassState& state)
     }
 }
 
-} // namespace bbt::coroutine::pool
+} // namespace bbt::co::pool

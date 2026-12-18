@@ -19,7 +19,7 @@
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 using namespace std::chrono_literals;
 
 namespace {
@@ -250,7 +250,7 @@ struct EventFd {
 template <class Hold, class Release, class Timed, class Acquire>
 void ExerciseLock(Hold hold, Release release, Timed timed, Acquire acquire)
 {
-    auto gate = Chan<int, 1>();
+    auto gate = sync::Chan<int, 1>::Create();
     auto holder = Post([=] {
         const int locked = hold();
         if (locked != 0)
@@ -290,7 +290,7 @@ BOOST_AUTO_TEST_CASE(scheduler_worker_counters_survive_retirement)
     BOOST_REQUIRE_EQUAL(before.active_workers, 1u);
     BOOST_REQUIRE_EQUAL(before.workers.size(), 1u);
     const auto original = before.workers.front().processer_id;
-    auto signal = std::make_shared<sync::CoSignal>();
+    auto signal = sync::CoSignal::Create();
     auto parked = Post(
         [signal] {
             if (signal->Wait() != WaitStatus::Completed)
@@ -529,7 +529,7 @@ BOOST_AUTO_TEST_CASE(sync_fast_contended_timed_and_delivered_wakes)
     BOOST_CHECK_EQUAL(Await(std::move(second)), 0);
     BOOST_CHECK_EQUAL(Await(Post([cond] { return cond->WaitFor(kExpireMs); })), 1);
 
-    auto signal = std::make_shared<sync::CoSignal>();
+    auto signal = sync::CoSignal::Create();
     auto blocked =
         Post([signal] { return signal->Wait(WaitOptions{std::chrono::steady_clock::now() + kTestTimeout}); });
     RequireParked(1);
@@ -537,7 +537,7 @@ BOOST_AUTO_TEST_CASE(sync_fast_contended_timed_and_delivered_wakes)
     signal->Notify();
     BOOST_CHECK(Await(std::move(blocked)) == WaitStatus::Completed);
     BOOST_CHECK(Await(Post([signal] { return signal->Wait(); })) == WaitStatus::Completed);
-    auto unsignalled = std::make_shared<sync::CoSignal>();
+    auto unsignalled = sync::CoSignal::Create();
     BOOST_CHECK(
         Await(Post([unsignalled] {
             return unsignalled->Wait(
@@ -575,9 +575,9 @@ BOOST_AUTO_TEST_CASE(chan_and_coselect_winner_only_accounting)
     EnsureRuntime();
     const auto before = GetChanSelectStats();
 
-    auto ch1 = std::make_shared<sync::Chan<int, 2>>();
-    auto ch2 = std::make_shared<sync::Chan<int, 2>>();
-    auto unbuf = std::make_shared<sync::Chan<int, 0>>();
+    auto ch1 = sync::Chan<int, 2>::Create();
+    auto ch2 = sync::Chan<int, 2>::Create();
+    auto unbuf = sync::Chan<int, 0>::Create();
 
     /* 1. 有缓冲立即写/读与 CoSelect 立即写胜出，输家不计入完成。 */
     const int winner =
@@ -589,8 +589,8 @@ BOOST_AUTO_TEST_CASE(chan_and_coselect_winner_only_accounting)
     BOOST_CHECK_EQUAL(s1.buffered + s2.buffered, 1u);
 
     /* 2. CoSelect 阻塞读胜出，输家分支撤销不计完成。 */
-    auto recv_ch = std::make_shared<sync::Chan<int, 1>>();
-    auto idle_ch = std::make_shared<sync::Chan<int, 1>>();
+    auto recv_ch = sync::Chan<int, 1>::Create();
+    auto idle_ch = sync::Chan<int, 1>::Create();
     auto selected_val = std::make_shared<int>(0);
     auto sel_fut = Post([recv_ch, idle_ch, selected_val] {
         return bbt_co_await sync::CoSelect().CaseRead(recv_ch, *selected_val).CaseRead(idle_ch, *selected_val).Run();

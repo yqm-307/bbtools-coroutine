@@ -16,7 +16,7 @@
 #include <bbt/coroutine/stats/RuntimeStats.hpp>
 #include <bbt/coroutine/sync/WaitTypes.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 /**
  * @brief 栈池：按「页对齐可用字节数 U + 保护属性」精确复用固定栈。
@@ -214,4 +214,4 @@ private:
 #endif
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

@@ -2,7 +2,7 @@
 #include <array>
 #include <type_traits>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 /**
  * 同时存在10个10个协程的池子，每秒执行10w次任务
@@ -24,10 +24,10 @@ int main()
 
     while (bbt::core::clock::now() < end_time) {
         bbt::core::thread::CountDownLatch latch{10 * m_once_co_num};
-        std::array<decltype(bbtco_make_copool(10)), 10> m_pools;
+        std::array<decltype(pool::CoPool::Create(10)), 10> m_pools;
 
         for (int i = 0; i < 10; ++i) {
-            m_pools[i] = bbtco_make_copool(10);
+            m_pools[i] = pool::CoPool::Create(10);
             for (int j = 0; j < m_once_co_num; ++j) {
                 m_pools[i]->Submit([&]() { latch.Down(); });
             }

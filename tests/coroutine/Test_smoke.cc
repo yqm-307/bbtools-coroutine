@@ -27,11 +27,11 @@ namespace {
 void EnsureRuntime()
 {
     static std::once_flag once;
-    std::call_once(once, []() { bbt::coroutine::detail::Scheduler::GetInstance()->Start(); });
+    std::call_once(once, []() { bbt::co::detail::Scheduler::GetInstance()->Start(); });
 }
 } // namespace
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 /**
  * =========================================================================
@@ -94,7 +94,7 @@ BOOST_AUTO_TEST_CASE(smoke_chan_buffered_write_read)
 {
     EnsureRuntime();
 
-    auto ch = Chan<int, 8>();
+    auto ch = sync::Chan<int, 8>::Create();
 
     std::atomic_bool done{false};
     std::atomic_int write_ret{-1};
@@ -126,7 +126,7 @@ BOOST_AUTO_TEST_CASE(smoke_chan_unbuffered_write_read)
 {
     EnsureRuntime();
 
-    auto ch = Chan<int, 0>();
+    auto ch = sync::Chan<int, 0>::Create();
 
     std::atomic_int result{0};
 
@@ -150,7 +150,7 @@ BOOST_AUTO_TEST_CASE(smoke_chan_unbuffered_write_read)
 
 BOOST_AUTO_TEST_CASE(smoke_chan_close_empty)
 {
-    auto ch = Chan<int, 4>();
+    auto ch = sync::Chan<int, 4>::Create();
     BOOST_CHECK(!ch->IsClosed());
     ch->Close();
     BOOST_CHECK(ch->IsClosed());
@@ -169,7 +169,7 @@ BOOST_AUTO_TEST_CASE(smoke_comutex_lock_unlock)
 {
     EnsureRuntime();
 
-    auto mtx = bbtco_make_comutex();
+    auto mtx = sync::CoMutex::Create();
 
     std::atomic_int counter{0};
 
@@ -193,7 +193,7 @@ BOOST_AUTO_TEST_CASE(smoke_comutex_trylock_immediate)
 {
     EnsureRuntime();
 
-    auto mtx = bbtco_make_comutex();
+    auto mtx = sync::CoMutex::Create();
     std::atomic_bool trylock_ok{false};
 
     /**
@@ -224,7 +224,7 @@ BOOST_AUTO_TEST_CASE(smoke_cocond_wait_notify_one)
 {
     EnsureRuntime();
 
-    auto cond = bbtco_make_cocond();
+    auto cond = sync::CoCond::Create();
     std::atomic_bool woken{false};
 
     bbtco [&]() {
@@ -254,7 +254,7 @@ BOOST_AUTO_TEST_CASE(smoke_corwmutex_read_lock_unlock)
 {
     EnsureRuntime();
 
-    auto rwmtx = bbtco_make_corwmutex();
+    auto rwmtx = sync::CoRWMutex::Create();
 
     std::atomic_int read_count{0};
 
@@ -283,7 +283,7 @@ BOOST_AUTO_TEST_CASE(smoke_corwmutex_write_lock_unlock)
      */
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
-    auto rwmtx = bbtco_make_corwmutex();
+    auto rwmtx = sync::CoRWMutex::Create();
     std::atomic_int shared{0};
     std::promise<void> done;
     auto fut = done.get_future();
@@ -320,7 +320,7 @@ BOOST_AUTO_TEST_CASE(smoke_copool_submit_and_release)
 {
     EnsureRuntime();
 
-    auto pool = bbtco_make_copool(2);
+    auto pool = pool::CoPool::Create(2);
     std::atomic_int counter{0};
 
     pool->Submit([&counter]() { counter++; });
@@ -358,36 +358,6 @@ BOOST_AUTO_TEST_CASE(smoke_hook_sleep)
 
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     BOOST_CHECK(slept);
-}
-
-BOOST_AUTO_TEST_SUITE_END()
-
-/**
- * =========================================================================
- * Defer — 延迟执行
- * =========================================================================
- */
-BOOST_AUTO_TEST_SUITE(Smoke_Defer)
-
-BOOST_AUTO_TEST_CASE(smoke_defer_execute)
-{
-    EnsureRuntime();
-
-    std::atomic_bool defer_executed{false};
-
-    bbtco [&]() {
-        bbtco_defer
-        {
-            defer_executed = true;
-        };
-
-        /**
-         * defer fires when this coroutine exits
-         */
-    };
-
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    BOOST_CHECK(defer_executed);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

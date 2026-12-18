@@ -2,7 +2,7 @@
 #include <memory>
 #include <bbt/coroutine/detail/Define.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 class CoPollEvent;
 
@@ -62,4 +62,4 @@ private:
     std::shared_ptr<CoPollEvent>* m_event_tail{&m_first_event};
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

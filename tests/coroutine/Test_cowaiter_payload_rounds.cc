@@ -29,8 +29,8 @@
 #include <bbt/coroutine/sync/CoEventValue.hpp>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 
-using namespace bbt::coroutine;
-using namespace bbt::coroutine::sync;
+using namespace bbt::co;
+using namespace bbt::co::sync;
 
 BOOST_AUTO_TEST_SUITE(CoWaiterPayloadRoundTest)
 
@@ -44,7 +44,7 @@ void EnsureRuntimeSingle()
     static std::once_flag once;
     std::call_once(once, []() {
         g_bbt_coroutine_config->m_cfg_static_thread_num = 1;
-        bbt::coroutine::detail::Scheduler::GetInstance()->Start();
+        bbt::co::detail::Scheduler::GetInstance()->Start();
     });
 }
 

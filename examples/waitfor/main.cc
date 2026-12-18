@@ -2,14 +2,14 @@
 
 #include <bbt/coroutine/coroutine.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 int bbtco_main()
 {
     bbtco_wait_for(-1, bbtco_emev_timeout, 10);
     std::puts("main coroutine resumed");
 
-    auto done = Chan<int, 1>();
+    auto done = sync::Chan<int, 1>::Create();
     const auto status = bbtco_ev_t(10) [done](int, short) {
         (void)done->TryWrite(1);
     };

@@ -4,7 +4,7 @@
  */
 #include <bbt/coroutine/sync/CoLockGuard.hpp>
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 CoReadLock::CoReadLock() noexcept
     : m_mutex(nullptr)
@@ -248,4 +248,4 @@ CoWriteLock::SPtr CoWriteLock::mutex() const noexcept
     return m_mutex;
 }
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync

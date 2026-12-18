@@ -13,7 +13,7 @@
 #include <bbt/pollevent/EventLoop.hpp>
 #include <bbt/coroutine/detail/Define.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 class CoPollEvent;
 
@@ -137,4 +137,4 @@ private:
     std::atomic<uint64_t> m_drain_in_poll_cnt{0};
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

@@ -5,7 +5,7 @@
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/detail/Hook.hpp>
 #include <bbt/core/clock/Clock.hpp>
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 #define print(msg) (std::cout << msg << std::endl)
 
@@ -58,7 +58,7 @@ static int CreateListenTcp(const char* ip, short port, bool noblock)
 
 void echo_client()
 {
-    printf("[client] co=%ld\n", bbt::coroutine::GetLocalCoroutineId());
+    printf("[client] co=%ld\n", bbt::co::GetLocalCoroutineId());
 
     sockaddr_in addr;
     addr.sin_addr.s_addr = inet_addr("127.0.0.1");
@@ -79,7 +79,7 @@ void echo_client()
 
 void echo_server()
 {
-    printf("[server] co=%ld\n", bbt::coroutine::GetLocalCoroutineId());
+    printf("[server] co=%ld\n", bbt::co::GetLocalCoroutineId());
 
     int fd = CreateListenTcp("", 10001, true);
     if (fd < 0) {
@@ -117,7 +117,7 @@ void test()
     bbt::core::thread::CountDownLatch l{2};
 
     bbtco [&l]() {
-        print("[server] server co=" << bbt::coroutine::GetLocalCoroutineId());
+        print("[server] server co=" << bbt::co::GetLocalCoroutineId());
         int fd = CreateListenTcp("", 10001, true);
         Assert(fd >= 0);
         print("[server] create succ listen fd=" << fd);
@@ -145,7 +145,7 @@ void test()
     };
 
     bbtco [&l]() {
-        print("[client] client co=" << bbt::coroutine::GetLocalCoroutineId());
+        print("[client] client co=" << bbt::co::GetLocalCoroutineId());
         bbtco_sleep(1000);
         sockaddr_in addr;
         addr.sin_addr.s_addr = inet_addr("127.0.0.1");

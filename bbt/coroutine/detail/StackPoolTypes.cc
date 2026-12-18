@@ -1,7 +1,7 @@
 #include <bbt/coroutine/detail/StackPoolTypes.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 void StackReturner::operator()(Stack* stack) const noexcept
 {
@@ -20,4 +20,4 @@ WaitStatus StackWaitError::Status() const noexcept
     return m_status;
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

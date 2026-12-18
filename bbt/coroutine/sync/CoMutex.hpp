@@ -10,12 +10,12 @@
 #include <bbt/coroutine/sync/interface/ICoLock.hpp>
 
 #ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
-namespace bbt::coroutine::diagnostics::detail {
+namespace bbt::co::diagnostics::detail {
 class ScopedLockWait;
 }
 #endif
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 /**
  * @brief 协程间互斥锁：抢不到锁的协程挂起；唤醒按 FIFO 但不移交锁，被唤醒者须重新竞争。

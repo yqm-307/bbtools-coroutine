@@ -1,6 +1,6 @@
 #include <bbt/coroutine/coroutine.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 int main()
 {
@@ -10,7 +10,7 @@ int main()
 
     g_scheduler->Start();
 
-    auto pool = bbtco_make_copool(100);
+    auto pool = pool::CoPool::Create(100);
 
     bbtco [&]() {
         for (int i = 0; i < nsum_co; ++i) {

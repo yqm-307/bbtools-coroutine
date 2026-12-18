@@ -9,7 +9,7 @@
 #include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 #include <bbt/coroutine/sync/CoSelect.hpp>
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 template <class TItem, int Max> class CoSelect::ChanBranch final : public CoSelect::Branch {
     using Core = ChannelCore<TItem, Max>;
@@ -277,4 +277,4 @@ inline int CoSelect::Run()
     return -1;
 }
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync

@@ -4,7 +4,7 @@
 #include <bbt/coroutine/detail/CoPollEvent.hpp>
 #include <bbt/coroutine/detail/Scheduler.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 namespace {
 
@@ -91,4 +91,4 @@ DriverWakeDeferral::~DriverWakeDeferral() noexcept
         Scheduler::_WakeProcesserDrivers(wake.target);
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

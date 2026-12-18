@@ -17,7 +17,7 @@
 #include <chrono>
 #include <thread>
 
-using namespace bbt::coroutine::sync;
+using namespace bbt::co::sync;
 
 static volatile sig_atomic_t g_running = 1;
 static std::shared_ptr<CoCond> g_cond;
@@ -37,7 +37,7 @@ int main(int argc, char** argv)
     signal(SIGINT, on_signal);
 
     g_scheduler->Start();
-    g_cond = bbtco_make_cocond();
+    g_cond = CoCond::Create();
 
     /**
      * Waiters: Wait → ops++ → 立即重入（无 yield，无 sleep）

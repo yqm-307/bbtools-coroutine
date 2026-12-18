@@ -16,11 +16,11 @@ namespace {
 void EnsureRuntime()
 {
     static std::once_flag once;
-    std::call_once(once, []() { bbt::coroutine::detail::Scheduler::GetInstance()->Start(); });
+    std::call_once(once, []() { bbt::co::detail::Scheduler::GetInstance()->Start(); });
 }
 } // namespace
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 class CoRWMutexTestAccess {
 public:
@@ -32,7 +32,7 @@ public:
     }
 };
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync
 
 /**
  * 截止时间保护的让权自旋：仅在协程内使用，等待某个已发生的事实变得可见。
@@ -87,8 +87,8 @@ BOOST_AUTO_TEST_CASE(t_rlock_block)
     bool succ = false;
 
     bbtco [&]() {
-        auto cocond = bbtco_make_cocond();
-        auto rwlock = bbtco_make_corwmutex();
+        auto cocond = bbt::co::sync::CoCond::Create();
+        auto rwlock = bbt::co::sync::CoRWMutex::Create();
         bbtco [=, &succ]() {
             rwlock->RLock();
             succ = true;
@@ -120,7 +120,7 @@ BOOST_AUTO_TEST_CASE(t_rlock_wlock_block)
 
     bbtco_desc("main co") [&]() {
         int n = 0, m = 0;
-        auto rwlock = bbtco_make_corwmutex();
+        auto rwlock = bbt::co::sync::CoRWMutex::Create();
         bbtco [&]() {
             rwlock->RLock();
             n++;
@@ -149,7 +149,7 @@ BOOST_AUTO_TEST_CASE(t_rwlock_multi_co)
 
     bbtco_desc("main") [&]() {
         std::atomic_bool in_writing{false};
-        auto rwlock = bbtco_make_corwmutex();
+        auto rwlock = bbt::co::sync::CoRWMutex::Create();
         bbtco_desc("reader1") [&]() {
             while (running) {
                 rwlock->RLock();
@@ -195,7 +195,7 @@ BOOST_AUTO_TEST_CASE(t_rwlock_multi_co)
 BOOST_AUTO_TEST_CASE(t_writer_priority)
 {
     struct CaseState {
-        bbt::coroutine::sync::CoRWMutex::SPtr rwlock{bbtco_make_corwmutex()};
+        bbt::co::sync::CoRWMutex::SPtr rwlock{bbt::co::sync::CoRWMutex::Create()};
         bbt::core::thread::CountDownLatch completed{1};
         std::atomic_bool reader_holding{false};
         std::atomic_bool writer_queued{false};
@@ -208,7 +208,7 @@ BOOST_AUTO_TEST_CASE(t_writer_priority)
 
     auto state = std::make_shared<CaseState>();
     std::weak_ptr<CaseState> weak_state{state};
-    bbt::coroutine::sync::CoRWMutexTestAccess::SetWaitCallbacks(
+    bbt::co::sync::CoRWMutexTestAccess::SetWaitCallbacks(
         *state->rwlock,
         [weak_state] {
             if (auto shared_state = weak_state.lock())
@@ -269,7 +269,7 @@ BOOST_AUTO_TEST_CASE(t_try_rlock)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco_desc("main") [&]() {
-        auto rwlock = bbtco_make_corwmutex();
+        auto rwlock = bbt::co::sync::CoRWMutex::Create();
 
         BOOST_ASSERT(rwlock->TryRLock() == 0);
         rwlock->RUnLock();
@@ -292,7 +292,7 @@ BOOST_AUTO_TEST_CASE(t_try_wlock)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco_desc("main") [&]() {
-        auto rwlock = bbtco_make_corwmutex();
+        auto rwlock = bbt::co::sync::CoRWMutex::Create();
 
         BOOST_ASSERT(rwlock->TryWLock() == 0);
         rwlock->WUnLock();
@@ -315,7 +315,7 @@ BOOST_AUTO_TEST_CASE(t_try_rlock_timeout)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco_desc("main") [&]() {
-        auto rwlock = bbtco_make_corwmutex();
+        auto rwlock = bbt::co::sync::CoRWMutex::Create();
 
         rwlock->WLock();
         int ret = rwlock->TryRLock(50);
@@ -339,7 +339,7 @@ BOOST_AUTO_TEST_CASE(t_try_wlock_timeout)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco_desc("main") [&]() {
-        auto rwlock = bbtco_make_corwmutex();
+        auto rwlock = bbt::co::sync::CoRWMutex::Create();
 
         rwlock->RLock();
         int ret = rwlock->TryWLock(50);
@@ -364,7 +364,7 @@ BOOST_AUTO_TEST_CASE(t_timeout_recovery)
     std::atomic_int n{0};
 
     bbtco_desc("main") [&]() {
-        auto rwlock = bbtco_make_corwmutex();
+        auto rwlock = bbt::co::sync::CoRWMutex::Create();
 
         rwlock->WLock();
 
@@ -404,7 +404,7 @@ BOOST_AUTO_TEST_CASE(t_try_wlock_timeout_then_wlock)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco_desc("main") [&]() {
-        auto rwlock = bbtco_make_corwmutex();
+        auto rwlock = bbt::co::sync::CoRWMutex::Create();
 
         /**
          * 持有读锁
@@ -442,7 +442,7 @@ BOOST_AUTO_TEST_CASE(t_try_wlock_timeout_then_rlock)
     std::atomic_int nread{0};
 
     bbtco_desc("main") [&]() {
-        auto rwlock = bbtco_make_corwmutex();
+        auto rwlock = bbt::co::sync::CoRWMutex::Create();
 
         /**
          * 持有读锁
@@ -482,7 +482,7 @@ BOOST_AUTO_TEST_CASE(t_try_wlock_multiple_timeouts)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco_desc("main") [&]() {
-        auto rwlock = bbtco_make_corwmutex();
+        auto rwlock = bbt::co::sync::CoRWMutex::Create();
 
         /**
          * 持有读锁，连续多次 TryWLock 超时
@@ -525,7 +525,7 @@ BOOST_AUTO_TEST_CASE(t_rwlock_multi_co_stress)
     bbtco_desc("main") [&]() {
         std::atomic_int in_writing{0};
         std::atomic_int active_readers{0};
-        auto rwlock = bbtco_make_corwmutex();
+        auto rwlock = bbt::co::sync::CoRWMutex::Create();
 
         for (int i = 0; i < 4; ++i) {
             bbtco [&]() {
@@ -579,7 +579,7 @@ BOOST_AUTO_TEST_CASE(t_rwlock_multi_co_stress)
 BOOST_AUTO_TEST_CASE(t_wunlock_wakes_all_blocked_readers)
 {
     struct CaseState {
-        bbt::coroutine::sync::CoRWMutex::SPtr rw{bbt::coroutine::sync::CoRWMutex::Create()};
+        bbt::co::sync::CoRWMutex::SPtr rw{bbt::co::sync::CoRWMutex::Create()};
         bbt::core::thread::CountDownLatch done{3};
         std::atomic_int blocked_readers{0};
         std::atomic_int writer_holding{0};
@@ -593,7 +593,7 @@ BOOST_AUTO_TEST_CASE(t_wunlock_wakes_all_blocked_readers)
 
     auto state = std::make_shared<CaseState>();
     std::weak_ptr<CaseState> weak_state{state};
-    bbt::coroutine::sync::CoRWMutexTestAccess::SetWaitCallbacks(
+    bbt::co::sync::CoRWMutexTestAccess::SetWaitCallbacks(
         *state->rw,
         [weak_state] {},
         [weak_state] {
@@ -657,7 +657,7 @@ BOOST_AUTO_TEST_CASE(t_wunlock_wakes_all_blocked_readers)
 BOOST_AUTO_TEST_CASE(t_timedout_writer_then_blocked_reader_wakes)
 {
     struct CaseState {
-        bbt::coroutine::sync::CoRWMutex::SPtr rw{bbt::coroutine::sync::CoRWMutex::Create()};
+        bbt::co::sync::CoRWMutex::SPtr rw{bbt::co::sync::CoRWMutex::Create()};
         bbt::core::thread::CountDownLatch done{3};
         std::atomic_int writer_queued{0};
         std::atomic_int reader_blocked{0};
@@ -674,7 +674,7 @@ BOOST_AUTO_TEST_CASE(t_timedout_writer_then_blocked_reader_wakes)
 
     auto state = std::make_shared<CaseState>();
     std::weak_ptr<CaseState> weak_state{state};
-    bbt::coroutine::sync::CoRWMutexTestAccess::SetWaitCallbacks(
+    bbt::co::sync::CoRWMutexTestAccess::SetWaitCallbacks(
         *state->rw,
         [weak_state] {
             if (auto shared_state = weak_state.lock())

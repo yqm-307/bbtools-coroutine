@@ -3,7 +3,7 @@
 #include <bbt/core/clock/Clock.hpp>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 #include <bbt/coroutine/sync/CoCond.hpp>
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 #define PrintTime(flag)                                                                                                \
     printf(                                                                                                            \
@@ -120,7 +120,7 @@ void cocond()
     bbt::core::thread::CountDownLatch l2{1};
 
     bbtco [&]() {
-        auto cond = bbtco_make_cocond();
+        auto cond = sync::CoCond::Create();
 
         bbtco [&]() {
             cond->Wait();
@@ -148,7 +148,7 @@ void multi_cond_check()
         l2.Reset(1);
         std::atomic_int wait_count{0};
         bbtco [&, i]() {
-            auto cond = bbtco_make_cocond();
+            auto cond = sync::CoCond::Create();
 
             for (int i = 0; i < nmax_wait_co; ++i) {
                 bbtco [&]() {
@@ -175,7 +175,7 @@ void multi_cond_check()
 void consumer_producer()
 {
     bbtco [&]() {
-        auto cond = bbtco_make_cocond();
+        auto cond = sync::CoCond::Create();
 
         bbtco_desc("this is consumer co!") [&]() {
             while (true) {
@@ -205,8 +205,8 @@ void consumer_producer()
 
 void single_cond()
 {
-    auto cond1 = bbtco_make_cocond();
-    auto cond2 = bbtco_make_cocond();
+    auto cond1 = sync::CoCond::Create();
+    auto cond2 = sync::CoCond::Create();
     bbtco [&]() {
         while (true) {
             cond1->Wait();

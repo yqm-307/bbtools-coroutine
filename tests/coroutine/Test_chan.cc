@@ -23,11 +23,11 @@ namespace {
 void EnsureRuntime()
 {
     static std::once_flag once;
-    std::call_once(once, []() { bbt::coroutine::detail::Scheduler::GetInstance()->Start(); });
+    std::call_once(once, []() { bbt::co::detail::Scheduler::GetInstance()->Start(); });
 }
 } // namespace
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 /**
  * 截止时间保护的让权自旋：仅在协程内使用，等待某个已发生的事实变得可见。
@@ -107,7 +107,7 @@ BOOST_AUTO_TEST_CASE(t_chan_block)
     bbt::core::thread::CountDownLatch l{4};
     int results[3] = {0, 0, 0};
     bbtco [l = &l, &results]() {
-        auto c = Chan<int, 1>();
+        auto c = sync::Chan<int, 1>::Create();
         int val;
 
         bbtco [c, l]() {
@@ -148,7 +148,7 @@ BOOST_AUTO_TEST_CASE(t_chan_1_vs_1)
     std::atomic_int count = 0;
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&count, &l]() {
-        auto c = Chan<int, 65535>();
+        auto c = sync::Chan<int, 65535>::Create();
 
         bbtco [&c]() {
             for (int i = 0; i < 100; ++i)
@@ -180,7 +180,7 @@ BOOST_AUTO_TEST_CASE(t_chan_1_vs_n)
     bbt::core::thread::CountDownLatch l{1};
     std::atomic_int count = 0;
     bbtco [&]() {
-        auto c = Chan<int, 65535>();
+        auto c = sync::Chan<int, 65535>::Create();
 
         for (int i = 0; i < 1000; ++i) {
             bbtco [&c, i]() {
@@ -216,7 +216,7 @@ BOOST_AUTO_TEST_CASE(t_chan_operator_overload)
 
     bbtco [&count, wait_ms, &l]() {
         bool succ = false;
-        auto chan = Chan<int, 65535>();
+        auto chan = sync::Chan<int, 65535>::Create();
         int write_val = 1;
         succ = chan << write_val;
         BOOST_ASSERT(succ);
@@ -260,7 +260,7 @@ BOOST_AUTO_TEST_CASE(t_block_write)
     BOOST_TEST_MESSAGE("enter t_block_write");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&]() {
-        auto chan = Chan<int, 100>();
+        auto chan = sync::Chan<int, 100>::Create();
         bbtco [&]() {
             int val;
             chan >> val;
@@ -290,7 +290,7 @@ BOOST_AUTO_TEST_CASE(t_block_write_n)
     std::set<int> results;
 
     bbtco [&]() {
-        auto chan = Chan<int, 1>();
+        auto chan = sync::Chan<int, 1>::Create();
 
         for (int i = 0; i < nwrite; ++i) {
             bbtco [&chan, &n_read_succ_num, &writers, i]() {
@@ -335,7 +335,7 @@ BOOST_AUTO_TEST_CASE(t_nocache_chan_1v1)
     std::atomic_bool flag{false};
 
     bbtco [&]() {
-        auto chan = Chan<int, 0>();
+        auto chan = sync::Chan<int, 0>::Create();
         auto cond = sync::CoWaiter::Create();
         bbtco [&]() {
             bbtco_sleep(100);
@@ -364,7 +364,7 @@ BOOST_AUTO_TEST_CASE(t_nocache_chan_1vn)
     bbt::core::thread::CountDownLatch l{nwrite_co_num + 1};
 
     bbtco [&]() {
-        auto chan = Chan<int, 0>();
+        auto chan = sync::Chan<int, 0>::Create();
         for (int i = 0; i < nwrite_co_num; ++i)
             bbtco [&]() {
                 chan << 1;
@@ -392,7 +392,7 @@ BOOST_AUTO_TEST_CASE(t_close)
     std::atomic_bool flag{false};
     bbt::core::thread::CountDownLatch l{2};
 
-    auto chan = Chan<int, 65535>();
+    auto chan = sync::Chan<int, 65535>::Create();
     bbtco [&flag, &chan, &l]() {
         bbtco [&chan, &l]() {
             int block;
@@ -435,7 +435,7 @@ BOOST_AUTO_TEST_CASE(t_new_basic)
          * string 类型
          */
         {
-            auto c = Chan<std::string, 10>();
+            auto c = sync::Chan<std::string, 10>::Create();
             c->Write(std::string("hello"));
             std::string val;
             BOOST_ASSERT(c->Read(val) == 0);
@@ -451,7 +451,7 @@ BOOST_AUTO_TEST_CASE(t_new_basic)
                 double val;
             };
 
-            auto c = Chan<TItem, 10>();
+            auto c = sync::Chan<TItem, 10>::Create();
             TItem item{42, 3.14};
             BOOST_ASSERT(c->Write(item) == 0);
             TItem out{};
@@ -464,7 +464,7 @@ BOOST_AUTO_TEST_CASE(t_new_basic)
          * ReadAll 非空
          */
         {
-            auto c = Chan<int, 10>();
+            auto c = sync::Chan<int, 10>::Create();
             c->Write(1);
             c->Write(2);
             c->Write(3);
@@ -478,7 +478,7 @@ BOOST_AUTO_TEST_CASE(t_new_basic)
          * ReadAll 阻塞等待
          */
         {
-            auto c = Chan<int, 10>();
+            auto c = sync::Chan<int, 10>::Create();
             bbtco [c]() {
                 bbtco_sleep(50);
                 c->Write(10);
@@ -493,7 +493,7 @@ BOOST_AUTO_TEST_CASE(t_new_basic)
          * ReadAll 读空后再写入
          */
         {
-            auto c = Chan<int, 10>();
+            auto c = sync::Chan<int, 10>::Create();
             c->Write(1);
             c->Write(2);
             std::vector<int> items;
@@ -523,7 +523,7 @@ BOOST_AUTO_TEST_CASE(t_new_trywrite)
     BOOST_TEST_MESSAGE("enter t_new_trywrite");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
 
         /**
          * 成功
@@ -536,7 +536,7 @@ BOOST_AUTO_TEST_CASE(t_new_trywrite)
         /**
          * 满队列失败
          */
-        auto c1 = Chan<int, 1>();
+        auto c1 = sync::Chan<int, 1>::Create();
         BOOST_ASSERT(c1->Write(1) == 0);
         BOOST_CHECK_NE(c1->TryWrite(2), 0);
 
@@ -544,7 +544,7 @@ BOOST_AUTO_TEST_CASE(t_new_trywrite)
          * 超时
          */
         {
-            auto c2 = Chan<int, 1>();
+            auto c2 = sync::Chan<int, 1>::Create();
             BOOST_ASSERT(c2->Write(1) == 0);
             auto t1 = bbt::core::clock::gettime<>();
             int ret = c2->TryWrite(2, 100);
@@ -556,7 +556,7 @@ BOOST_AUTO_TEST_CASE(t_new_trywrite)
          * 超时被消费后成功
          */
         {
-            auto c2 = Chan<int, 1>();
+            auto c2 = sync::Chan<int, 1>::Create();
             BOOST_ASSERT(c2->Write(1) == 0);
             bbtco [c2]() {
                 bbtco_sleep(50);
@@ -578,7 +578,7 @@ BOOST_AUTO_TEST_CASE(t_new_tryread)
     BOOST_TEST_MESSAGE("enter t_new_tryread");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
 
         /**
          * 成功
@@ -597,7 +597,7 @@ BOOST_AUTO_TEST_CASE(t_new_tryread)
          * 超时
          */
         {
-            auto tc = Chan<int, 10>();
+            auto tc = sync::Chan<int, 10>::Create();
             int v2 = 0;
             int ret = tc->TryRead(v2, 100);
             BOOST_CHECK_NE(ret, 0);
@@ -607,7 +607,7 @@ BOOST_AUTO_TEST_CASE(t_new_tryread)
          * 超时期间写入后成功 (使用独立 Chan)
          */
         {
-            auto tc = Chan<int, 10>();
+            auto tc = sync::Chan<int, 10>::Create();
             bbtco [tc]() {
                 bbtco_sleep(50);
                 tc->Write(99);
@@ -622,7 +622,7 @@ BOOST_AUTO_TEST_CASE(t_new_tryread)
          * ⚠️ m_is_reading 泄露: TryRead 成功后 Read 应可用
          */
         {
-            auto c2 = Chan<int, 10>();
+            auto c2 = sync::Chan<int, 10>::Create();
             c2->Write(1);
             int tv = 0;
             BOOST_REQUIRE(c2->TryRead(tv) == 0);
@@ -637,7 +637,7 @@ BOOST_AUTO_TEST_CASE(t_new_tryread)
          * ⚠️ m_is_reading 泄露: TryRead(timeout) 后 Read 应可用
          */
         {
-            auto c2 = Chan<int, 10>();
+            auto c2 = sync::Chan<int, 10>::Create();
             int tv = 0;
             BOOST_CHECK_NE(c2->TryRead(tv, 100), 0);
             c2->Write(42);
@@ -664,7 +664,7 @@ BOOST_AUTO_TEST_CASE(t_new_close_lifecycle)
          * 关闭后所有操作返回 -1
          */
         {
-            auto c = Chan<int, 10>();
+            auto c = sync::Chan<int, 10>::Create();
             BOOST_CHECK(!c->IsClosed());
             c->Close();
             BOOST_CHECK(c->IsClosed());
@@ -688,7 +688,7 @@ BOOST_AUTO_TEST_CASE(t_new_close_lifecycle)
         {
             bbt::core::thread::CountDownLatch l2{2};
             std::atomic_bool read_done{false};
-            auto c = Chan<int, 10>();
+            auto c = sync::Chan<int, 10>::Create();
             bbtco [c, &l2, &read_done]() {
                 int v;
                 c->Read(v);
@@ -707,7 +707,7 @@ BOOST_AUTO_TEST_CASE(t_new_close_lifecycle)
          */
         {
             bbt::core::thread::CountDownLatch l2{2};
-            auto c = Chan<int, 1>();
+            auto c = sync::Chan<int, 1>::Create();
             c->Write(1);
             std::atomic_bool write_done{false};
             bbtco [c, &l2, &write_done]() {
@@ -729,7 +729,7 @@ BOOST_AUTO_TEST_CASE(t_new_close_lifecycle)
         {
             bbt::core::thread::CountDownLatch l2{2};
             std::atomic_bool tr{false}, tw{false};
-            auto c = Chan<int, 1>();
+            auto c = sync::Chan<int, 1>::Create();
 
             /**
              * 填满，使得 TryWrite 阻塞
@@ -756,7 +756,7 @@ BOOST_AUTO_TEST_CASE(t_new_close_lifecycle)
          * 无缓冲 Close 后操作
          */
         {
-            auto c = Chan<int, 0>();
+            auto c = sync::Chan<int, 0>::Create();
             c->Close();
             BOOST_CHECK_EQUAL(c->Write(1), -1);
             int val;
@@ -769,7 +769,7 @@ BOOST_AUTO_TEST_CASE(t_new_close_lifecycle)
         {
             bbt::core::thread::CountDownLatch l2{2};
             std::atomic_bool wd{false};
-            auto c = Chan<int, 0>();
+            auto c = sync::Chan<int, 0>::Create();
             bbtco [c, &l2, &wd]() {
                 int r = c->Write(1);
                 wd.store(true);
@@ -787,7 +787,7 @@ BOOST_AUTO_TEST_CASE(t_new_close_lifecycle)
          * 析构自动 Close (验证不崩溃)
          */
         {
-            auto c = Chan<int, 10>();
+            auto c = sync::Chan<int, 10>::Create();
 
             /**
              * 析构
@@ -816,7 +816,7 @@ BOOST_AUTO_TEST_CASE(t_new_concurrency)
             std::atomic_int r1{-999}, r2{-999};
             std::atomic_int v1{0}, v2{0};
             std::atomic_int arrived{0};
-            auto c = Chan<int, 10>();
+            auto c = sync::Chan<int, 10>::Create();
             bbtco [c, &r1, &v1, &arrived]() {
                 int v = 0;
                 arrived.fetch_add(1);
@@ -860,7 +860,7 @@ BOOST_AUTO_TEST_CASE(t_new_concurrency)
             bbt::core::thread::CountDownLatch l2{2};
             std::atomic_int r1{0}, r2{0};
             int v1 = 0, v2 = 0;
-            auto c = Chan<int, 10>();
+            auto c = sync::Chan<int, 10>::Create();
             c->Write(42);
             bbtco [c, &r1, &v1, &l2]() {
                 r1.store(c->TryRead(v1));
@@ -881,7 +881,7 @@ BOOST_AUTO_TEST_CASE(t_new_concurrency)
          * Read 完成后新 Read 可进入
          */
         {
-            auto c = Chan<int, 10>();
+            auto c = sync::Chan<int, 10>::Create();
             c->Write(1);
             c->Write(2);
             int v1, v2;
@@ -896,7 +896,7 @@ BOOST_AUTO_TEST_CASE(t_new_concurrency)
          */
         {
             const int N = 50;
-            auto c = Chan<int, 100>();
+            auto c = sync::Chan<int, 100>::Create();
             for (int i = 0; i < N; ++i)
                 BOOST_ASSERT(c->Write(i) == 0);
             std::set<int> result;
@@ -924,7 +924,7 @@ BOOST_AUTO_TEST_CASE(t_new_operators)
          * Close 后 << >> 返回 false
          */
         {
-            auto c = Chan<int, 10>();
+            auto c = sync::Chan<int, 10>::Create();
             c->Close();
             BOOST_CHECK(!(c << 42));
             int val;
@@ -935,7 +935,7 @@ BOOST_AUTO_TEST_CASE(t_new_operators)
          * shared_ptr << >>
          */
         {
-            auto c = std::make_shared<sync::Chan<int, 10>>();
+            auto c = sync::Chan<int, 10>::Create();
             BOOST_CHECK(c << 42);
             int val;
             BOOST_CHECK(c >> val);
@@ -946,7 +946,7 @@ BOOST_AUTO_TEST_CASE(t_new_operators)
          * FIFO 严格顺序
          */
         {
-            auto c = Chan<int, 100>();
+            auto c = sync::Chan<int, 100>::Create();
             for (int i = 0; i < 100; ++i)
                 BOOST_ASSERT(c->Write(i) == 0);
             for (int i = 0; i < 100; ++i) {
@@ -960,7 +960,7 @@ BOOST_AUTO_TEST_CASE(t_new_operators)
          * 无缓冲值匹配
          */
         {
-            auto c = Chan<int, 0>();
+            auto c = sync::Chan<int, 0>::Create();
             bbtco [c]() {
                 bbtco_sleep(10);
                 c->Write(10);
@@ -987,7 +987,7 @@ BOOST_AUTO_TEST_CASE(t_new_multi_writer)
     bbt::core::thread::CountDownLatch l{1};
     std::set<int> result_set;
     bbtco [&l, &result_set]() {
-        auto c = Chan<int, 65535>();
+        auto c = sync::Chan<int, 65535>::Create();
         const int nwriters = 3;
         const int n_per = 5;
         for (int w = 0; w < nwriters; ++w) {
@@ -1026,7 +1026,7 @@ BOOST_AUTO_TEST_CASE(t_chan_custom_struct)
     BOOST_TEST_MESSAGE("enter t_chan_custom_struct");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<TestItem, 10>();
+        auto c = sync::Chan<TestItem, 10>::Create();
         TestItem item{42, 3.14};
         BOOST_ASSERT(c->Write(item) == 0);
         TestItem out{};
@@ -1046,7 +1046,7 @@ BOOST_AUTO_TEST_CASE(t_readall_nonempty)
     BOOST_TEST_MESSAGE("enter t_readall_nonempty");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
         c->Write(1);
         c->Write(2);
         c->Write(3);
@@ -1069,7 +1069,7 @@ BOOST_AUTO_TEST_CASE(t_readall_block)
     BOOST_TEST_MESSAGE("enter t_readall_block");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
         bbtco [&c]() {
             bbtco_sleep(100);
             c->Write(10);
@@ -1091,7 +1091,7 @@ BOOST_AUTO_TEST_CASE(t_readall_refill)
     BOOST_TEST_MESSAGE("enter t_readall_refill");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
         c->Write(1);
         c->Write(2);
         std::vector<int> items;
@@ -1135,7 +1135,7 @@ BOOST_AUTO_TEST_CASE(t_trywrite_success)
     BOOST_TEST_MESSAGE("enter t_trywrite_success");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
         BOOST_CHECK_EQUAL(c->TryWrite(42), 0);
         int val = 0;
         BOOST_ASSERT(c->Read(val) == 0);
@@ -1153,7 +1153,7 @@ BOOST_AUTO_TEST_CASE(t_trywrite_full)
     BOOST_TEST_MESSAGE("enter t_trywrite_full");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 1>();
+        auto c = sync::Chan<int, 1>::Create();
         BOOST_ASSERT(c->Write(1) == 0);
         BOOST_CHECK_NE(c->TryWrite(2), 0);
         l.Down();
@@ -1169,7 +1169,7 @@ BOOST_AUTO_TEST_CASE(t_trywrite_timeout)
     BOOST_TEST_MESSAGE("enter t_trywrite_timeout");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 1>();
+        auto c = sync::Chan<int, 1>::Create();
 
         /**
          * 填满
@@ -1201,7 +1201,7 @@ BOOST_AUTO_TEST_CASE(t_trywrite_timeout_success)
     BOOST_TEST_MESSAGE("enter t_trywrite_timeout_success");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 1>();
+        auto c = sync::Chan<int, 1>::Create();
 
         /**
          * 填满
@@ -1251,7 +1251,7 @@ BOOST_AUTO_TEST_CASE(t_tryread_success)
     BOOST_TEST_MESSAGE("enter t_tryread_success");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
         c->Write(42);
         int val = 0;
         BOOST_CHECK_EQUAL(c->TryRead(val), 0);
@@ -1269,7 +1269,7 @@ BOOST_AUTO_TEST_CASE(t_tryread_empty)
     BOOST_TEST_MESSAGE("enter t_tryread_empty");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
         int val = 0;
         BOOST_CHECK_NE(c->TryRead(val), 0);
         l.Down();
@@ -1285,7 +1285,7 @@ BOOST_AUTO_TEST_CASE(t_tryread_timeout)
     BOOST_TEST_MESSAGE("enter t_tryread_timeout");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
         int val = 0;
         auto t1 = bbt::core::clock::gettime<>();
         int ret = c->TryRead(val, 100);
@@ -1305,7 +1305,7 @@ BOOST_AUTO_TEST_CASE(t_tryread_timeout_success)
     BOOST_TEST_MESSAGE("enter t_tryread_timeout_success");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
         bbtco [&c]() {
             bbtco_sleep(50);
             c->Write(42);
@@ -1327,7 +1327,7 @@ BOOST_AUTO_TEST_CASE(t_tryread_m_is_reading_reset)
     BOOST_TEST_MESSAGE("enter t_tryread_m_is_reading_reset");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
         c->Write(1);
         int val = 0;
 
@@ -1362,7 +1362,7 @@ BOOST_AUTO_TEST_CASE(t_tryread_timeout_m_is_reading)
     BOOST_TEST_MESSAGE("enter t_tryread_timeout_m_is_reading");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
         int val = 0;
         int ret1 = c->TryRead(val, 100);
 
@@ -1418,7 +1418,7 @@ BOOST_AUTO_TEST_CASE(t_close_all_ops)
     BOOST_TEST_MESSAGE("enter t_close_all_ops");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
         BOOST_CHECK(!c->IsClosed());
         c->Close();
         BOOST_CHECK(c->IsClosed());
@@ -1449,7 +1449,7 @@ BOOST_AUTO_TEST_CASE(t_close_wake_read)
     bbt::core::thread::CountDownLatch l{2};
     std::atomic_bool read_returned{false};
     bbtco [&l, &read_returned]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
 
         /**
          * 读端挂起
@@ -1486,7 +1486,7 @@ BOOST_AUTO_TEST_CASE(t_close_wake_write_single)
     bbt::core::thread::CountDownLatch l{2};
     std::atomic_bool write_returned{false};
     bbtco [&l, &write_returned]() {
-        auto c = Chan<int, 1>();
+        auto c = sync::Chan<int, 1>::Create();
 
         /**
          * 填满
@@ -1532,7 +1532,7 @@ BOOST_AUTO_TEST_CASE(t_close_wake_write_multi)
     bbt::core::thread::CountDownLatch l{2};
     std::atomic_bool write_returned{false};
     bbtco [&l, &write_returned]() {
-        auto c = Chan<int, 1>();
+        auto c = sync::Chan<int, 1>::Create();
 
         /**
          * 填满
@@ -1569,7 +1569,7 @@ BOOST_AUTO_TEST_CASE(t_close_wake_tryread_timeout)
     bbt::core::thread::CountDownLatch l{2};
     std::atomic_bool tryread_returned{false};
     bbtco [&l, &tryread_returned]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
         bbtco [c, &l, &tryread_returned]() {
             int val;
 
@@ -1602,7 +1602,7 @@ BOOST_AUTO_TEST_CASE(t_close_wake_trywrite_timeout)
     bbt::core::thread::CountDownLatch l{2};
     std::atomic_bool trywrite_returned{false};
     bbtco [&l, &trywrite_returned]() {
-        auto c = Chan<int, 1>();
+        auto c = sync::Chan<int, 1>::Create();
 
         /**
          * 填满
@@ -1637,7 +1637,7 @@ BOOST_AUTO_TEST_CASE(t_nocache_close_ops)
     BOOST_TEST_MESSAGE("enter t_nocache_close_ops");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 0>();
+        auto c = sync::Chan<int, 0>::Create();
         c->Close();
         BOOST_CHECK_EQUAL(c->Write(1), -1);
         int val;
@@ -1656,7 +1656,7 @@ BOOST_AUTO_TEST_CASE(t_nocache_close_wake_write)
     bbt::core::thread::CountDownLatch l{2};
     std::atomic_bool write_returned{false};
     bbtco [&l, &write_returned]() {
-        auto c = Chan<int, 0>();
+        auto c = sync::Chan<int, 0>::Create();
         bbtco [c, &l, &write_returned]() {
             /**
              * 无读者，阻塞
@@ -1688,7 +1688,7 @@ BOOST_AUTO_TEST_CASE(t_chan_dtor_close)
     bbtco [&l]() {
         bool closed;
         {
-            auto c = Chan<int, 10>();
+            auto c = sync::Chan<int, 10>::Create();
             c->Write(1);
 
             /**
@@ -1737,12 +1737,12 @@ BOOST_AUTO_TEST_CASE(t_ubo_multi_reader_fifo)
     auto state = std::make_shared<CaseState>();
     auto r1_watch = std::make_shared<ParkWatch>();
     auto r2_watch = std::make_shared<ParkWatch>();
-    auto c = Chan<int, 0>();
+    auto c = sync::Chan<int, 0>::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [state, c, r1_watch, r2_watch, &l]() {
-        auto& sche = *bbt::coroutine::detail::Scheduler::GetInstance();
-        auto pid = bbt::coroutine::detail::Processer::TryGetLocalProcesser()->GetId();
+        auto& sche = *bbt::co::detail::Scheduler::GetInstance();
+        auto pid = bbt::co::detail::Processer::TryGetLocalProcesser()->GetId();
 
         sche.RegistCoroutineTaskOn(pid, [state, c, r1_watch]() {
             r1_watch->co.store(g_bbt_tls_coroutine_co);
@@ -1815,7 +1815,7 @@ BOOST_AUTO_TEST_CASE(t_concurrent_tryread_cas)
     std::atomic_int result2{0};
     int val1 = 0, val2 = 0;
     bbtco [&l, &result1, &result2, &val1, &val2]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
         c->Write(42);
 
         /**
@@ -1853,7 +1853,7 @@ BOOST_AUTO_TEST_CASE(t_read_after_read)
     BOOST_TEST_MESSAGE("enter t_read_after_read");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
         c->Write(1);
         c->Write(2);
         int val1, val2;
@@ -1881,7 +1881,7 @@ BOOST_AUTO_TEST_CASE(t_multi_reader_integrity)
     std::set<int> r1_set, r2_set;
     std::atomic_int total_read{0};
     bbtco [&l, &r1_set, &r2_set, &total_read]() {
-        auto c = Chan<int, 100>();
+        auto c = sync::Chan<int, 100>::Create();
         for (int i = 0; i < N; ++i)
             BOOST_ASSERT(c->Write(i) == 0);
         bbtco [c, &r1_set, &total_read, &l]() {
@@ -1938,7 +1938,7 @@ BOOST_AUTO_TEST_CASE(t_nocache_multi_reader)
     BOOST_TEST_MESSAGE("enter t_nocache_multi_reader");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 0>();
+        auto c = sync::Chan<int, 0>::Create();
         std::atomic_int r1_ok{0}, r2_ok{0};
         bbtco [c, &r1_ok]() {
             int val;
@@ -1979,7 +1979,7 @@ BOOST_AUTO_TEST_CASE(t_close_shift_write)
     BOOST_TEST_MESSAGE("enter t_close_shift_write");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
         c->Close();
         BOOST_CHECK(!(c << 42));
         l.Down();
@@ -1995,7 +1995,7 @@ BOOST_AUTO_TEST_CASE(t_close_shift_read)
     BOOST_TEST_MESSAGE("enter t_close_shift_read");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 10>();
+        auto c = sync::Chan<int, 10>::Create();
         c->Close();
         int val;
         BOOST_CHECK(!(c >> val));
@@ -2012,7 +2012,7 @@ BOOST_AUTO_TEST_CASE(t_shared_ptr_shift_write)
     BOOST_TEST_MESSAGE("enter t_shared_ptr_shift_write");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = std::make_shared<sync::Chan<int, 10>>();
+        auto c = sync::Chan<int, 10>::Create();
         BOOST_CHECK(c << 42);
         int val;
         BOOST_ASSERT(c->Read(val) == 0);
@@ -2030,7 +2030,7 @@ BOOST_AUTO_TEST_CASE(t_shared_ptr_shift_read)
     BOOST_TEST_MESSAGE("enter t_shared_ptr_shift_read");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = std::make_shared<sync::Chan<int, 10>>();
+        auto c = sync::Chan<int, 10>::Create();
         c << 99;
         int val;
         BOOST_CHECK(c >> val);
@@ -2048,7 +2048,7 @@ BOOST_AUTO_TEST_CASE(t_fifo_order)
     BOOST_TEST_MESSAGE("enter t_fifo_order");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 100>();
+        auto c = sync::Chan<int, 100>::Create();
         for (int i = 0; i < 100; ++i)
             BOOST_ASSERT(c->Write(i) == 0);
         for (int i = 0; i < 100; ++i) {
@@ -2073,7 +2073,7 @@ BOOST_AUTO_TEST_CASE(t_nocache_value_match)
     BOOST_TEST_MESSAGE("enter t_nocache_value_match");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 0>();
+        auto c = sync::Chan<int, 0>::Create();
         bbtco [&c]() {
             bbtco_sleep(10);
             c->Write(10);
@@ -2106,7 +2106,7 @@ BOOST_AUTO_TEST_CASE(t_multi_write_integrity)
      */
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = Chan<int, 65535>();
+        auto c = sync::Chan<int, 65535>::Create();
         c->Write(42);
         int val;
         BOOST_ASSERT(c->Read(val) == 0);
@@ -2132,7 +2132,7 @@ BOOST_AUTO_TEST_CASE(t_chan_trywrite_timeout_does_not_steal_wakeup)
     std::atomic_int read2_ret{-999};
     std::atomic_int read2_val{-999};
     bbtco [&l, &setup_ret, &a_ret, &read1_ret, &read1_val, &b_ret, &read2_ret, &read2_val]() {
-        auto c = Chan<int, 1>();
+        auto c = sync::Chan<int, 1>::Create();
 
         /**
          * 填满缓冲
@@ -2218,7 +2218,7 @@ BOOST_AUTO_TEST_CASE(t_chan_capacity_pressure_no_lost_wakeup)
     constexpr int kTotal = kWriters * kPerWriter;
 
     for (int round = 0; round < 8; ++round) {
-        auto c = Chan<int, kCap>();
+        auto c = sync::Chan<int, kCap>::Create();
         bbt::core::thread::CountDownLatch writers{kWriters};
         bbt::core::thread::CountDownLatch reader{1};
         std::atomic_int writer_ok{0};
@@ -2269,7 +2269,7 @@ BOOST_AUTO_TEST_CASE(t_chan_capacity_pressure_no_lost_wakeup)
 BOOST_AUTO_TEST_CASE(t_close_wake_multi_writer_single_slot)
 {
     struct CaseState {
-        std::shared_ptr<bbt::coroutine::sync::Chan<int, 1>> chan;
+        std::shared_ptr<bbt::co::sync::Chan<int, 1>> chan;
         std::atomic_int attempts{0};
         std::atomic_int wins{0};
         std::atomic_int losses{0};
@@ -2287,7 +2287,7 @@ BOOST_AUTO_TEST_CASE(t_close_wake_multi_writer_single_slot)
     };
 
     auto state = std::make_shared<CaseState>();
-    state->chan = Chan<int, 1>();
+    state->chan = sync::Chan<int, 1>::Create();
     BOOST_REQUIRE(state->chan != nullptr);
     BOOST_CHECK_EQUAL(state->chan->Write(100), 0);
 
@@ -2389,7 +2389,7 @@ BOOST_AUTO_TEST_CASE(t_close_drains_buffered_items_in_order)
 
     bbtco [state, &l]() {
         {
-            auto c = Chan<int, 8>();
+            auto c = sync::Chan<int, 8>::Create();
             state->w1.store(c->Write(1));
             state->w2.store(c->Write(2));
             state->w3.store(c->Write(3));
@@ -2412,7 +2412,7 @@ BOOST_AUTO_TEST_CASE(t_close_drains_buffered_items_in_order)
         }
 
         {
-            auto c = Chan<int, 8>();
+            auto c = sync::Chan<int, 8>::Create();
             state->w7.store(c->Write(7));
             state->w8.store(c->Write(8));
             c->Close();
@@ -2564,12 +2564,12 @@ BOOST_AUTO_TEST_CASE(t_buffered_multi_reader_fifo)
     auto state = std::make_shared<CaseState>();
     auto r1_watch = std::make_shared<ParkWatch>();
     auto r2_watch = std::make_shared<ParkWatch>();
-    auto c = Chan<int, 1>();
+    auto c = sync::Chan<int, 1>::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [state, c, r1_watch, r2_watch, &l]() {
-        auto& sche = *bbt::coroutine::detail::Scheduler::GetInstance();
-        auto pid = bbt::coroutine::detail::Processer::TryGetLocalProcesser()->GetId();
+        auto& sche = *bbt::co::detail::Scheduler::GetInstance();
+        auto pid = bbt::co::detail::Processer::TryGetLocalProcesser()->GetId();
 
         sche.RegistCoroutineTaskOn(pid, [state, c, r1_watch]() {
             r1_watch->co.store(g_bbt_tls_coroutine_co);
@@ -2647,14 +2647,14 @@ BOOST_AUTO_TEST_CASE(t_buffered_full_writer_fifo)
     auto w1_watch = std::make_shared<ParkWatch>();
     auto w2_watch = std::make_shared<ParkWatch>();
     auto w3_watch = std::make_shared<ParkWatch>();
-    auto c = Chan<int, 1>();
+    auto c = sync::Chan<int, 1>::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     BOOST_REQUIRE_EQUAL(c->TryWrite(100), 0);
 
     bbtco [state, c, w1_watch, w2_watch, w3_watch, &l]() {
-        auto& sche = *bbt::coroutine::detail::Scheduler::GetInstance();
-        auto pid = bbt::coroutine::detail::Processer::TryGetLocalProcesser()->GetId();
+        auto& sche = *bbt::co::detail::Scheduler::GetInstance();
+        auto pid = bbt::co::detail::Processer::TryGetLocalProcesser()->GetId();
 
         sche.RegistCoroutineTaskOn(pid, [state, c, w1_watch]() {
             w1_watch->co.store(g_bbt_tls_coroutine_co);
@@ -2741,14 +2741,14 @@ BOOST_AUTO_TEST_CASE(t_buffered_promoted_send_survives_cancel_and_close)
     auto state = std::make_shared<CaseState>();
     auto writer_watch = std::make_shared<ParkWatch>();
     auto hold = sync::CoWaiter::Create();
-    auto c = Chan<int, 1>();
+    auto c = sync::Chan<int, 1>::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     BOOST_REQUIRE_EQUAL(c->TryWrite(100), 0);
 
     bbtco [state, c, writer_watch, hold, &l]() {
-        auto& sche = *bbt::coroutine::detail::Scheduler::GetInstance();
-        auto pid = bbt::coroutine::detail::Processer::TryGetLocalProcesser()->GetId();
+        auto& sche = *bbt::co::detail::Scheduler::GetInstance();
+        auto pid = bbt::co::detail::Processer::TryGetLocalProcesser()->GetId();
 
         sche.RegistCoroutineTaskOn(pid, [state, c, writer_watch, hold]() {
             writer_watch->co.store(g_bbt_tls_coroutine_co);
@@ -2830,15 +2830,15 @@ BOOST_AUTO_TEST_CASE(t_buffered_close_residual_semantics)
     auto state = std::make_shared<CaseState>();
     auto w3_watch = std::make_shared<ParkWatch>();
     auto w4_watch = std::make_shared<ParkWatch>();
-    auto c = Chan<int, 2>();
+    auto c = sync::Chan<int, 2>::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     BOOST_REQUIRE_EQUAL(c->TryWrite(1), 0);
     BOOST_REQUIRE_EQUAL(c->TryWrite(2), 0);
 
     bbtco [state, c, w3_watch, w4_watch, &l]() {
-        auto& sche = *bbt::coroutine::detail::Scheduler::GetInstance();
-        auto pid = bbt::coroutine::detail::Processer::TryGetLocalProcesser()->GetId();
+        auto& sche = *bbt::co::detail::Scheduler::GetInstance();
+        auto pid = bbt::co::detail::Processer::TryGetLocalProcesser()->GetId();
 
         sche.RegistCoroutineTaskOn(pid, [state, c, w3_watch]() {
             w3_watch->co.store(g_bbt_tls_coroutine_co);
@@ -2918,7 +2918,7 @@ BOOST_AUTO_TEST_CASE(t_buffered_read_assign_throw_keeps_rest)
     };
 
     auto state = std::make_shared<CaseState>();
-    auto c = Chan<BufThrowOnAssign, 2>();
+    auto c = sync::Chan<BufThrowOnAssign, 2>::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     state->w1.store(c->Write(BufThrowOnAssign(10, true)));
@@ -2980,7 +2980,7 @@ BOOST_AUTO_TEST_CASE(t_buffered_readall_append_throw_keeps_appended)
     };
 
     auto state = std::make_shared<CaseState>();
-    auto c = Chan<BufThrowOnCopy, 4>();
+    auto c = sync::Chan<BufThrowOnCopy, 4>::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     for (int v : {10, 11, 12, 13})
@@ -3081,7 +3081,7 @@ BOOST_AUTO_TEST_CASE(t_ubo_trywrite_requires_waiting_receiver)
     BOOST_TEST_MESSAGE("enter t_ubo_trywrite_requires_waiting_receiver");
     EnsureRuntime();
 
-    auto c = Chan<int, 0>();
+    auto c = sync::Chan<int, 0>::Create();
     BOOST_REQUIRE(!c->IsClosed());
 
     BOOST_CHECK_EQUAL(c->TryWrite(42), -2);
@@ -3112,7 +3112,7 @@ BOOST_AUTO_TEST_CASE(t_ubo_timed_trywrite_without_receiver_times_out)
 
     bbt::core::thread::CountDownLatch l{1};
     bbtco [state, &l]() {
-        auto c = Chan<int, 0>();
+        auto c = sync::Chan<int, 0>::Create();
         auto begin = bbt::core::clock::gettime<>();
         int ret = c->TryWrite(7, 60);
         auto elapsed = bbt::core::clock::gettime<>() - begin;
@@ -3154,7 +3154,7 @@ BOOST_AUTO_TEST_CASE(t_ubo_timed_trywrite_hands_off_to_late_reader)
     };
 
     auto state = std::make_shared<CaseState>();
-    auto c = Chan<int, 0>();
+    auto c = sync::Chan<int, 0>::Create();
 
     bbt::core::thread::CountDownLatch body_latch{1};
 
@@ -3205,7 +3205,7 @@ BOOST_AUTO_TEST_CASE(t_ubo_write_hands_off_to_tryread)
     };
 
     auto state = std::make_shared<CaseState>();
-    auto c = Chan<int, 0>();
+    auto c = sync::Chan<int, 0>::Create();
 
     bbt::core::thread::CountDownLatch body_latch{1};
 
@@ -3272,7 +3272,7 @@ BOOST_AUTO_TEST_CASE(t_ubo_close_is_terminal_for_all_entries)
 
     bbt::core::thread::CountDownLatch l{1};
     bbtco [state, &l]() {
-        auto c = Chan<int, 0>();
+        auto c = sync::Chan<int, 0>::Create();
         c->Close();
         c->Close();
 
@@ -3320,7 +3320,7 @@ BOOST_AUTO_TEST_CASE(t_ubo_cancelled_send_does_not_report_success)
     };
 
     auto state = std::make_shared<CaseState>();
-    auto c = Chan<int, 0>();
+    auto c = sync::Chan<int, 0>::Create();
 
     bbt::core::thread::CountDownLatch body_latch{1};
     bbtco [state, c]() {
@@ -3364,7 +3364,7 @@ BOOST_AUTO_TEST_CASE(t_ubo_receiver_assign_throw_fails_matched_sender)
     };
 
     auto state = std::make_shared<CaseState>();
-    auto c = Chan<UboThrowOnAssign, 0>();
+    auto c = sync::Chan<UboThrowOnAssign, 0>::Create();
 
     bbt::core::thread::CountDownLatch body_latch{1};
     bbtco [state, c]() {
@@ -3428,7 +3428,7 @@ BOOST_AUTO_TEST_CASE(t_ubo_multi_producer_values_arrive_once_in_order)
     };
 
     auto state = std::make_shared<CaseState>();
-    auto c = Chan<int, 0>();
+    auto c = sync::Chan<int, 0>::Create();
 
     bbt::core::thread::CountDownLatch writers_latch{kWriters};
     bbt::core::thread::CountDownLatch body_latch{1};
@@ -3506,7 +3506,7 @@ BOOST_AUTO_TEST_CASE(t_buffered_trywrite_slot_and_full_probe)
     BOOST_TEST_MESSAGE("enter t_buffered_trywrite_slot_and_full_probe");
     EnsureRuntime();
 
-    auto c = Chan<int, 2>();
+    auto c = sync::Chan<int, 2>::Create();
     BOOST_REQUIRE(!c->IsClosed());
 
     BOOST_CHECK_EQUAL(c->TryWrite(1), 0);
@@ -3551,12 +3551,12 @@ BOOST_AUTO_TEST_CASE(t_buffered_trywrite_matches_waiting_reader)
 
     auto state = std::make_shared<CaseState>();
     auto watch = std::make_shared<ParkWatch>();
-    auto c = Chan<int, 2>();
+    auto c = sync::Chan<int, 2>::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [state, c, watch, &l]() {
-        auto& sche = *bbt::coroutine::detail::Scheduler::GetInstance();
-        auto pid = bbt::coroutine::detail::Processer::TryGetLocalProcesser()->GetId();
+        auto& sche = *bbt::co::detail::Scheduler::GetInstance();
+        auto pid = bbt::co::detail::Processer::TryGetLocalProcesser()->GetId();
 
         sche.RegistCoroutineTaskOn(pid, [state, c, watch]() {
             watch->co.store(g_bbt_tls_coroutine_co);
@@ -3625,15 +3625,15 @@ BOOST_AUTO_TEST_CASE(t_buffered_tryread_fifo_promotes_waiting_writers)
     auto state = std::make_shared<CaseState>();
     auto w3_watch = std::make_shared<ParkWatch>();
     auto w4_watch = std::make_shared<ParkWatch>();
-    auto c = Chan<int, 2>();
+    auto c = sync::Chan<int, 2>::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     BOOST_REQUIRE_EQUAL(c->TryWrite(1), 0);
     BOOST_REQUIRE_EQUAL(c->TryWrite(2), 0);
 
     bbtco [state, c, w3_watch, w4_watch, &l]() {
-        auto& sche = *bbt::coroutine::detail::Scheduler::GetInstance();
-        auto pid = bbt::coroutine::detail::Processer::TryGetLocalProcesser()->GetId();
+        auto& sche = *bbt::co::detail::Scheduler::GetInstance();
+        auto pid = bbt::co::detail::Processer::TryGetLocalProcesser()->GetId();
 
         sche.RegistCoroutineTaskOn(pid, [state, c, w3_watch]() {
             w3_watch->co.store(g_bbt_tls_coroutine_co);
@@ -3726,15 +3726,15 @@ BOOST_AUTO_TEST_CASE(t_buffered_tryread_assign_throw_keeps_promoted_writer)
 
     auto state = std::make_shared<CaseState>();
     auto w3_watch = std::make_shared<ParkWatch>();
-    auto c = Chan<BufThrowOnAssign, 2>();
+    auto c = sync::Chan<BufThrowOnAssign, 2>::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     BOOST_REQUIRE_EQUAL(c->Write(BufThrowOnAssign(10, true)), 0);
     BOOST_REQUIRE_EQUAL(c->Write(BufThrowOnAssign(20, false)), 0);
 
     bbtco [state, c, w3_watch, &l]() {
-        auto& sche = *bbt::coroutine::detail::Scheduler::GetInstance();
-        auto pid = bbt::coroutine::detail::Processer::TryGetLocalProcesser()->GetId();
+        auto& sche = *bbt::co::detail::Scheduler::GetInstance();
+        auto pid = bbt::co::detail::Processer::TryGetLocalProcesser()->GetId();
 
         sche.RegistCoroutineTaskOn(pid, [state, c, w3_watch]() {
             w3_watch->co.store(g_bbt_tls_coroutine_co);
@@ -3797,7 +3797,7 @@ BOOST_AUTO_TEST_CASE(t_buffered_tryops_after_close_are_terminal)
     BOOST_TEST_MESSAGE("enter t_buffered_tryops_after_close_are_terminal");
     EnsureRuntime();
 
-    auto c = Chan<int, 4>();
+    auto c = sync::Chan<int, 4>::Create();
     BOOST_REQUIRE_EQUAL(c->TryWrite(1), 0);
 
     c->Close();
@@ -3835,7 +3835,7 @@ BOOST_AUTO_TEST_CASE(t_buffered_tryops_cancelled_coroutine_no_effect)
     };
 
     auto state = std::make_shared<CaseState>();
-    auto c = Chan<int, 2>();
+    auto c = sync::Chan<int, 2>::Create();
     BOOST_REQUIRE_EQUAL(c->TryWrite(1), 0);
 
     bbt::core::thread::CountDownLatch l{1};
@@ -3892,7 +3892,7 @@ BOOST_AUTO_TEST_CASE(t_buffered_tryops_multi_producer_consumer_fifo)
     };
 
     auto state = std::make_shared<CaseState>();
-    auto c = Chan<int, 4>();
+    auto c = sync::Chan<int, 4>::Create();
     bbt::core::thread::CountDownLatch writers{kWriters};
     bbt::core::thread::CountDownLatch readers{kReaders};
 
@@ -3999,15 +3999,15 @@ BOOST_AUTO_TEST_CASE(t_chan_trywrite_pairs_waiting_reader_buffered_and_unbuffere
     };
 
     auto state = std::make_shared<CaseState>();
-    auto cb = Chan<int, 2>();
-    auto cu = Chan<int, 0>();
+    auto cb = sync::Chan<int, 2>::Create();
+    auto cu = sync::Chan<int, 0>::Create();
     auto bwatch = std::make_shared<ParkWatch>();
     auto uwatch = std::make_shared<ParkWatch>();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [state, cb, cu, bwatch, uwatch, &l]() {
-        auto& sche = *bbt::coroutine::detail::Scheduler::GetInstance();
-        auto pid = bbt::coroutine::detail::Processer::TryGetLocalProcesser()->GetId();
+        auto& sche = *bbt::co::detail::Scheduler::GetInstance();
+        auto pid = bbt::co::detail::Processer::TryGetLocalProcesser()->GetId();
 
         sche.RegistCoroutineTaskOn(pid, [state, cb, bwatch]() {
             bwatch->co.store(g_bbt_tls_coroutine_co);
@@ -4082,7 +4082,7 @@ BOOST_AUTO_TEST_CASE(t_buffered_fastpath_empty_tryread_probe)
     };
 
     auto state = std::make_shared<CaseState>();
-    auto c = Chan<int, 4>();
+    auto c = sync::Chan<int, 4>::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [state, c, &l]() {
@@ -4127,14 +4127,14 @@ BOOST_AUTO_TEST_CASE(t_buffered_fastpath_tryread_refill_wakes_writer)
 
     auto state = std::make_shared<CaseState>();
     auto watch = std::make_shared<ParkWatch>();
-    auto c = Chan<int, 1>();
+    auto c = sync::Chan<int, 1>::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     BOOST_REQUIRE_EQUAL(c->Write(1), 0);
 
     bbtco [state, c, watch, &l]() {
-        auto& sche = *bbt::coroutine::detail::Scheduler::GetInstance();
-        auto pid = bbt::coroutine::detail::Processer::TryGetLocalProcesser()->GetId();
+        auto& sche = *bbt::co::detail::Scheduler::GetInstance();
+        auto pid = bbt::co::detail::Processer::TryGetLocalProcesser()->GetId();
 
         sche.RegistCoroutineTaskOn(pid, [state, c, watch]() {
             watch->co.store(g_bbt_tls_coroutine_co);
@@ -4230,7 +4230,7 @@ BOOST_AUTO_TEST_CASE(t_buffered_fastpath_tryread_assign_throw)
     };
 
     auto state = std::make_shared<CaseState>();
-    auto c = Chan<FastpathThrowOnAssign, 2>();
+    auto c = sync::Chan<FastpathThrowOnAssign, 2>::Create();
     bbt::core::thread::CountDownLatch l{1};
 
     BOOST_REQUIRE_EQUAL(c->Write(FastpathThrowOnAssign(30, true)), 0);

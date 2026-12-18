@@ -1,7 +1,7 @@
 #include <bbt/coroutine/detail/DnsResolver.hpp>
 #include <bbt/coroutine/detail/LocalThread.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 DnsResolver* DnsResolver::GetInstance()
 {
@@ -114,4 +114,4 @@ DnsResolver::AwaitBounded(const std::function<void()>& work, const sync::Combine
     return status;
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

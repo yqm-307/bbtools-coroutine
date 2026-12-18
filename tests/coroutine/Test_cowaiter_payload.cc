@@ -31,9 +31,9 @@
 #include <bbt/coroutine/sync/CoEventValue.hpp>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 
-using namespace bbt::coroutine;
-using namespace bbt::coroutine::sync;
-using bbt::coroutine::detail::Coroutine;
+using namespace bbt::co;
+using namespace bbt::co::sync;
+using bbt::co::detail::Coroutine;
 
 /**
  * 进程寿命模型：runtime 只初始化一次，重复 Start 抛 std::logic_error。
@@ -42,7 +42,7 @@ namespace {
 void EnsureRuntime()
 {
     static std::once_flag once;
-    std::call_once(once, []() { bbt::coroutine::detail::Scheduler::GetInstance()->Start(); });
+    std::call_once(once, []() { bbt::co::detail::Scheduler::GetInstance()->Start(); });
 }
 
 bool WaitUntil(const std::function<bool()>& pred, int budget_ms = 5000)

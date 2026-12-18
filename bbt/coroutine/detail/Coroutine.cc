@@ -17,7 +17,7 @@
 #include <bbt/coroutine/diagnostic/detail/SyncWaitDiagnostics.hpp>
 #endif
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 typedef bbt::pollevent::EventOpt EventOpt;
 
@@ -859,4 +859,4 @@ size_t Coroutine::GetStackSize() const noexcept
     return m_context.GetStackSize();
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

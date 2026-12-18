@@ -103,3 +103,14 @@ class SafetyAcceptance(cli.Oracle):
         self.assertCountEqual(report['checks'], checks)
         self.assert_a07(report, TU, project.line(TU, 'held-sync-overload'))
         self.assert_safety_findings(project, report, checks)
+
+    def test_sync_factory_header_drift_fails_closed(self):
+        runner = cli.PluginAcceptance()
+        self.addCleanup(runner.doCleanups)
+        project = runner.project(FIXTURE)
+        drifted = 'bbt/coroutine/sync/CoMutex.hpp'
+        with (project.root / drifted).open('ab') as out:
+            out.write(b'\n// QA: factory header drift\n')
+        report = runner.invoke(project, 2, ('C01',), parsed=[], gap=True)
+        self.assertTrue(any(row['code'] == 'PLUGIN' and drifted in row['reason']
+                            for row in report['gaps']), report['gaps'])

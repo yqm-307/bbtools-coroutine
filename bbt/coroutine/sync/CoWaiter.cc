@@ -16,9 +16,9 @@
 #include <bbt/coroutine/diagnostic/detail/SyncWaitDiagnostics.hpp>
 #endif
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
-using namespace bbt::coroutine::detail;
+using namespace bbt::co::detail;
 
 namespace {
 using Counter = BaseStatsCounter;
@@ -785,4 +785,4 @@ int CoWaiter::Notify(const CoEventValue& value)
     return m_co_event->TriggerCustom();
 }
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync

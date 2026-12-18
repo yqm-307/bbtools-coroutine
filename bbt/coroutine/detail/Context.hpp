@@ -9,7 +9,7 @@
 #include <bbt/coroutine/detail/StackPool.hpp>
 #include <bbt/coroutine/detail/debug/StackBudgetDiagnostics.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 using fcontext_t = boost::context::detail::fcontext_t;
 
@@ -138,4 +138,4 @@ private:
 #endif
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

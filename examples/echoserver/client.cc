@@ -8,7 +8,7 @@
 
 #include <bbt/coroutine/coroutine.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 int bbtco_main()
 {
@@ -17,10 +17,26 @@ int bbtco_main()
         std::perror("socket");
         return 1;
     }
-    bbtco_defer
-    {
-        ::close(fd);
-    };
+
+    class ScopedFd {
+    public:
+        explicit ScopedFd(int fd)
+            : m_fd(fd)
+        {
+        }
+
+        ~ScopedFd()
+        {
+            if (m_fd >= 0)
+                ::close(m_fd);
+        }
+
+        ScopedFd(const ScopedFd&) = delete;
+        ScopedFd& operator=(const ScopedFd&) = delete;
+
+    private:
+        int m_fd{-1};
+    } close_guard(fd);
 
     sockaddr_in address{};
     address.sin_family = AF_INET;

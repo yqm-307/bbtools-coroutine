@@ -1,6 +1,6 @@
 #include <bbt/coroutine/coroutine.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 void Pool()
 {

@@ -39,8 +39,8 @@
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/sync/CoSignal.hpp>
 
-using namespace bbt::coroutine;
-using namespace bbt::coroutine::sync;
+using namespace bbt::co;
+using namespace bbt::co::sync;
 
 namespace {
 
@@ -59,7 +59,7 @@ void EnsureRuntime()
         if (workers < 1)
             workers = 1;
         g_bbt_coroutine_config->m_cfg_static_thread_num = workers;
-        bbt::coroutine::detail::Scheduler::GetInstance()->Start();
+        bbt::co::detail::Scheduler::GetInstance()->Start();
     });
 }
 
@@ -578,6 +578,28 @@ BOOST_AUTO_TEST_CASE(t_wait_setup_single_alloc_failure_reusable)
     };
     RequireCount(late_fin, 1, "late reuse waiter finished");
     BOOST_CHECK_EQUAL(late_done.load(), 1);
+}
+
+/**
+ * 工厂创建入口：sync::CoSignal::Create() 返回 SPtr，语义与栈实例一致。
+ */
+BOOST_AUTO_TEST_CASE(t_create_factory_notify_and_wait)
+{
+    EnsureRuntime();
+    sync::CoSignal::SPtr sig = sync::CoSignal::Create();
+    BOOST_REQUIRE(sig != nullptr);
+
+    std::atomic<int> fin{0};
+    std::atomic<int> completed{0};
+    bbtco [sig, &fin, &completed]() {
+        if (sig->Wait(WaitOptions{}) == WaitStatus::Completed)
+            completed.fetch_add(1);
+        fin.fetch_add(1);
+    };
+
+    sig->Notify();
+    RequireCount(fin, 1, "factory signal waiter finished");
+    BOOST_CHECK_EQUAL(completed.load(), 1);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

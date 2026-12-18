@@ -1,11 +1,11 @@
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/sync/CoRWMutex.hpp>
 
-using namespace bbt::coroutine::sync;
+using namespace bbt::co::sync;
 
 const int nread_co = 100;
 const int nwrite_co = 5;
-auto rwlock = bbtco_make_corwmutex();
+auto rwlock = CoRWMutex::Create();
 volatile int nread = 0;
 volatile int nwrite = 0;
 volatile int in_writing = 0;

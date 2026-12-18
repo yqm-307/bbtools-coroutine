@@ -3,10 +3,10 @@
 #include "fatigue_metrics.h"
 #include <csignal>
 
-using namespace bbt::coroutine::sync;
+using namespace bbt::co::sync;
 
 const int nco_num = 100;
-auto mutex = bbtco_make_comutex();
+auto mutex = CoMutex::Create();
 volatile int a = 0;
 volatile int b = 0;
 

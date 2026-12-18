@@ -12,7 +12,7 @@
 
 #include <bbt/coroutine/coroutine.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 using Reply = std::unique_ptr<redisReply, decltype(&freeReplyObject)>;
 
@@ -76,8 +76,8 @@ int bbtco_main()
     }
 
     constexpr int workers = 10;
-    auto pool = bbtco_make_copool(workers);
-    auto finished = Chan<int, workers>();
+    auto pool = pool::CoPool::Create(workers);
+    auto finished = sync::Chan<int, workers>::Create();
     for (int i = 0; i < workers; ++i) {
         if (pool->Submit([port, i, finished]() {
                 int successes = -1;

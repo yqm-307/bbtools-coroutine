@@ -17,7 +17,7 @@
 #include <bbt/coroutine/detail/Coroutine.hpp>
 #include <bbt/pollevent/Event.hpp>
 
-using namespace bbt::coroutine::detail;
+using namespace bbt::co::detail;
 
 BOOST_AUTO_TEST_SUITE(EventLoopBoundaryTest)
 
