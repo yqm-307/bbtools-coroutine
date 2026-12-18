@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-18",
+  "commit": "bcb7327e31f605b7d2ef34cf699f633987fc41a5",
+  "base": "bf327234b9389cece654739a986240aac2132a1d",
+  "result": "pass",
+  "reviewer": "reviewer (GPT-6.3 Astra)",
+  "summary": "独立审查覆盖 stack_domain 发布视图、新栈提交切边、plugin.json 校验和、测试及栈风险联动文档，所有审查项（含 P2-03 RegistCoroutineTaskOn 真实 AST 切边测试）已闭合，无阻断项，未改运行时与 stack_budget 契约。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "已独立核验 plugin.py publish_context(ctx) 协程执行栈归属与新栈切边语义、plugin.json sha256 一致性、test_stack_domain.py 及两篇指南文档，基于已合入 toolkit 44dda6f 实跑 scripts/checks/tests (24/24) 与 test_stack_budget.py (26/26) 及 check_docs.py 全部通过，无遗留 P0/P1。",
+      "evidence": {
+        "reviewer": "reviewer (GPT-6.3 Astra)",
+        "scope": "bf327234b9389cece654739a986240aac2132a1d..bcb7327e31f605b7d2ef34cf699f633987fc41a5: docs/guides/safety-check.md, docs/guides/stack-budget.md, scripts/checks/plugin.json, scripts/checks/plugin.py, scripts/checks/tests/test_stack_domain.py"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}

@@ -3,7 +3,7 @@
   "api": 1,
   "version": "2.0",
   "contract": "bbt.coroutine.v2",
-  "sha256": "771285d119f7eb48c7f971ad2446703cf838cbfa9e4b03c842b842ec14c8189d",
+  "sha256": "af66730c4f11f42c1966688a353672968cf2ab3a58f3a22b67413b8121b8f099",
   "headers": {
     "bbt/coroutine/coroutine.hpp": "6826ac7f80f0abc1a513c2b9d3a3ad34faab302b3168a1e1ee37e4900d3a49aa",
     "bbt/coroutine/sync/Chan.hpp": "4b0674683bbccc2bbd5c3c4a9d2d4d81bc549ae1accbe1d6778e9c57ba8c62c2",

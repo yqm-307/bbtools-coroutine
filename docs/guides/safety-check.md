@@ -17,11 +17,11 @@ export BBT_CHECK="$CHECK_HOME/toolkit/tools/lint/bbt_check.py"
 export BBTCO_PLUGIN="$CHECK_HOME/coroutine/scripts/checks/plugin.json"
 ```
 
-**仓内检查**可直接使用当前固定的 `bbtools-pub`（`8fb648c`）及其固定的 `bbt-agent-toolkit`（`d5daba0`）。插件和 `bbt/` 头必须来自同一协程库修订；默认从扫描根校验 `bbt/coroutine/` 下的契约头。
+**仓内检查**可直接使用 `bbtools-pub` 固定的 `bbt-agent-toolkit`。插件和 `bbt/` 头必须来自同一协程库修订；v2.0 插件默认从扫描根校验 `bbt/coroutine/` 下的 13 个契约头。
 
-**外部消费方**如需 `--header-root PACKAGE=DIR`，须使用 `bbt-agent-toolkit` 候选 `feat/bbt-check-header-root`（`0edf65e`）。该候选尚待合入，之后还需更新 `bbtools-pub` 中的 toolkit 子模块引用，再由本仓升级 `bbtools-pub`；当前固定版本不支持该参数。单独验证候选时，从可信检出归档对应版本的 `tools/lint`，不要更改本仓的子模块固定版本。
+**外部消费方**如需 `--header-root PACKAGE=DIR` 或 `--dep-root DIR`，须使用支持这些参数的可信 toolkit（例如 `44dda6f`）。若固定版本不支持，可从匹配的可信检出单独归档 `tools/lint`，无需更改本仓的子模块固定版本。
 
-依赖位于 `third-party/` 或独立安装目录时，使用候选工具传 `--header-root bbtco=<coroutine-dir>`：`<coroutine-dir>` 是直接包含匹配版本 `bbt/` 的、已存在且不经过符号链接的规范绝对目录。校验失败不会回退到扫描根。不要用符号链接或按扫描代码重算摘要来规避校验。
+依赖位于 `third-party/` 或独立安装目录时，传 `--header-root bbtco=<coroutine-dir>`：`<coroutine-dir>` 是直接包含匹配版本 `bbt/` 的、已存在且不经过符号链接的规范绝对目录。校验失败不会回退到扫描根。不要用符号链接或按扫描代码重算摘要来规避校验。
 
 ## 检查一个目标
 
@@ -35,7 +35,7 @@ python3 -IB "$BBT_CHECK" --root "$PWD" --cdb "$PWD/build-safety/compile_commands
 
 不指定 `--check` 时运行通用和协程规则；要缩小范围，可传 `--check A02 --check B01`，分别检查挂起调用漏标和容器旧借用。多个编译单元重复传 `--tu`，路径相对扫描根。默认显示文本诊断，`--format json` 可读结构化证据。
 
-在外部消费方，使用上文的候选工具，从项目根选择自己的编译单元，另行指定依赖的契约头根：
+在外部消费方，使用支持相应参数的工具，从项目根选择自己的编译单元，另行指定依赖的契约头根：
 
 ```sh
 python3 -IB "$BBT_CHECK" --root "$PWD" --cdb "$PWD/build/compile_commands.json" \
@@ -43,6 +43,8 @@ python3 -IB "$BBT_CHECK" --root "$PWD" --cdb "$PWD/build/compile_commands.json" 
 ```
 
 `--header-root` 不改变扫描根、待查文件或包含路径；编译数据库必须已经指向同一份头。头文件摘要匹配也不代表调用或注解一定来自该头，插件还会核对实际解析来源。
+
+如需检查项目外的其他依赖声明，再用 `--dep-root DIR` 指定依赖头目录，可重复传入。插件只使用 clangd 确认实际包含的头；该选项不改变编译器的包含路径。
 
 | 退出码 | 含义 |
 |---|---|
@@ -135,12 +137,18 @@ cmake --build build --target sample
 
 `D01`–`D05` 是严格模式下的契约错误。
 
-版本不匹配时恢复可信工具、清单和头，不用替代路径绕过。缺编译命令时用实际编译选项重新生成数据库；确认命令中只有一个与目标 `file` 对应的输入。查找不到声明时核对实际头路径和定义是否可见。当前只分析直接可解析的调用和有限局部数据流，补查已确认的本地双引号头（最多 64 个），不还原所有配置下的条件编译，也不保证复杂别名或跨函数保活。零诊断不等于没有风险。
+版本不匹配时恢复可信工具、清单和头，不用替代路径绕过。缺编译命令时用实际编译选项重新生成数据库；确认命令中只有一个与目标 `file` 对应的输入。查找不到声明时核对实际头路径和定义是否可见。当前只分析直接可解析的调用和有限局部数据流，补查已确认包含的声明头（最多 64 个，指定 `--dep-root` 时为 256 个），不还原所有配置下的条件编译，也不保证复杂别名或跨函数保活。零诊断不等于没有风险。
 
-维护插件时，按[隔离测试说明](../../scripts/checks/tests/README.md)复验。普通 CI 使用已固定的 toolkit，并且仅以 `BBT_CHECK_IN_REPO_ONLY=1` 跳过两个需要 `--header-root` 的外部消费方用例；用候选工具做完整复验时不设置此变量。
+维护插件时，按[隔离测试说明](../../scripts/checks/tests/README.md)复验。普通 CI 使用已固定的 toolkit，并且仅以 `BBT_CHECK_IN_REPO_ONLY=1` 跳过两个需要 `--header-root` 的外部消费方用例；使用支持外部消费方参数的工具完整复验时不设置此变量。
 
 ## 普通 C++ 编译能保证什么
 
 普通编译只在类型信息可见时提供有限防线：受约束的提交模板在类型擦除前拒绝可识别的纯协程可调用对象及其包装；`bbt_co_bind` 还检查实参和结果类型，受限操作不能交给 `bbt_co_fire`。域标注在 Clang 下是供工具读取的属性，在其他编译器下为空；`CoRuntimeOnly` 不会给构造或析构自动加检查，既有动态入口检查仍有效。
 
 编译器不会据此检查任意调用链、lambda 的捕获字段、用户类型的字段或已擦除的目标，也不会证明对象在哪个域释放。编译通过不能替代严格检查；严格检查本身也只覆盖实际扫描到的编译配置和可验证的调用路径。执行域与所有权规则见[运行时契约](../architecture/core-runtime-contract.md#121-上下文真源与-coruntimeonly)。
+
+## 复核执行栈风险
+
+挂起效果与执行栈归属是两件事。使用支持 `S01` / `S03` 的可信 toolkit 后，可在前面的检查命令中显式加 `--check S01 --check S03`。普通同步 helper 只要从已识别的协程入口或 `bbt_co_async` 经直接调用可达，仍标为 `coroutine_reachable`。开启新栈的提交边不传播当前栈；`bbtco` 和受支持的注册或创建调用中，能直接识别的回调作为新入口。求值实参和初始化捕获仍在调用方执行。未解析的间接调用、普通回调或未标注函数不据此判为原生线程执行；无正向证据时显示 `unknown_domain`，可确定的原生 `main` 函数体显示 `non_coroutine`。
+
+S01 的类型布局缺口独立列为 `S07/STACK_LAYOUT_UNKNOWN`，既不是挂起效果缺口 `A07`，也不是执行域缺口 `D06`。源码线索、Debug/Release 编译帧和[严格入口栈预算](stack-budget.md)回答不同问题；家族阈值与构建帧普查见 pub `tools/stack-usage/README.md`。固定版尚未提供栈规则时，独立指定含该能力的可信 toolkit，不把暂未合入的检出写入 submodule 指针。

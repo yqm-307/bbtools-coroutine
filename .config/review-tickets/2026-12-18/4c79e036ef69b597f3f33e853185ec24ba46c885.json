@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-18",
+  "commit": "4c79e036ef69b597f3f33e853185ec24ba46c885",
+  "base": "b34ea6365f67f25f17bf27371197c23883e9a24d",
+  "result": "pass",
+  "reviewer": "reviewer (GPT-6.3 Astra)",
+  "summary": "独立审查覆盖 PR #483 v2.0/D01-D06 合并集成、third-party/bbtools-pub 升至 ea61878（递归 toolkit 44dda6f）、静态成员函数回调与透明构造包装收紧（P2-01/P2-02 均已闭合）及文档联动，无遗留 P0/P1/P2，未改运行时与 stack_budget 契约。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "两轮独立只读复核均通过：首轮确认 v2.0 兼容性、13 个固定头与 --header-root/--dep-root、S07/A07/D06 隔离、两级 submodule 指针及文档锚点均 PASS；复审确认 P2-01（静态成员函数与非静态成员指针区分）与 P2-02（Ignore 包装拒绝、stack_entries 独立与 18 种 bbtco_ev_* 及 BBTCO_MAIN() 入口）均闭合，plugin.json sha256 与 plugin.py 精确一致，全量插件测试 37/37 与 stack_budget 26/26 均通过。",
+      "evidence": {
+        "reviewer": "reviewer (GPT-6.3 Astra)",
+        "scope": "b34ea6365f67f25f17bf27371197c23883e9a24d..4c79e036ef69b597f3f33e853185ec24ba46c885: docs/guides/safety-check.md, docs/guides/stack-budget.md, scripts/checks/plugin.json, scripts/checks/plugin.py, scripts/checks/tests/test_stack_domain.py, third-party/bbtools-pub"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}
