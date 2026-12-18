@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-18",
+  "commit": "8f9feb371a0a5e8652cd43d7fb1e3e6a5c34ec67",
+  "base": "c797af35a85f55d727f5f906cde1163f74bb1056",
+  "result": "pass",
+  "reviewer": "acpx reviewer",
+  "summary": "独立只读复审 PASS（0 P0/P1/P2/P3）：README.md（114 行）新增的 Mermaid 总体架构图与启动/挂起/唤醒时序图均已按 alt/else 区分 Chan 主动唤醒与 CoPoller FD/定时器唤醒路径，且均通过 Mermaid SVG 渲染与 docs-check。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "复审确认上轮 P2 已通过 alt/else 修复，架构图与时序图与 Scheduler/Processer/CoPoller/Chan/Hook/StackPool 实现一致，无头 Chromium Mermaid 解析/渲染与 check_docs 均通过。",
+      "evidence": {
+        "reviewer": "acpx reviewer",
+        "scope": "c797af35a85f55d727f5f906cde1163f74bb1056..8f9feb371a0a5e8652cd43d7fb1e3e6a5c34ec67: README.md"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}
