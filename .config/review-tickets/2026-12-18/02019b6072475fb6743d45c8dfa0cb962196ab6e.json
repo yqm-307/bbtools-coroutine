@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-18",
+  "commit": "02019b6072475fb6743d45c8dfa0cb962196ab6e",
+  "base": "342aa70999a05156768de9d76345cedcefe2fb3e",
+  "result": "pass",
+  "reviewer": "acpx reviewer",
+  "summary": "独立只读审查及复审 PASS（0 P0/P1/P2/P3）：README.md（64 行）聚焦人类使用者的特性、快速上手、安装与用户文档入口且无 Agent 开发路由残留；AGENTS.md 补齐本仓开发真源路由并完整保留常驻硬护栏。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "复审关闭全部 4 项（P2-01/P2-02/P2-03/P3-01），确认 check-bbtools-docs、git diff --check、相对链接与安装脚本对照均通过，未改运行代码。",
+      "evidence": {
+        "reviewer": "acpx reviewer",
+        "scope": "342aa70999a05156768de9d76345cedcefe2fb3e..02019b6072475fb6743d45c8dfa0cb962196ab6e: README.md, AGENTS.md"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}
