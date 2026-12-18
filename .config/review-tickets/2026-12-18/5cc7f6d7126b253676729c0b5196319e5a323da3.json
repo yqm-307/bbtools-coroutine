@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-18",
+  "commit": "5cc7f6d7126b253676729c0b5196319e5a323da3",
+  "base": "db9eab798c2e0b066befe249d9b32982de1cae24",
+  "result": "pass",
+  "reviewer": "acpx reviewer (read-only)",
+  "summary": "增量复核 5cc7f6d 通过：boost_include_args 仅在 BOOST_ROOT 有效时追加 -isystem 并保持既有参数下标不变量，移除 BBT_CHECK_IN_REPO_ONLY 与升级后的 bbtools-pub f58129e / toolkit 81b4cd1 一致。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "独立只读 reviewer 复核 scripts/checks/tests/test_plugin_cli.py、test_domain.py 与 .github/workflows/ci.yml 变更，PASS。",
+      "evidence": {
+        "reviewer": "acpx reviewer (read-only)",
+        "scope": "db9eab798c2e0b066befe249d9b32982de1cae24..5cc7f6d7126b253676729c0b5196319e5a323da3: scripts/checks/tests/{test_plugin_cli.py,test_domain.py}, .github/workflows/ci.yml"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}
