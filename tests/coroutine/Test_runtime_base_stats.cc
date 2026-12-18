@@ -30,11 +30,19 @@ constexpr int kExpireMs = 50;
 constexpr std::size_t kStackSize = 128 * 1024;
 
 #if defined(__x86_64__) && defined(__LP64__) && defined(__GLIBCXX__) && !defined(_GLIBCXX_DEBUG)
-/* 固定 x86-64 libstdc++ 上未引入基础统计时的对象大小。 */
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+/* 编入按需诊断时记录预留位与锁代次/持有者元数据后的对象大小。 */
+static_assert(sizeof(sync::CoMutex) == 168);
+static_assert(sizeof(sync::CoRWMutex) == 320);
+static_assert(sizeof(sync::CoCond) == 152);
+static_assert(sizeof(sync::CoSignal) == 64);
+#else
+/* 固定 x86-64 libstdc++ 上未编入按需诊断（B0）时的对象大小（零增量）。 */
 static_assert(sizeof(sync::CoMutex) == 144);
 static_assert(sizeof(sync::CoRWMutex) == 288);
 static_assert(sizeof(sync::CoCond) == 144);
 static_assert(sizeof(sync::CoSignal) == 64);
+#endif
 #endif
 
 static_assert(noexcept(GetSchedulerStats()));
@@ -76,7 +84,8 @@ template <class T> T Await(std::future<T> result)
 
 void RequireParked(std::uint64_t count)
 {
-    BOOST_REQUIRE_MESSAGE(WaitUntil([=] { return GetSchedulerStats().blocked_coroutines == count; }),
+    BOOST_REQUIRE_MESSAGE(
+        WaitUntil([=] { return GetSchedulerStats().blocked_coroutines == count; }),
         "Expected coroutines to park: " << count);
 }
 
@@ -132,9 +141,8 @@ void EnsureRuntime()
 
 WorkerStats Worker(const SchedulerStats& stats, detail::ProcesserId id)
 {
-    const auto it = std::find_if(stats.workers.begin(), stats.workers.end(), [=](const auto& worker) {
-        return worker.processer_id == id;
-    });
+    const auto it = std::find_if(
+        stats.workers.begin(), stats.workers.end(), [=](const auto& worker) { return worker.processer_id == id; });
     BOOST_REQUIRE(it != stats.workers.end());
     return *it;
 }
@@ -174,13 +182,15 @@ void ExercisePool(bool routed)
     /**
      * 运行中的任务只在池封口后返回，确保第二条任务留在队列里供 Release 排空。
      */
-    BOOST_REQUIRE(submit([work_pool] {
-        const auto deadline = std::chrono::steady_clock::now() + kTestTimeout;
-        while (!work_pool->GetStats().closed && std::chrono::steady_clock::now() < deadline)
-            (void)bbtco_sleep(1);
-        if (!work_pool->GetStats().closed)
-            throw std::runtime_error("pool did not close");
-    }) == Status::Accepted);
+    BOOST_REQUIRE(
+        submit([work_pool] {
+            const auto deadline = std::chrono::steady_clock::now() + kTestTimeout;
+            while (!work_pool->GetStats().closed && std::chrono::steady_clock::now() < deadline)
+                (void)bbtco_sleep(1);
+            if (!work_pool->GetStats().closed)
+                throw std::runtime_error("pool did not close");
+        })
+        == Status::Accepted);
     BOOST_REQUIRE(WaitUntil([&] { return work_pool->GetStats().running == 1; }));
     BOOST_REQUIRE(submit([] { throw std::runtime_error("queued job must not run"); }) == Status::Accepted);
     BOOST_REQUIRE_EQUAL(work_pool->GetStats().queued, 1u);
@@ -237,8 +247,8 @@ struct EventFd {
 /**
  * 持锁者用独立通道等待放行，避免为待测的同步原语额外记账。
  */
-template <class Hold, class Release, class Timed, class Acquire> void ExerciseLock(
-    Hold hold, Release release, Timed timed, Acquire acquire)
+template <class Hold, class Release, class Timed, class Acquire>
+void ExerciseLock(Hold hold, Release release, Timed timed, Acquire acquire)
 {
     auto gate = Chan<int, 1>();
     auto holder = Post([=] {
@@ -271,7 +281,7 @@ void CheckLock(const MutexStats& before, const MutexStats& after)
     BOOST_CHECK_EQUAL(after.active_waiters, 0u);
 }
 
-}
+} // namespace
 
 BOOST_AUTO_TEST_CASE(scheduler_worker_counters_survive_retirement)
 {
@@ -281,11 +291,13 @@ BOOST_AUTO_TEST_CASE(scheduler_worker_counters_survive_retirement)
     BOOST_REQUIRE_EQUAL(before.workers.size(), 1u);
     const auto original = before.workers.front().processer_id;
     auto signal = std::make_shared<sync::CoSignal>();
-    auto parked = Post([signal] {
-        if (signal->Wait() != WaitStatus::Completed)
-            throw std::runtime_error("scheduler migration wait failed");
-        return detail::Processer::TryGetLocalProcesser()->GetId();
-    }, original);
+    auto parked = Post(
+        [signal] {
+            if (signal->Wait() != WaitStatus::Completed)
+                throw std::runtime_error("scheduler migration wait failed");
+            return detail::Processer::TryGetLocalProcesser()->GetId();
+        },
+        original);
     RequireParked(1);
     BOOST_CHECK_EQUAL(GetSchedulerStats().live_coroutines, 1u);
 
@@ -295,10 +307,12 @@ BOOST_AUTO_TEST_CASE(scheduler_worker_counters_survive_retirement)
      */
     std::promise<void> unblock;
     auto entered = std::make_shared<std::promise<void>>();
-    auto occupied = Post([gate = unblock.get_future().share(), entered] {
-        entered->set_value();
-        return gate.wait_for(kTestTimeout) == std::future_status::ready;
-    }, original);
+    auto occupied = Post(
+        [gate = unblock.get_future().share(), entered] {
+            entered->set_value();
+            return gate.wait_for(kTestTimeout) == std::future_status::ready;
+        },
+        original);
     Await(entered->get_future());
     constexpr std::size_t batch_size = 8;
     std::vector<std::future<detail::ProcesserId>> stolen;
@@ -467,15 +481,40 @@ BOOST_AUTO_TEST_CASE(sync_fast_contended_timed_and_delivered_wakes)
     EnsureRuntime();
     const auto before = GetSyncStats();
     auto mutex = sync::CoMutex::Create();
-    const auto lock = [mutex] { mutex->Lock(); return 0; };
-    const auto unlock = [mutex] { mutex->UnLock(); };
-    ExerciseLock(lock, unlock, [mutex](int ms) { return mutex->TryLock(ms); }, [=] { lock(); unlock(); return 0; });
+    const auto lock = [mutex] {
+        mutex->Lock();
+        return 0;
+    };
+    const auto unlock = [mutex] {
+        mutex->UnLock();
+    };
+    ExerciseLock(
+        lock,
+        unlock,
+        [mutex](int ms) { return mutex->TryLock(ms); },
+        [=] {
+            lock();
+            unlock();
+            return 0;
+        });
 
     auto rw = sync::CoRWMutex::Create();
-    ExerciseLock([rw] { return rw->WLock(); }, [rw] { rw->WUnLock(); }, [rw](int ms) { return rw->TryRLock(ms); },
-        [rw] { const int rc = rw->RLock(); return rc == 0 ? rw->RUnLock() : rc; });
-    ExerciseLock([rw] { return rw->RLock(); }, [rw] { rw->RUnLock(); }, [rw](int ms) { return rw->TryWLock(ms); },
-        [rw] { const int rc = rw->WLock(); return rc == 0 ? rw->WUnLock() : rc; });
+    ExerciseLock(
+        [rw] { return rw->WLock(); },
+        [rw] { rw->WUnLock(); },
+        [rw](int ms) { return rw->TryRLock(ms); },
+        [rw] {
+            const int rc = rw->RLock();
+            return rc == 0 ? rw->RUnLock() : rc;
+        });
+    ExerciseLock(
+        [rw] { return rw->RLock(); },
+        [rw] { rw->RUnLock(); },
+        [rw](int ms) { return rw->TryWLock(ms); },
+        [rw] {
+            const int rc = rw->WLock();
+            return rc == 0 ? rw->WUnLock() : rc;
+        });
 
     auto cond = sync::CoCond::Create();
     auto first = Post([cond] { return cond->WaitFor(kWaitMs); });
@@ -491,16 +530,20 @@ BOOST_AUTO_TEST_CASE(sync_fast_contended_timed_and_delivered_wakes)
     BOOST_CHECK_EQUAL(Await(Post([cond] { return cond->WaitFor(kExpireMs); })), 1);
 
     auto signal = std::make_shared<sync::CoSignal>();
-    auto blocked = Post([signal] { return signal->Wait(WaitOptions{std::chrono::steady_clock::now() + kTestTimeout}); });
+    auto blocked =
+        Post([signal] { return signal->Wait(WaitOptions{std::chrono::steady_clock::now() + kTestTimeout}); });
     RequireParked(1);
     BOOST_CHECK_EQUAL(GetSyncStats().signal.active_waiters, 1u);
     signal->Notify();
     BOOST_CHECK(Await(std::move(blocked)) == WaitStatus::Completed);
     BOOST_CHECK(Await(Post([signal] { return signal->Wait(); })) == WaitStatus::Completed);
     auto unsignalled = std::make_shared<sync::CoSignal>();
-    BOOST_CHECK(Await(Post([unsignalled] {
-        return unsignalled->Wait(WaitOptions{std::chrono::steady_clock::now() + std::chrono::milliseconds(kExpireMs)});
-    })) == WaitStatus::TimedOut);
+    BOOST_CHECK(
+        Await(Post([unsignalled] {
+            return unsignalled->Wait(
+                WaitOptions{std::chrono::steady_clock::now() + std::chrono::milliseconds(kExpireMs)});
+        }))
+        == WaitStatus::TimedOut);
     RequireDrained();
 
     const auto after = GetSyncStats();
@@ -537,9 +580,8 @@ BOOST_AUTO_TEST_CASE(chan_and_coselect_winner_only_accounting)
     auto unbuf = std::make_shared<sync::Chan<int, 0>>();
 
     /* 1. 有缓冲立即写/读与 CoSelect 立即写胜出，输家不计入完成。 */
-    const int winner = Await(Post([ch1, ch2] {
-        return bbt_co_await sync::CoSelect().CaseWrite(ch1, 42).CaseWrite(ch2, 99).Run();
-    }));
+    const int winner =
+        Await(Post([ch1, ch2] { return bbt_co_await sync::CoSelect().CaseWrite(ch1, 42).CaseWrite(ch2, 99).Run(); }));
     BOOST_CHECK(winner == 0 || winner == 1);
     const auto s1 = ch1->Stats();
     const auto s2 = ch2->Stats();
@@ -563,19 +605,18 @@ BOOST_AUTO_TEST_CASE(chan_and_coselect_winner_only_accounting)
 
     /* 3. Default、Timeout 与已关闭通道胜出。 */
     int dummy = 0;
-    BOOST_CHECK_EQUAL(Await(Post([idle_ch, &dummy] {
-        return bbt_co_await sync::CoSelect().CaseRead(idle_ch, dummy).Default().Run();
-    })),
+    BOOST_CHECK_EQUAL(
+        Await(
+            Post([idle_ch, &dummy] { return bbt_co_await sync::CoSelect().CaseRead(idle_ch, dummy).Default().Run(); })),
         -1);
-    BOOST_CHECK_EQUAL(Await(Post([idle_ch, &dummy] {
-        return bbt_co_await sync::CoSelect().CaseRead(idle_ch, dummy).CaseTimeout(kExpireMs).Run();
-    })),
+    BOOST_CHECK_EQUAL(
+        Await(Post([idle_ch, &dummy] {
+            return bbt_co_await sync::CoSelect().CaseRead(idle_ch, dummy).CaseTimeout(kExpireMs).Run();
+        })),
         -1);
     idle_ch->Close();
-    BOOST_CHECK_EQUAL(Await(Post([idle_ch, &dummy] {
-        return bbt_co_await sync::CoSelect().CaseRead(idle_ch, dummy).Run();
-    })),
-        0);
+    BOOST_CHECK_EQUAL(
+        Await(Post([idle_ch, &dummy] { return bbt_co_await sync::CoSelect().CaseRead(idle_ch, dummy).Run(); })), 0);
     BOOST_CHECK_GE(idle_ch->Stats().recv_closed_total, 1u);
 
     /* 4. 无缓冲通道直连配对与 size/capacity 口径。 */
@@ -610,16 +651,17 @@ BOOST_AUTO_TEST_CASE(late_pthread_destructor_first_stats_use_is_safe)
     EnsureRuntime();
     const auto before = GetSyncStats();
     pthread_key_t key{};
-    BOOST_REQUIRE_EQUAL(::pthread_key_create(&key, [](void* arg) {
-        auto* sig = static_cast<sync::CoSignal*>(arg);
-        sig->Notify();
-    }),
+    BOOST_REQUIRE_EQUAL(
+        ::pthread_key_create(
+            &key,
+            [](void* arg) {
+                auto* sig = static_cast<sync::CoSignal*>(arg);
+                sig->Notify();
+            }),
         0);
 
     sync::CoSignal signal;
-    std::thread native_thread([&key, &signal] {
-        ::pthread_setspecific(key, &signal);
-    });
+    std::thread native_thread([&key, &signal] { ::pthread_setspecific(key, &signal); });
     native_thread.join();
     ::pthread_key_delete(key);
 

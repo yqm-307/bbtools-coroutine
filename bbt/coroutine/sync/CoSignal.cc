@@ -4,6 +4,7 @@
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
 #include <bbt/coroutine/detail/LocalThread.hpp>
 #include <bbt/coroutine/detail/Processer.hpp>
+#include <bbt/coroutine/diagnostic/detail/SyncWaitDiagnostics.hpp>
 #include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
 namespace bbt::coroutine::sync {
@@ -84,12 +85,28 @@ WaitStatus CoSignal::Wait(const WaitOptions& options)
     detail::ScopedBaseStatsGauge active(BaseStatsCounter::SignalActive);
     std::shared_ptr<Registration> entry;
     try {
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+        diagnostics::detail::ScopedSyncWait diag_wait{diagnostics::detail::SyncWaitEnd::Wake};
+#endif
         if (!co->_WaitForOperation<Registration>(deadline, {}, [&](const auto& node) {
                 entry = node;
-                if (_Subscribe(entry))
+                if (_Subscribe(entry)) {
                     active.Activate();
-                else
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+                    if (bbt_unlikely(diagnostics::detail::ActiveGeneration() != 0))
+                        diag_wait.Begin(
+                            diagnostics::WaitResourceKind::CoSignal,
+                            this,
+                            0,
+                            diagnostics::HolderKind::Unknown,
+                            0,
+                            0,
+                            deadline,
+                            true);
+#endif
+                } else {
                     node->Trigger(detail::POLL_EVENT_CUSTOM);
+                }
                 return true;
             })) {
             RecordBaseStat(BaseStatsCounter::SignalFailed);

@@ -3,13 +3,14 @@
  * @brief 协程等待、唤醒与组合事件等待接口。
  */
 #pragma once
+#include <cstdint>
 #include <bbt/coroutine/detail/Define.hpp>
 #include <bbt/coroutine/sync/WaitTypes.hpp>
 #include <bbt/coroutine/sync/CoEventValue.hpp>
 
 namespace bbt::coroutine::detail {
 class Coroutine;
-} // namespace bbt::coroutine::detail
+}
 
 namespace bbt::coroutine::sync {
 
@@ -194,13 +195,15 @@ protected:
         CoEventValue* value);
 
     std::mutex m_notify_mutex;
+
+    /* 首胜 Notify 的载荷由本轮 CoPollEvent 持有，各轮等待互不覆写。 */
     std::shared_ptr<detail::CoPollEvent> m_co_event{nullptr};
     volatile CoCondStatus m_run_status{COND_DEFAULT};
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
 
-    /**
-     * 载荷不放在本共享槽：首胜 Notify 的载荷落在本轮 CoPollEvent 上
-     * （CoPollEvent::SetNotifyValue / GetNotifyValue），各轮等待互不覆写。
-     */
+private:
+    std::uint8_t m_diag_flag : 1;
+#endif
 };
 
 } // namespace bbt::coroutine::sync

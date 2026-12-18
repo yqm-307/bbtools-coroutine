@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <list>
 #include <mutex>
@@ -21,6 +22,7 @@
 #include <bbt/coroutine/detail/LocalThread.hpp>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
 #include <bbt/coroutine/detail/CoPollEvent.hpp>
+#include <bbt/coroutine/diagnostic/detail/SyncWaitDiagnostics.hpp>
 #include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
 namespace bbt::coroutine::sync {
@@ -175,10 +177,22 @@ template <class TItem, int Max> class ChannelCore : public std::enable_shared_fr
         int index{-1};
         uint64_t enqueue_order{0};
         bool blocked{false};
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+
+        /* 登记及结束由通道锁串行化；select 分支由 Run 统一记录。 */
+        diagnostics::detail::ScopedSyncWait diag_wait;
+#endif
     };
 
 public:
     enum class Mode { Immediate, Blocking, Timed };
+
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    ChannelCore()
+        : m_diag_flag(0)
+    {
+    }
+#endif
 
     int Send(const TItem& item, Mode mode, int timeout = 0)
     try {
@@ -444,6 +458,18 @@ private:
         if (attempt != Attempt::Register && attempt != Attempt::Arm)
             return;
 
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+        struct EndDiagnosticWait {
+            std::mutex& mutex;
+            Operation& op;
+
+            ~EndDiagnosticWait() noexcept
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                op.diag_wait.End();
+            }
+        } end_diag_wait{m_mutex, *op};
+#endif
         if (!co
             || !co->_WaitForOperation<detail::CoPollEvent>(
                 op->deadline,
@@ -478,8 +504,22 @@ private:
             next = AdmitLocked(op, owned, co, mode, wait, publication, expired, admitted, peer_to_wake);
             if (next == Attempt::Park && !op.blocked) {
                 op.blocked = true;
-                if (!op.choice)
+                if (!op.choice) {
                     _RecordBlockedLocked(op.sending);
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+                    if (bbt_unlikely(diagnostics::detail::ActiveGeneration() != 0))
+                        op.diag_wait.Begin(
+                            op.sending ? diagnostics::WaitResourceKind::ChanSend
+                                       : diagnostics::WaitResourceKind::ChanRecv,
+                            this,
+                            0,
+                            diagnostics::HolderKind::None,
+                            0,
+                            0,
+                            op.deadline,
+                            true);
+#endif
+                }
             } else if (!owned && next == Attempt::Done && op.state != State::Matched) {
                 _RecordResultLocked(op.sending, op.state);
             }
@@ -731,6 +771,9 @@ private:
             queue.erase(*op->position);
             op->position.reset();
         }
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+        op->diag_wait.End();
+#endif
         return true;
     }
 
@@ -798,6 +841,10 @@ private:
 
     /* 累计字段由 m_mutex 保护；容量与实时状态在读取时填充。 */
     ChanInstanceStats m_stats;
+
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    std::uint8_t m_diag_flag : 1;
+#endif
 };
 
 template <class TItem, int Max>
@@ -944,6 +991,7 @@ template <class TItem> int Chan<TItem, 0>::TryRead(ItemType& item, int timeout)
 template <class TItem> int Chan<TItem, 0>::ReadAll(std::vector<ItemType>& items)
 {
     auto core = m_core;
+
     /**
      * 首次配对后没有缓冲可排空。
      */
@@ -966,4 +1014,6 @@ template <class TItem> ChanInstanceStats Chan<TItem, 0>::Stats() const noexcept
     return m_core->Stats();
 }
 
-} // namespace bbt::coroutine::sync
+// clang-format off
+}
+// clang-format on

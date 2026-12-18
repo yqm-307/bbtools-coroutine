@@ -5,6 +5,7 @@
 #pragma once
 #include <algorithm>
 #include <numeric>
+#include <bbt/coroutine/diagnostic/detail/SyncWaitDiagnostics.hpp>
 #include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 #include <bbt/coroutine/sync/CoSelect.hpp>
 
@@ -169,6 +170,27 @@ inline int CoSelect::Run()
         auto active = weak.lock();
         return active && active->Interrupt();
     };
+    const auto wait_for_operation = [&](Clock::time_point deadline, auto&& publish) {
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+        diagnostics::detail::ScopedSyncWait diag_wait{diagnostics::detail::SyncWaitEnd::Wake};
+        return co->_WaitForOperation<detail::CoPollEvent>(deadline, interrupt, [&](const Wait& wait) {
+            const bool park = publish(wait);
+            if (park && bbt_unlikely(diagnostics::detail::ActiveGeneration() != 0))
+                diag_wait.Begin(
+                    diagnostics::WaitResourceKind::CoSelect,
+                    this,
+                    0,
+                    diagnostics::HolderKind::None,
+                    0,
+                    0,
+                    deadline,
+                    true);
+            return park;
+        });
+#else
+        return co->_WaitForOperation<detail::CoPollEvent>(deadline, interrupt, publish);
+#endif
+    };
     std::vector<size_t> order(m_cases.size());
     std::iota(order.begin(), order.end(), 0);
     std::shuffle(order.begin(), order.end(), _RandomEngine());
@@ -186,9 +208,8 @@ inline int CoSelect::Run()
              * 不先配对再登记回执：登记失败时接收方必须还未取得值。
              * 初次尝试不计入等待超时；一旦配对，只由回执结束本次等待。
              */
-            if (!co->_WaitForOperation<detail::CoPollEvent>(Clock::time_point::max(), interrupt, [&](const Wait& wait) {
-                    return branch->PairWithReceipt(co, wait);
-                })) {
+            if (!wait_for_operation(
+                    Clock::time_point::max(), [&](const Wait& wait) { return branch->PairWithReceipt(co, wait); })) {
                 outcome.Settle(
                     co->IsCancelRequested() ? detail::BaseStatsCounter::SelectCancelled
                                             : detail::BaseStatsCounter::SelectFailed);
@@ -212,7 +233,7 @@ inline int CoSelect::Run()
             m_timeout_ms < 0 ? Clock::time_point::max() : Clock::now() + std::chrono::milliseconds(m_timeout_ms);
         choice->SetDeadline(deadline);
         try {
-            if (!co->_WaitForOperation<detail::CoPollEvent>(deadline, interrupt, [&](const Wait& wait) {
+            if (!wait_for_operation(deadline, [&](const Wait& wait) {
                     for (const auto index : order) {
                         if (choice->Winner() != SelectChoice::Pending)
                             break;

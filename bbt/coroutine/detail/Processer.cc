@@ -5,7 +5,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
+#include <utility>
+#include <bbt/core/clock/Clock.hpp>
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
 #include <bbt/coroutine/detail/CoPollEvent.hpp>
@@ -138,6 +141,14 @@ private:
     std::atomic_bool& m_busy;
 };
 
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+std::uint64_t DiagNowNs() noexcept
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+#endif
+
 } // namespace
 
 Processer::SPtr Processer::Create()
@@ -236,6 +247,13 @@ bool Processer::AddCoroutineTask(CoroutinePriority priority, Coroutine::Ptr coro
 bool Processer::_EnqueueAdmitted(CoroutinePriority priority, Coroutine::Ptr coroutine, bool notify)
 {
     AssertWithInfo(coroutine != nullptr, "coroutine is nullptr!");
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+
+    /**
+     * 仍由投递方持有；即使本地拒绝后改投全局，也保留同一次就绪起点。
+     */
+    coroutine->_StampDiagEnqueue();
+#endif
     if (!m_admission_open.load(std::memory_order_acquire))
         return false;
 
@@ -527,10 +545,36 @@ void Processer::_Run()
             m_running_coroutine->m_last_processer_id = m_id;
             m_base_scheduled_count.fetch_add(1, std::memory_order_relaxed);
 
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+            const auto expected_gen = diagnostics::detail::ActiveGeneration();
+            const auto enqueue_gen = std::exchange(m_running_coroutine->m_diag_enqueue_gen, 0);
+            const auto enqueue_ns = std::exchange(m_running_coroutine->m_diag_enqueue_ns, 0);
+            const auto wake_ns = std::exchange(m_running_coroutine->m_diag_wake_ns, 0);
+            const auto co_id = m_running_coroutine->GetId();
+            const auto resume_ns =
+                bbt_unlikely(expected_gen != 0) && diagnostics::detail::TryAdmitSample(co_id, expected_gen)
+                    ? DiagNowNs()
+                    : 0;
+#endif
             {
                 BusyScope busy_scope(m_busy);
                 m_running_coroutine->Resume();
             }
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+            if (bbt_unlikely(resume_ns != 0) && diagnostics::detail::ActiveGeneration() == expected_gen) {
+                const auto ended_ns = DiagNowNs();
+                const auto ready_delay_ns = enqueue_gen == expected_gen && enqueue_ns != 0 ? resume_ns - enqueue_ns : 0;
+                const auto wake_to_resume_ns = enqueue_gen == expected_gen && wake_ns != 0 ? resume_ns - wake_ns : 0;
+                diagnostics::detail::RecordRunSlice(
+                    expected_gen,
+                    co_id,
+                    static_cast<std::int32_t>(m_id),
+                    ready_delay_ns,
+                    ended_ns - resume_ns,
+                    wake_to_resume_ns,
+                    ended_ns);
+            }
+#endif
             if (stall_warn) {
                 std::lock_guard<std::mutex> lock(m_exec_mutex);
                 m_executing = false;
@@ -837,6 +881,9 @@ void Processer::_DrainLocalToGlobal()
     while (auto* entity = m_coroutine_queue.Take()) {
         auto* item = entity->Task();
         const auto priority = static_cast<CoroutinePriority>(entity->Priority());
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+        item->_StampDiagEnqueue();
+#endif
         while (!g_scheduler->_EnqueueGlobal(priority, item))
             std::this_thread::yield();
 

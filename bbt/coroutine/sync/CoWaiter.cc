@@ -1,6 +1,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <chrono>
+#include <functional>
 #include <limits>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 #include <bbt/pollevent/Event.hpp>
@@ -11,6 +12,9 @@
 #include <bbt/coroutine/detail/LocalThread.hpp>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
 #include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+#include <bbt/coroutine/diagnostic/detail/SyncWaitDiagnostics.hpp>
+#endif
 
 namespace bbt::coroutine::sync {
 
@@ -18,6 +22,33 @@ using namespace bbt::coroutine::detail;
 
 namespace {
 using Counter = BaseStatsCounter;
+
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+
+/**
+ * 等待栈拥有记录；挂起回调只借用它，正常收尾或回滚后自动清账。
+ */
+struct ScopedWaiterDiagnostic {
+    const CoWaiter* waiter;
+    Deadline deadline{Deadline::max()};
+    diagnostics::detail::ScopedSyncWait wait{diagnostics::detail::SyncWaitEnd::Wake};
+
+    void Begin(int timeout_ms = -1) noexcept
+    {
+        if (bbt_likely(diagnostics::detail::ActiveGeneration() == 0))
+            return;
+        if (timeout_ms >= 0) {
+            wait.BeginWithTimeoutMs(
+                diagnostics::WaitResourceKind::CoWaiter, waiter, 0, diagnostics::HolderKind::None, 0, 0, timeout_ms,
+                true);
+        } else {
+            wait.Begin(
+                diagnostics::WaitResourceKind::CoWaiter, waiter, 0, diagnostics::HolderKind::None, 0, 0, deadline,
+                true);
+        }
+    }
+};
+#endif
 
 /**
  * 入口拒绝保留可区分的原因，并将上下文错误和等待位冲突计入失败总数。
@@ -38,6 +69,9 @@ CoWaiter::SPtr CoWaiter::Create()
 
 CoWaiter::CoWaiter()
     : m_run_status(COND_FREE)
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    , m_diag_flag(0)
+#endif
 {
 }
 
@@ -65,6 +99,9 @@ try {
         active.Activate();
     }
 
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    ScopedWaiterDiagnostic diag_wait{this};
+#endif
     try {
         int ret;
         {
@@ -72,13 +109,21 @@ try {
              * 回调副本留在本次等待栈上；挂起回调在等待返回前执行完，不必再复制它。
              */
             const auto on_registered = cb;
-            ret = coroutine->YieldWithCallback([coroutine, &on_registered]() {
+            const auto register_wait = [&]() {
                 if (!coroutine->_RegistAwaitEvent())
                     return false;
                 if (on_registered)
                     on_registered();
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+
+                /**
+                 * 让封装本 waiter 的同步原语先登记更具体的等待边。
+                 */
+                diag_wait.Begin();
+#endif
                 return true;
-            });
+            };
+            ret = coroutine->YieldWithCallback(std::cref(register_wait));
         }
 
         _FinishWait(coroutine, wait_event, ret, nullptr);
@@ -124,16 +169,23 @@ CoWaiter::_WaitCustom(const WaitOptions& options, const detail::CoroutineOnYield
         active.Activate();
     }
 
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    ScopedWaiterDiagnostic diag_wait{this};
+#endif
     int yield_ret = 0;
     try {
         const auto on_registered = cb;
-        yield_ret = coroutine->YieldWithCallback([coroutine, &on_registered]() {
+        const auto register_wait = [&]() {
             if (!coroutine->_RegistAwaitEvent())
                 return false;
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+            diag_wait.Begin();
+#endif
             if (on_registered)
                 on_registered();
             return true;
-        });
+        };
+        yield_ret = coroutine->YieldWithCallback(std::cref(register_wait));
     } catch (...) {
         _RollbackWait(coroutine, wait_event);
         throw;
@@ -248,11 +300,22 @@ try {
         active.Activate();
     }
 
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    ScopedWaiterDiagnostic diag_wait{this};
+#endif
+
     /**
      * 同 Wait() 的回滚约定。
      */
     try {
-        ret = coroutine->YieldWithCallback([coroutine]() { return coroutine->_RegistAwaitEvent(); });
+        ret = coroutine->YieldWithCallback([&, coroutine]() {
+            if (!coroutine->_RegistAwaitEvent())
+                return false;
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+            diag_wait.Begin(ms);
+#endif
+            return true;
+        });
     } catch (...) {
         _RollbackWait(coroutine, wait_event);
         throw;
@@ -299,16 +362,25 @@ try {
         active.Activate();
     }
 
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    ScopedWaiterDiagnostic diag_wait{this};
+#endif
+
     /**
      * 同 Wait() 的回滚约定。
      */
     try {
-        ret = coroutine->YieldWithCallback([coroutine, cb]() {
+        const auto on_registered = cb;
+        const auto register_wait = [&]() {
             if (!coroutine->_RegistAwaitEvent())
                 return false;
-            cb();
+            on_registered();
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+            diag_wait.Begin(ms);
+#endif
             return true;
-        });
+        };
+        ret = coroutine->YieldWithCallback(std::cref(register_wait));
     } catch (...) {
         _RollbackWait(coroutine, wait_event);
         throw;
@@ -415,18 +487,25 @@ try {
         active.Activate();
     }
 
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    ScopedWaiterDiagnostic diag_wait{this, options.deadline};
+#endif
+
     /**
      * 装配失败的同一回滚约定——协程未挂起、on_registered
      * 未执行（登记失败本就不投递），清 await 与等待位后原样上抛。
      */
     int yield_ret = 0;
     try {
-        yield_ret = coroutine->YieldWithCallback([coroutine, on_registered]() {
+        yield_ret = coroutine->YieldWithCallback([&, coroutine, on_registered]() {
             /**
              * 登记失败不投递回调，调用方按 RuntimeUnavailable 收尾
              */
             if (!coroutine->_RegistAwaitEvent())
                 return false;
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+            diag_wait.Begin();
+#endif
             if (on_registered)
                 on_registered();
             return true;
@@ -595,14 +674,21 @@ try {
         active.Activate();
     }
 
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    ScopedWaiterDiagnostic diag_wait{this, options.deadline};
+#endif
+
     /**
      * 同一回滚约定。
      */
     int yield_ret = 0;
     try {
-        yield_ret = coroutine->YieldWithCallback([coroutine, on_registered]() {
+        yield_ret = coroutine->YieldWithCallback([&, coroutine, on_registered]() {
             if (!coroutine->_RegistAwaitEvent())
                 return false;
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+            diag_wait.Begin();
+#endif
             if (on_registered)
                 on_registered();
             return true;

@@ -13,9 +13,14 @@
 #include <bbt/coroutine/detail/Stack.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>
 #include <bbt/coroutine/syntax/SyntaxMacro.hpp>
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+#include <bbt/coroutine/diagnostic/detail/DiagHooks.hpp>
+#endif
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <limits>
 #include <thread>
 #include <utility>
@@ -26,6 +31,56 @@ namespace {
 using ClassKey = std::pair<size_t, bool>;
 
 constexpr int kShutdownPollMs = 1;
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+
+/**
+ * 两种队列都随任务移交时戳，不依赖 Work 的地址或 worker 的 TLS。
+ */
+struct QueuedWork final : Work {
+    using Work::Work;
+    QueuedWork() = default;
+
+    explicit QueuedWork(Work&& work) noexcept
+        : Work(std::move(work))
+    {
+    }
+
+    void StampEnqueue() noexcept
+    {
+        const auto gen = diagnostics::detail::ActiveGeneration();
+        if (bbt_unlikely(gen != 0)) {
+            static std::atomic_uint64_t next_task_id{1};
+            const auto id = next_task_id.fetch_add(1, std::memory_order_relaxed);
+            if (diagnostics::detail::TryAdmitSample(id, gen)) {
+                enqueue_generation = gen;
+                task_id = id;
+                enqueue_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now().time_since_epoch())
+                                 .count();
+            }
+        }
+    }
+
+    std::uint64_t enqueue_generation{0};
+    std::uint64_t enqueue_ns{0};
+    std::uint64_t task_id{0};
+};
+
+/**
+ * 活动记录归本次任务栈帧所有，不随复用的 worker 保留。
+ */
+struct ScopedPoolTaskDiagnostic {
+    diagnostics::detail::WaitToken token;
+
+    ~ScopedPoolTaskDiagnostic()
+    {
+        if (token.valid())
+            diagnostics::detail::RecordPoolTaskEnd(token);
+    }
+};
+#else
+using QueuedWork = Work;
+#endif
 } // namespace
 
 /**
@@ -53,7 +108,7 @@ struct CoPool::WaitSignal {
     std::mutex mutex;
     std::deque<sync::CoWaiter::SPtr> waiters;
     std::atomic_uint64_t sequence{0};
-    std::unique_ptr<moodycamel::ConcurrentQueue<Work>> default_queue;
+    std::unique_ptr<moodycamel::ConcurrentQueue<QueuedWork>> default_queue;
     std::atomic_uint64_t exited_workers{0};
     std::atomic_uint64_t running{0};
     std::atomic_uint64_t submitted{0};
@@ -88,16 +143,26 @@ std::shared_ptr<CoPool> CoPool::Create(const CoPoolOptions& options)
 }
 
 CoPool::CoPool(int max)
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    : m_diag_flag(0)
+    , m_max_co_num(max)
+#else
     : m_max_co_num(max)
+#endif
     , m_work_signal(std::make_unique<WaitSignal>())
 {
     Assert(m_max_co_num > 0);
-    m_work_signal->default_queue = std::make_unique<moodycamel::ConcurrentQueue<Work>>();
+    m_work_signal->default_queue = std::make_unique<moodycamel::ConcurrentQueue<QueuedWork>>();
     _Start();
 }
 
 CoPool::CoPool(const CoPoolOptions& options)
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    : m_diag_flag(0)
+    , m_work_signal(std::make_unique<WaitSignal>())
+#else
     : m_work_signal(std::make_unique<WaitSignal>())
+#endif
 {
     _StartRouted(options);
 }
@@ -157,7 +222,7 @@ CoPoolSubmitStatus CoPool::Submit(StackRequest request, const CoPoolWorkCallback
 
     Work* work = nullptr;
     try {
-        work = new (std::nothrow) Work(workfunc);
+        work = new (std::nothrow) QueuedWork(workfunc);
     } catch (...) {
         return CoPoolSubmitStatus::AllocationFailed;
     }
@@ -180,7 +245,7 @@ CoPoolSubmitStatus CoPool::Submit(StackRequest request, CoPoolWorkCallback&& wor
 
     Work* work = nullptr;
     try {
-        work = new (std::nothrow) Work(std::move(workfunc));
+        work = new (std::nothrow) QueuedWork(std::move(workfunc));
     } catch (...) {
         return CoPoolSubmitStatus::AllocationFailed;
     }
@@ -280,7 +345,10 @@ CoPoolStats CoPool::GetStats() const noexcept
     try {
         stats.classes.reserve(m_classes.size());
     } catch (...) {
-        /* 仍从各类采样，保留池级统计。 */
+
+        /**
+         * 仍从各类采样，保留池级统计。
+         */
     }
     const bool include_classes = stats.classes.capacity() >= m_classes.size();
     for (const auto& state : m_classes) {
@@ -371,6 +439,19 @@ void CoPool::_HandleWorkerException(const std::exception_ptr& eptr, WaitSignal& 
 
 void CoPool::_RunWork(Work* work, WaitSignal& signal) noexcept
 {
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    ScopedPoolTaskDiagnostic diag_task{};
+    const auto& queued = *static_cast<const QueuedWork*>(work);
+    const auto expected_gen = queued.enqueue_generation;
+    if (bbt_unlikely(expected_gen != 0) && diagnostics::detail::ActiveGeneration() == expected_gen) {
+        diag_task.token = diagnostics::detail::RecordPoolTaskBegin(
+            expected_gen,
+            reinterpret_cast<std::uintptr_t>(this),
+            queued.task_id,
+            GetLocalCoroutineId(),
+            queued.enqueue_ns);
+    }
+#endif
 
     /**
      * 异常隔离：worker 协程吞掉任务异常并记录/交付，保证池持续工作，
@@ -438,7 +519,7 @@ void CoPool::_DrainQueues() noexcept
      */
     if (auto& queue = m_work_signal->default_queue) {
         for (;;) {
-            Work work;
+            QueuedWork work;
             if (!queue->try_dequeue(work))
                 break;
             m_work_signal->cancelled_on_drain.fetch_add(1, std::memory_order_relaxed);
@@ -506,12 +587,24 @@ CoPool::ClassState* CoPool::_FindClass(StackRequest request) const
 
 bool CoPool::_EnqueueDefault(Work&& work)
 {
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+
+    /**
+     * 若投递失败，锁须先于任务析构释放，因为析构可能运行用户捕获对象的代码。
+     */
+    QueuedWork queued(std::move(work));
+#else
+    auto& queued = work;
+#endif
     std::lock_guard<std::mutex> lock(m_work_queue_mutex);
     if (!m_is_running.load(std::memory_order_acquire)) {
         m_work_signal->rejected_closed.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
-    if (!m_work_signal->default_queue->enqueue(std::move(work)))
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    queued.StampEnqueue();
+#endif
+    if (!m_work_signal->default_queue->enqueue(std::move(queued)))
         return false;
     m_work_signal->submitted.fetch_add(1, std::memory_order_relaxed);
     return true;
@@ -534,6 +627,9 @@ CoPoolSubmitStatus CoPool::_Enqueue(ClassState& state, Work* work)
             state.signal->rejected_full.fetch_add(1, std::memory_order_relaxed);
             return CoPoolSubmitStatus::QueueFull;
         }
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+        static_cast<QueuedWork*>(work)->StampEnqueue();
+#endif
         try {
             state.queue.push_back(work);
         } catch (...) {
@@ -731,7 +827,7 @@ void CoPool::_WorkCo()
 {
     while (m_is_running.load(std::memory_order_acquire)) {
         const auto observed_sequence = m_work_signal->sequence.load(std::memory_order_acquire);
-        Work work;
+        QueuedWork work;
         if (!m_work_signal->default_queue->try_dequeue(work)) {
             _WaitForWork(*m_work_signal, observed_sequence);
             continue;

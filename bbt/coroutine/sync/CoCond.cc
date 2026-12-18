@@ -1,8 +1,10 @@
 #include <bbt/coroutine/sync/CoCond.hpp>
+#include <optional>
 #include <bbt/coroutine/detail/Coroutine.hpp>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
 #include <bbt/coroutine/detail/LocalThread.hpp>
 #include <bbt/coroutine/detail/Processer.hpp>
+#include <bbt/coroutine/diagnostic/detail/SyncWaitDiagnostics.hpp>
 #include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 #include <bbt/coroutine/utils/DebugPrint.hpp>
 
@@ -30,6 +32,37 @@ int RecordCondWaitResult(int result) noexcept
     }
     return result;
 }
+
+int WaitOnCond(
+    [[maybe_unused]] const CoCond* cond,
+    const CoWaiter::SPtr& waiter,
+    const detail::CoroutineOnYieldCallback& enqueue,
+    std::optional<int> timeout)
+{
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    diagnostics::detail::ScopedSyncWait diag_wait{diagnostics::detail::SyncWaitEnd::Wake};
+    auto registered_enqueue = [&]() {
+        if (!enqueue())
+            return false;
+        if (bbt_unlikely(diagnostics::detail::ActiveGeneration() != 0))
+            diag_wait.BeginWithTimeoutMs(
+                diagnostics::WaitResourceKind::CoCond,
+                cond,
+                0,
+                diagnostics::HolderKind::Unknown,
+                0,
+                0,
+                timeout.value_or(-1),
+                true);
+        return true;
+    };
+    const detail::CoroutineOnYieldCallback on_registered = std::ref(registered_enqueue);
+#else
+    const auto& on_registered = enqueue;
+#endif
+    return timeout ? waiter->WaitWithTimeoutAndCallback(*timeout, on_registered)
+                   : waiter->WaitWithCallback(on_registered);
+}
 } // namespace
 
 CoCond::SPtr CoCond::Create()
@@ -37,7 +70,12 @@ CoCond::SPtr CoCond::Create()
     return std::make_shared<CoCond>(PrivateTag{});
 }
 
-CoCond::CoCond(PrivateTag) {}
+CoCond::CoCond(PrivateTag)
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    : m_diag_flag(0)
+#endif
+{
+}
 
 CoCond::~CoCond()
 {
@@ -69,7 +107,7 @@ try {
     const auto enqueue = _MakeEnqueueCallback(waiter);
     detail::ScopedBaseStatsGauge active(Counter::CondActive);
     active.Activate();
-    return RecordCondWaitResult(waiter->WaitWithCallback(enqueue));
+    return RecordCondWaitResult(WaitOnCond(this, waiter, enqueue, std::nullopt));
 } catch (...) {
     RecordBaseStat(Counter::CondFailed);
     throw;
@@ -82,7 +120,7 @@ try {
     const auto enqueue = _MakeEnqueueCallback(waiter);
     detail::ScopedBaseStatsGauge active(Counter::CondActive);
     active.Activate();
-    return RecordCondWaitResult(waiter->WaitWithTimeoutAndCallback(ms, enqueue));
+    return RecordCondWaitResult(WaitOnCond(this, waiter, enqueue, ms));
 } catch (...) {
     RecordBaseStat(Counter::CondFailed);
     throw;

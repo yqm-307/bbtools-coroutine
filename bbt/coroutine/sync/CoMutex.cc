@@ -6,6 +6,7 @@
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/detail/Profiler.hpp>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
+#include <bbt/coroutine/diagnostic/detail/SyncWaitDiagnostics.hpp>
 #include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
 namespace bbt::coroutine::sync {
@@ -23,16 +24,29 @@ detail::Coroutine::Ptr CurrentCoroutine(const detail::Processer::SPtr& processer
     return processer ? processer->GetCurrentCoroutine() : nullptr;
 }
 
-} // namespace
+// clang-format off
+}
+// clang-format on
 
 CoMutex::SPtr CoMutex::Create()
 {
     return std::make_shared<CoMutex>(PrivateTag{});
 }
 
-CoMutex::CoMutex(PrivateTag) {}
+CoMutex::CoMutex(PrivateTag)
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    : m_diag_flag(0)
+#endif
+{
+}
 
-CoMutex::~CoMutex() {}
+CoMutex::~CoMutex()
+{
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    if (m_diag_resource_gen != 0)
+        diagnostics::detail::RecordResourceDestroyed(reinterpret_cast<std::uintptr_t>(this), m_diag_resource_gen);
+#endif
+}
 
 void CoMutex::Lock()
 {
@@ -47,6 +61,11 @@ void CoMutex::Lock()
 
     const bool contended = m_status == CoMutexStatus::COMUTEX_LOCKED;
     RecordBaseStat(contended ? Counter::MutexContended : Counter::MutexFastAcquired);
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    diagnostics::detail::ScopedLockWait logical_wait;
+    if (contended)
+        _RecordContention(logical_wait);
+#endif
     while (m_status == CoMutexStatus::COMUTEX_LOCKED) {
 #if defined(BBT_COROUTINE_PROFILE)
         detail::Profiler::GetInstance()->OnEvent_CoMutexLockYield();
@@ -117,6 +136,9 @@ int CoMutex::TryLock()
 
 int CoMutex::TryLock(int ms)
 {
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    diagnostics::detail::ScopedLockWait logical_wait;
+#endif
 
     /**
      * 等待失败时锁仍在手，由下面唯一出口释放，不重入已释放的锁。
@@ -127,6 +149,9 @@ int CoMutex::TryLock(int ms)
 
     if (m_status == CoMutexStatus::COMUTEX_LOCKED) {
         RecordBaseStat(Counter::MutexContended);
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+        _RecordContention(logical_wait);
+#endif
         ret = _WaitUnLockUnitlTimeout(ms, [this]() {
             _SysUnLock();
             return true;
@@ -205,9 +230,29 @@ int CoMutex::_WaitUnLockImpl(detail::Coroutine::Ptr coroutine, int timeout, cons
 
         m_wait_event_queue.push(event);
         active.Activate();
-        const int result = coroutine->YieldWithCallback([coroutine, cb, &cb_ran]() {
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+        diagnostics::detail::ScopedSyncWait diag_wait{diagnostics::detail::SyncWaitEnd::Wake};
+#endif
+        const int result = coroutine->YieldWithCallback([&, coroutine]() {
             if (!coroutine->_RegistAwaitEvent())
                 return false;
+
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+            if (bbt_unlikely(diagnostics::detail::ActiveGeneration() != 0)) {
+                if (m_diag_resource_gen == 0)
+                    m_diag_resource_gen = diagnostics::detail::NextResourceGen();
+                diag_wait.BeginWithTimeoutMs(
+                    diagnostics::WaitResourceKind::CoMutex,
+                    this,
+                    m_diag_resource_gen,
+                    m_diag_holder_co != 0 ? diagnostics::HolderKind::UniqueCoroutine : diagnostics::HolderKind::Unknown,
+                    m_diag_holder_co,
+                    0,
+                    timeout,
+                    true);
+            }
+
+#endif
 
             /**
              * cb 一旦执行即已解锁 m_mutex（其语义就是挂起前放锁），
@@ -296,14 +341,60 @@ void CoMutex::_OnLocked()
     Assert(m_status == CoMutexStatus::COMUTEX_FREE);
     m_locked_co = CurrentCoroutine(g_bbt_tls_processer);
     m_status = CoMutexStatus::COMUTEX_LOCKED;
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    m_diag_holder_co = m_locked_co ? m_locked_co->GetId() : 0;
+    if (bbt_unlikely(diagnostics::detail::ActiveGeneration() != 0) && m_diag_resource_gen != 0)
+        _PublishDiagHolder();
+#endif
     RecordBaseStat(Counter::MutexAcquired);
 }
 
 void CoMutex::_OnUnLocked()
 {
     m_status = CoMutexStatus::COMUTEX_FREE;
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    m_diag_holder_co = 0;
+    if (bbt_unlikely(diagnostics::detail::ActiveGeneration() != 0) && m_diag_resource_gen != 0)
+        _PublishDiagHolder();
+#endif
     _NotifyOne();
     m_locked_co = nullptr;
 }
 
-} // namespace bbt::coroutine::sync
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+void CoMutex::_RecordContention(diagnostics::detail::ScopedLockWait& wait) noexcept
+{
+    const auto expected_gen = diagnostics::detail::ActiveGeneration();
+    if (bbt_likely(expected_gen == 0))
+        return;
+    if (m_diag_resource_gen == 0)
+        m_diag_resource_gen = diagnostics::detail::NextResourceGen();
+    constexpr auto kind = diagnostics::WaitResourceKind::CoMutex;
+    const auto resource_id = reinterpret_cast<std::uintptr_t>(this);
+    const auto start_ns =
+        diagnostics::detail::RecordLockContended(expected_gen, kind, resource_id, m_diag_resource_gen);
+    if (start_ns != 0) {
+        wait.Start(expected_gen, kind, resource_id, m_diag_resource_gen, start_ns);
+        _PublishDiagHolder();
+    }
+}
+
+void CoMutex::_PublishDiagHolder() noexcept
+{
+    using diagnostics::HolderKind;
+    const auto kind = m_status == CoMutexStatus::COMUTEX_FREE
+                          ? HolderKind::None
+                          : (m_diag_holder_co != 0 ? HolderKind::UniqueCoroutine : HolderKind::Unknown);
+    diagnostics::detail::RecordLockHolder(
+        diagnostics::WaitResourceKind::CoMutex,
+        reinterpret_cast<std::uintptr_t>(this),
+        m_diag_resource_gen,
+        kind,
+        m_diag_holder_co,
+        0);
+}
+#endif
+
+// clang-format off
+}
+// clang-format on

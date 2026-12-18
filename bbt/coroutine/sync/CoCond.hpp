@@ -3,6 +3,7 @@
  * @brief 协程条件变量：等待者在队列里挂起，由 Notify 族唤醒。
  */
 #pragma once
+#include <cstdint>
 #include <queue>
 #include <mutex>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
@@ -77,6 +78,9 @@ private:
 
     std::queue<std::shared_ptr<CoWaiter>> m_waiter_queue;
     std::mutex m_mutex;
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    std::uint8_t m_diag_flag : 1;
+#endif
 };
 
 } // namespace bbt::coroutine::sync

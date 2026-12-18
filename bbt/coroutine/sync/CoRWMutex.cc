@@ -1,8 +1,10 @@
 #include <bbt/coroutine/sync/CoRWMutex.hpp>
+#include <functional>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
 #include <bbt/coroutine/detail/Coroutine.hpp>
 #include <bbt/coroutine/detail/LocalThread.hpp>
 #include <bbt/coroutine/detail/Processer.hpp>
+#include <bbt/coroutine/diagnostic/detail/SyncWaitDiagnostics.hpp>
 #include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
 namespace bbt::coroutine::sync {
@@ -11,34 +13,83 @@ namespace {
 using Counter = detail::BaseStatsCounter;
 using detail::RecordBaseStat;
 
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+diagnostics::WaitResourceKind DiagLockKind(bool reader) noexcept
+{
+    return reader ? diagnostics::WaitResourceKind::CoRWMutexRead : diagnostics::WaitResourceKind::CoRWMutexWrite;
+}
+#endif
+// clang-format off
+}
+// clang-format on
+
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+struct CoRWMutex::DiagHolder {
+    diagnostics::HolderKind kind;
+    std::uint64_t coroutine_id{0};
+    std::uint32_t reader_count{0};
+};
+#endif
+
 /**
  * 四条等待路径共用的入队与失败回滚：等待准备抛错时，本 waiter 必在队尾
  * （调用方仍持有 m_mutex，期间无人出队或入队），只把该槽位置空为
- * tombstone，不弹出——直接 pop 会误删队首的健康等待者。队列选择与等待
- * 入口留在调用点，写者优先仍由 _NotifyOne/_NotifyAll 的消费顺序维持。
+ * tombstone，不弹出——直接 pop 会误删队首的健康等待者。
  */
-template <typename WaitFn>
-int WaitOnQueue(
-    std::queue<std::shared_ptr<CoWaiter>>& waiters,
-    Counter active_counter,
-    Counter cancelled_counter,
-    Counter timed_out_counter,
-    WaitFn&& wait)
+int CoRWMutex::_WaitOnQueue(bool reader, int timeout, const detail::CoroutineOnYieldCallback& cb)
 {
+    auto& waiters = reader ? m_wait_readlock_queue : m_wait_writelock_queue;
     auto waiter = CoWaiter::Create();
     waiters.push(waiter);
-    detail::ScopedBaseStatsGauge active(active_counter);
+    detail::ScopedBaseStatsGauge active(reader ? Counter::RWMutexReadActive : Counter::RWMutexWriteActive);
     active.Activate();
 
     try {
-        const int result = wait(waiter);
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+
+        /**
+         * 回调只借用等待栈；在释放 m_mutex 前登记，每次唤醒独立结清等待边。
+         */
+        struct OnRegistered {
+            CoRWMutex& mutex;
+            bool reader;
+            int timeout;
+            const detail::CoroutineOnYieldCallback& cb;
+            diagnostics::detail::ScopedSyncWait wait{diagnostics::detail::SyncWaitEnd::Wake};
+
+            bool operator()()
+            {
+                if (bbt_unlikely(diagnostics::detail::ActiveGeneration() != 0)) {
+                    if (mutex.m_diag_resource_gen == 0)
+                        mutex.m_diag_resource_gen = diagnostics::detail::NextResourceGen();
+                    const auto holder = mutex._GetDiagHolder();
+                    wait.BeginWithTimeoutMs(
+                        DiagLockKind(reader),
+                        &mutex,
+                        mutex.m_diag_resource_gen,
+                        holder.kind,
+                        holder.coroutine_id,
+                        holder.reader_count,
+                        timeout,
+                        true);
+                }
+                return cb();
+            }
+        } on_reg{*this, reader, timeout, cb};
+
+        const detail::CoroutineOnYieldCallback on_registered = std::ref(on_reg);
+#else
+        const auto& on_registered = cb;
+#endif
+        const int result = timeout < 0 ? waiter->WaitWithCallback(on_registered)
+                                       : waiter->WaitWithTimeoutAndCallback(timeout, on_registered);
         if (result >= 0) {
             if (auto* co = g_bbt_tls_coroutine_co) {
                 const auto event = co->GetLastResumeEvent();
                 if (event & detail::POLL_EVENT_CANCELLED)
-                    RecordBaseStat(cancelled_counter);
+                    RecordBaseStat(reader ? Counter::RWMutexReadCancelled : Counter::RWMutexWriteCancelled);
                 else if (event & detail::POLL_EVENT_TIMEOUT)
-                    RecordBaseStat(timed_out_counter);
+                    RecordBaseStat(reader ? Counter::RWMutexReadTimedOut : Counter::RWMutexWriteTimedOut);
             }
         }
         return result;
@@ -49,11 +100,24 @@ int WaitOnQueue(
     }
 }
 
-} // namespace
-
 CoRWMutex::SPtr CoRWMutex::Create()
 {
     return std::make_shared<CoRWMutex>(PrivateTag{});
+}
+
+CoRWMutex::CoRWMutex(PrivateTag)
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    : m_diag_flag(0)
+#endif
+{
+}
+
+CoRWMutex::~CoRWMutex()
+{
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    if (m_diag_resource_gen != 0)
+        diagnostics::detail::RecordResourceDestroyed(reinterpret_cast<std::uintptr_t>(this), m_diag_resource_gen);
+#endif
 }
 
 int CoRWMutex::RLock()
@@ -69,6 +133,11 @@ int CoRWMutex::RLock()
      */
     const bool contended = m_status == CORWMUTEX_WLOCKED || m_has_wait_wlock;
     RecordBaseStat(contended ? Counter::RWMutexReadContended : Counter::RWMutexReadFastAcquired);
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    diagnostics::detail::ScopedLockWait logical_wait;
+    if (contended)
+        _RecordDiagContention(true, &logical_wait);
+#endif
     while (m_status == CORWMUTEX_WLOCKED || m_has_wait_wlock) {
 
         /**
@@ -118,8 +187,7 @@ int CoRWMutex::RLock()
          * guard 不覆盖上方可能 Yield 的等待循环。
          */
         detail::DriverWakeDeferral _defer;
-        m_status = CORWMUTEX_RLOCKED;
-        m_rlock_hold_num++;
+        _OnReadAcquired();
 
         /**
          * 如果有等待中的写锁，那么就不在唤醒读锁了
@@ -142,6 +210,11 @@ int CoRWMutex::WLock()
     _SysLock();
     const bool contended = m_status != CORWMUTEX_FREE;
     RecordBaseStat(contended ? Counter::RWMutexWriteContended : Counter::RWMutexWriteFastAcquired);
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    diagnostics::detail::ScopedLockWait logical_wait;
+    if (contended)
+        _RecordDiagContention(false, &logical_wait);
+#endif
     while (m_status != CORWMUTEX_FREE) {
 
         /**
@@ -195,7 +268,7 @@ int CoRWMutex::WLock()
     }
 
     m_has_wait_wlock = (m_wait_wlock_num > 0);
-    m_status = CORWMUTEX_WLOCKED;
+    _OnWriteAcquired();
     _SysUnLock();
     RecordBaseStat(Counter::RWMutexWriteAcquired);
     return 0;
@@ -208,6 +281,10 @@ int CoRWMutex::RUnLock()
 
     m_rlock_hold_num--;
     m_status = (m_rlock_hold_num == 0) ? CORWMUTEX_FREE : CORWMUTEX_RLOCKED;
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    m_diag_single_reader_co = 0;
+    _PublishDiagHolder(true);
+#endif
 
     if (m_status != CORWMUTEX_FREE || (m_wait_writelock_queue.empty() && m_wait_readlock_queue.empty())) {
         _SysUnLock();
@@ -229,6 +306,10 @@ int CoRWMutex::WUnLock()
     RecordBaseStat(Counter::RWMutexWriteUnlocked);
 
     m_status = CORWMUTEX_FREE;
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    m_diag_wlock_holder_co = 0;
+    _PublishDiagHolder(false);
+#endif
 
     const bool has_waiting_writer = !m_wait_writelock_queue.empty();
     if (!has_waiting_writer && m_wait_readlock_queue.empty()) {
@@ -258,14 +339,16 @@ int CoRWMutex::TryRLock()
     detail::DriverWakeDeferral _defer;
     _SysLock();
     if (m_status == CORWMUTEX_WLOCKED || m_has_wait_wlock) {
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+        _RecordDiagContention(true);
+#endif
         _SysUnLock();
         RecordBaseStat(Counter::RWMutexReadContended);
         RecordBaseStat(Counter::RWMutexReadFailed);
         return -1;
     }
 
-    m_status = CORWMUTEX_RLOCKED;
-    m_rlock_hold_num++;
+    _OnReadAcquired();
 
     if (!m_has_wait_wlock)
         _NotifyAll(true);
@@ -278,9 +361,13 @@ int CoRWMutex::TryRLock()
 
 int CoRWMutex::TryRLock(int ms)
 {
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    diagnostics::detail::ScopedLockWait logical_wait;
+#endif
 
     /**
      * 快速路径先试一次；失败才挂起等待至多 ms 毫秒。
+     * 未立即获锁时未发出 Notify，m_mutex 保持持有进入等待登记。
      */
     {
 
@@ -290,8 +377,7 @@ int CoRWMutex::TryRLock(int ms)
         detail::DriverWakeDeferral _defer;
         _SysLock();
         if (m_status != CORWMUTEX_WLOCKED && !m_has_wait_wlock) {
-            m_status = CORWMUTEX_RLOCKED;
-            m_rlock_hold_num++;
+            _OnReadAcquired();
 
             if (!m_has_wait_wlock)
                 _NotifyAll(true);
@@ -301,14 +387,12 @@ int CoRWMutex::TryRLock(int ms)
             _SysUnLock();
             return 0;
         }
-
-        /**
-         * 未立即获锁：无 Notify 已发生，deferral 退出无 pending；
-         * m_mutex 保持持有进入等待登记（锁协议不变）。
-         */
     }
 
     RecordBaseStat(Counter::RWMutexReadContended);
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    _RecordDiagContention(true, &logical_wait);
+#endif
     bool cb_ran = false;
     int ret = -1;
     try {
@@ -361,8 +445,7 @@ int CoRWMutex::TryRLock(int ms)
          * 最终非挂起段
          */
         detail::DriverWakeDeferral _defer;
-        m_status = CORWMUTEX_RLOCKED;
-        m_rlock_hold_num++;
+        _OnReadAcquired();
 
         if (!m_has_wait_wlock)
             _NotifyAll(true);
@@ -377,13 +460,16 @@ int CoRWMutex::TryWLock()
 {
     _SysLock();
     if (m_status != CORWMUTEX_FREE) {
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+        _RecordDiagContention(false);
+#endif
         _SysUnLock();
         RecordBaseStat(Counter::RWMutexWriteContended);
         RecordBaseStat(Counter::RWMutexWriteFailed);
         return -1;
     }
 
-    m_status = CORWMUTEX_WLOCKED;
+    _OnWriteAcquired();
     _SysUnLock();
     RecordBaseStat(Counter::RWMutexWriteFastAcquired);
     RecordBaseStat(Counter::RWMutexWriteAcquired);
@@ -392,13 +478,16 @@ int CoRWMutex::TryWLock()
 
 int CoRWMutex::TryWLock(int ms)
 {
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    diagnostics::detail::ScopedLockWait logical_wait;
+#endif
 
     /**
      * 快速路径先试一次；失败才挂起等待至多 ms 毫秒。
      */
     _SysLock();
     if (m_status == CORWMUTEX_FREE) {
-        m_status = CORWMUTEX_WLOCKED;
+        _OnWriteAcquired();
         RecordBaseStat(Counter::RWMutexWriteFastAcquired);
         RecordBaseStat(Counter::RWMutexWriteAcquired);
         _SysUnLock();
@@ -411,6 +500,9 @@ int CoRWMutex::TryWLock(int ms)
      * 执行不留责任；超时/被抢路径不再无条件清 false。
      */
     RecordBaseStat(Counter::RWMutexWriteContended);
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    _RecordDiagContention(false, &logical_wait);
+#endif
     bool cb_ran = false;
     int ret = -1;
     try {
@@ -460,7 +552,7 @@ int CoRWMutex::TryWLock(int ms)
         return -1;
     }
 
-    m_status = CORWMUTEX_WLOCKED;
+    _OnWriteAcquired();
     _SysUnLock();
     RecordBaseStat(Counter::RWMutexWriteAcquired);
     return 0;
@@ -516,26 +608,17 @@ int CoRWMutex::_NotifyAll(bool reader)
 
 int CoRWMutex::_WaitRLock(detail::CoroutineOnYieldCallback&& cb)
 {
-    return WaitOnQueue(
-        m_wait_readlock_queue,
-        Counter::RWMutexReadActive,
-        Counter::RWMutexReadCancelled,
-        Counter::RWMutexReadTimedOut,
-        [&cb](const CoWaiter::SPtr& waiter) { return waiter->WaitWithCallback(cb); });
+    return _WaitOnQueue(true, -1, cb);
 }
 
 int CoRWMutex::_WaitWLock(detail::CoroutineOnYieldCallback&& cb)
 {
-    return WaitOnQueue(
-        m_wait_writelock_queue,
-        Counter::RWMutexWriteActive,
-        Counter::RWMutexWriteCancelled,
-        Counter::RWMutexWriteTimedOut,
-        [&cb](const CoWaiter::SPtr& waiter) { return waiter->WaitWithCallback(cb); });
+    return _WaitOnQueue(false, -1, cb);
 }
 
 int CoRWMutex::_WaitRLockWithTimeout(int ms, detail::CoroutineOnYieldCallback&& cb)
 {
+
     /**
      * 负期限的定时事件无法建立（RegistCustom→InitFdEvent 拒收），
      * 入队等待会永久悬挂且无唤醒源；按无效期限立即报错。
@@ -543,29 +626,89 @@ int CoRWMutex::_WaitRLockWithTimeout(int ms, detail::CoroutineOnYieldCallback&& 
     if (ms < 0)
         return -1;
 
-    return WaitOnQueue(
-        m_wait_readlock_queue,
-        Counter::RWMutexReadActive,
-        Counter::RWMutexReadCancelled,
-        Counter::RWMutexReadTimedOut,
-        [&cb, ms](const CoWaiter::SPtr& waiter) { return waiter->WaitWithTimeoutAndCallback(ms, cb); });
+    return _WaitOnQueue(true, ms, cb);
 }
 
 int CoRWMutex::_WaitWLockWithTimeout(int ms, detail::CoroutineOnYieldCallback&& cb)
 {
+
     /**
      * 同 _WaitRLockWithTimeout：负期限等待无唤醒源。
      */
     if (ms < 0)
         return -1;
 
-    return WaitOnQueue(
-        m_wait_writelock_queue,
-        Counter::RWMutexWriteActive,
-        Counter::RWMutexWriteCancelled,
-        Counter::RWMutexWriteTimedOut,
-        [&cb, ms](const CoWaiter::SPtr& waiter) { return waiter->WaitWithTimeoutAndCallback(ms, cb); });
+    return _WaitOnQueue(false, ms, cb);
 }
+
+void CoRWMutex::_OnReadAcquired() noexcept
+{
+    m_status = CORWMUTEX_RLOCKED;
+    ++m_rlock_hold_num;
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    m_diag_single_reader_co = m_rlock_hold_num == 1 ? diagnostics::detail::CurrentCoroutineId() : 0;
+    _PublishDiagHolder(true);
+#endif
+}
+
+void CoRWMutex::_OnWriteAcquired() noexcept
+{
+    m_status = CORWMUTEX_WLOCKED;
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    m_diag_wlock_holder_co = diagnostics::detail::CurrentCoroutineId();
+    _PublishDiagHolder(false);
+#endif
+}
+
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+CoRWMutex::DiagHolder CoRWMutex::_GetDiagHolder() const noexcept
+{
+    using diagnostics::HolderKind;
+    if (m_status == CORWMUTEX_FREE)
+        return {HolderKind::None};
+    if (m_status == CORWMUTEX_RLOCKED && m_rlock_hold_num > 1)
+        return {HolderKind::SharedReaders, 0, static_cast<std::uint32_t>(m_rlock_hold_num)};
+
+    const auto co = m_status == CORWMUTEX_WLOCKED ? m_diag_wlock_holder_co : m_diag_single_reader_co;
+
+    /**
+     * 从共享读退回单读时，没有证据能确认剩下的读者。
+     */
+    return co != 0 ? DiagHolder{HolderKind::UniqueCoroutine, co} : DiagHolder{HolderKind::Unknown};
+}
+
+void CoRWMutex::_RecordDiagContention(bool reader, diagnostics::detail::ScopedLockWait* wait) noexcept
+{
+    const auto expected_gen = diagnostics::detail::ActiveGeneration();
+    if (bbt_likely(expected_gen == 0))
+        return;
+    if (m_diag_resource_gen == 0)
+        m_diag_resource_gen = diagnostics::detail::NextResourceGen();
+    const auto kind = DiagLockKind(reader);
+    const auto resource_id = reinterpret_cast<std::uintptr_t>(this);
+    const auto start_ns =
+        diagnostics::detail::RecordLockContended(expected_gen, kind, resource_id, m_diag_resource_gen);
+    if (start_ns != 0) {
+        if (wait)
+            wait->Start(expected_gen, kind, resource_id, m_diag_resource_gen, start_ns);
+        _PublishDiagHolder(reader);
+    }
+}
+
+void CoRWMutex::_PublishDiagHolder(bool reader) noexcept
+{
+    if (m_diag_resource_gen == 0 || diagnostics::detail::ActiveGeneration() == 0)
+        return;
+    const auto holder = _GetDiagHolder();
+    diagnostics::detail::RecordLockHolder(
+        DiagLockKind(reader),
+        reinterpret_cast<std::uintptr_t>(this),
+        m_diag_resource_gen,
+        holder.kind,
+        holder.coroutine_id,
+        holder.reader_count);
+}
+#endif
 
 void CoRWMutex::_OnWriterQueued() noexcept
 {
@@ -599,4 +742,6 @@ void CoRWMutex::_SysUnLock()
     m_mutex.unlock();
 }
 
-} // namespace bbt::coroutine::sync
+// clang-format off
+}
+// clang-format on

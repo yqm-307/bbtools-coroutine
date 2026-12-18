@@ -289,6 +289,9 @@ private:
      * Release 置 false 后，worker 协程在下一轮循环条件处退出
      */
     std::atomic_bool m_is_running{true};
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    std::uint8_t m_diag_flag : 1;
+#endif
     const int m_max_co_num{0};
 
     /**
