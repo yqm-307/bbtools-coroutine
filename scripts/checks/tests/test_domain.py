@@ -19,7 +19,7 @@ RULES = ('D01', 'D02', 'D03', 'D04', 'D05', 'D06')
 IN_REPO_ONLY = os.environ.get('BBT_CHECK_IN_REPO_ONLY') == '1'
 PRELUDE = '''\
 #include <bbt/coroutine/object/CoRuntimeOnly.hpp>
-using namespace bbt::coroutine;
+using namespace bbt::co;
 struct Only : CoRuntimeOnly {
     Only() {}
     ~Only() {}

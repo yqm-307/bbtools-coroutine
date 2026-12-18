@@ -178,14 +178,14 @@ void RunNestedCoroutines()
 
 long long RunCoMutex()
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = bbt::co::sync::CoMutex::Create();
     auto counter = std::make_shared<std::atomic<long long>>(0);
     LatchSPtr latch = std::make_shared<CountDownLatch>(kMutexCoroutines);
 
     for (int i = 0; i < kMutexCoroutines; ++i) {
         bbtco [latch, counter, mutex]() {
             for (int j = 0; j < kLockPerCoroutine; ++j) {
-                bbt::coroutine::sync::CoLockGuard<bbt::coroutine::sync::CoMutex> guard{mutex};
+                bbt::co::sync::CoLockGuard<bbt::co::sync::CoMutex> guard{mutex};
                 counter->fetch_add(1, std::memory_order_relaxed);
             }
             latch->Down();
@@ -203,7 +203,7 @@ long long RunCoMutex()
  */
 void RunOneChan(
     int chan_index,
-    const std::shared_ptr<bbt::coroutine::sync::Chan<int, kChanCapacity>>& chan,
+    const std::shared_ptr<bbt::co::sync::Chan<int, kChanCapacity>>& chan,
     const LatchSPtr& writer_latch,
     const LatchSPtr& done_latch)
 {
@@ -256,10 +256,10 @@ void RunChanFanOut()
     LatchSPtr writer_latch = std::make_shared<CountDownLatch>(kChanNum * kWriterPerChan);
     LatchSPtr done_latch = std::make_shared<CountDownLatch>(kChanNum);
 
-    std::vector<std::shared_ptr<bbt::coroutine::sync::Chan<int, kChanCapacity>>> chans;
+    std::vector<std::shared_ptr<bbt::co::sync::Chan<int, kChanCapacity>>> chans;
     chans.reserve(kChanNum);
     for (int c = 0; c < kChanNum; ++c) {
-        chans.push_back(std::make_shared<bbt::coroutine::sync::Chan<int, kChanCapacity>>());
+        chans.push_back(std::make_shared<bbt::co::sync::Chan<int, kChanCapacity>>());
         RunOneChan(c, chans.back(), writer_latch, done_latch);
     }
 

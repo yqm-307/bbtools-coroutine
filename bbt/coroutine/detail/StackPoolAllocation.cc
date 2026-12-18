@@ -11,7 +11,7 @@
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 struct StackPool::Allocation {
     Allocation(StackPool* owner, BucketKey bucket_key)
@@ -460,4 +460,4 @@ void StackPool::_TestAfterCommit(void (*hook)()) noexcept
 }
 #endif
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

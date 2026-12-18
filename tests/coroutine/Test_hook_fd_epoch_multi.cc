@@ -35,8 +35,8 @@
 #include <bbt/coroutine/detail/Hook.hpp>
 #include <bbt/coroutine/detail/Scheduler.hpp>
 
-using namespace bbt::coroutine;
-using namespace bbt::coroutine::detail;
+using namespace bbt::co;
+using namespace bbt::co::detail;
 
 BOOST_AUTO_TEST_SUITE(HookFdEpochMultiTest)
 
@@ -53,7 +53,7 @@ void EnsureRuntimeMulti()
         auto* cfg = g_bbt_coroutine_config.get();
         cfg->m_cfg_static_thread_num = 4;
         cfg->m_cfg_stack_protect = false;
-        bbt::coroutine::detail::Scheduler::GetInstance()->Start();
+        bbt::co::detail::Scheduler::GetInstance()->Start();
     });
 }
 

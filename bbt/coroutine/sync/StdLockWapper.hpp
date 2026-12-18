@@ -6,7 +6,7 @@
 #include <memory>
 #include <bbt/coroutine/sync/interface/ICoLock.hpp>
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 /**
  * @brief ICoLock 的 std 锁概念适配器，供 std::lock_guard/std::unique_lock 包住协程锁。
@@ -44,4 +44,4 @@ private:
     std::shared_ptr<ICoLock> m_co_lock{nullptr};
 };
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync

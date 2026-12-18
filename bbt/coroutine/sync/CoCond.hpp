@@ -8,7 +8,7 @@
 #include <mutex>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 /**
  * @brief 协程条件变量：Wait 族挂起并入队，NotifyOne 唤醒一个、NotifyAll 唤醒全部。
@@ -83,4 +83,4 @@ private:
 #endif
 };
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync

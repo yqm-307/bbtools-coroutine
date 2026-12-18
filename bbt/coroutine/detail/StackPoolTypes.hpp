@@ -9,7 +9,7 @@
 #include <bbt/coroutine/detail/Stack.hpp>
 #include <bbt/coroutine/sync/WaitTypes.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 class StackPool;
 
@@ -46,4 +46,4 @@ struct StackPoolSnapshot {
     size_t committed_usable_bytes{0}, pending_usable_bytes{0};
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

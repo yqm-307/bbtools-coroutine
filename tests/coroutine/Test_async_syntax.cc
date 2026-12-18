@@ -261,7 +261,7 @@ struct SyntaxFacts {
 
 BOOST_AUTO_TEST_CASE(await_does_not_guard_native_arguments_or_body)
 {
-    BOOST_REQUIRE_EQUAL(bbt::coroutine::GetLocalCoroutineId(), 0u);
+    BOOST_REQUIRE_EQUAL(bbt::co::GetLocalCoroutineId(), 0u);
     int args = 0;
     int calls = 0;
     const int result = bbt_co_await CountCall(++args, calls);
@@ -281,7 +281,7 @@ BOOST_AUTO_TEST_CASE(values_templates_and_suspend_in_real_coroutine)
     /**
      * 即使运行时已启动，原生线程也不能执行惰性操作；拒绝后同一操作仍须可用。
      */
-    BOOST_REQUIRE_EQUAL(bbt::coroutine::GetLocalCoroutineId(), 0u);
+    BOOST_REQUIRE_EQUAL(bbt::co::GetLocalCoroutineId(), 0u);
     auto retry_calls = std::make_shared<int>(0);
     int bind_args = 0;
     auto retry_op = bbt_co_await bbt_co_bind(
@@ -301,7 +301,7 @@ BOOST_AUTO_TEST_CASE(values_templates_and_suspend_in_real_coroutine)
     g_scheduler->RegistCoroutineTask(128 * 1024, [done, retry, retry_calls]() {
         try {
             SyntaxFacts facts;
-            const auto id = bbt::coroutine::GetLocalCoroutineId();
+            const auto id = bbt::co::GetLocalCoroutineId();
             int sequence_steps = 0;
             facts.sequence = Sequence(3, sequence_steps);
             facts.sequence_steps = sequence_steps;
@@ -398,7 +398,7 @@ BOOST_AUTO_TEST_CASE(values_templates_and_suspend_in_real_coroutine)
             facts.retry_value = bbt_co_await std::move(*retry).Run();
             facts.retry_calls = *retry_calls;
             facts.coroutine_id = id;
-            facts.coroutine_id_stable = bbt::coroutine::GetLocalCoroutineId() == id;
+            facts.coroutine_id_stable = bbt::co::GetLocalCoroutineId() == id;
             done->set_value(std::move(facts));
         } catch (...) {
             done->set_exception(std::current_exception());
@@ -465,9 +465,9 @@ BOOST_AUTO_TEST_CASE(fire_runs_after_submission_without_await)
     auto calls = std::make_shared<std::atomic_int>(0);
 
     bbtco [finished, calls]() {
-        const auto parent_id = bbt::coroutine::GetLocalCoroutineId();
+        const auto parent_id = bbt::co::GetLocalCoroutineId();
         auto task = bbt_co_bind([finished, calls, parent_id] {
-            const auto child_id = bbt::coroutine::GetLocalCoroutineId();
+            const auto child_id = bbt::co::GetLocalCoroutineId();
             const int count = calls->fetch_add(1, std::memory_order_acq_rel) + 1;
             if (count == 1) {
                 finished->set_value(child_id != 0u && child_id != parent_id);

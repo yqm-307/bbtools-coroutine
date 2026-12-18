@@ -1,7 +1,7 @@
 #pragma once
 #include <bbt/coroutine/detail/Define.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 /**
  * @brief 每线程一份的协程调度许可；实例由 thread_local 持有到线程退出。
@@ -45,4 +45,4 @@ private:
     volatile bool m_coroutineSchedulingEnabled{false};
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

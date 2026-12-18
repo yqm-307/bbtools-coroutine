@@ -9,7 +9,7 @@
 #include <bbt/core/Sanitizer.hpp>
 #include <bbt/coroutine/detail/Define.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 /**
  * Start 前解析的 worker 数量边界；零值回退只作用于 min/max，不改写原始配置。
@@ -250,4 +250,4 @@ private:
     void _CaptureSetup(RuntimeConfigSnapshot& out) const;
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

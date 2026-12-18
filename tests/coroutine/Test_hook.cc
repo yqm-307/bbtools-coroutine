@@ -20,7 +20,7 @@ namespace {
 void EnsureRuntime()
 {
     static std::once_flag once;
-    std::call_once(once, []() { bbt::coroutine::detail::Scheduler::GetInstance()->Start(); });
+    std::call_once(once, []() { bbt::co::detail::Scheduler::GetInstance()->Start(); });
 }
 } // namespace
 
@@ -134,7 +134,7 @@ BOOST_AUTO_TEST_CASE(t_hook_write)
     bbt::core::thread::CountDownLatch l{2};
 
     bbtco [&l]() {
-        BOOST_TEST_MESSAGE("[server] server co=" << bbt::coroutine::GetLocalCoroutineId());
+        BOOST_TEST_MESSAGE("[server] server co=" << bbt::co::GetLocalCoroutineId());
         int fd = CreateListenTcp("", 10001, true);
         if (fd < 0) {
             BOOST_TEST_MESSAGE("[server] create listen failed, errno=" << errno);
@@ -163,7 +163,7 @@ BOOST_AUTO_TEST_CASE(t_hook_write)
 
     bbtco [&l]() {
         ::sleep(1);
-        BOOST_TEST_MESSAGE("[client] client co=" << bbt::coroutine::GetLocalCoroutineId());
+        BOOST_TEST_MESSAGE("[client] client co=" << bbt::co::GetLocalCoroutineId());
         sockaddr_in addr;
         addr.sin_addr.s_addr = inet_addr("127.0.0.1");
         addr.sin_port = htons(10001);

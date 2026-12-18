@@ -15,7 +15,7 @@ namespace {
 void EnsureRuntime()
 {
     static std::once_flag once;
-    std::call_once(once, []() { bbt::coroutine::detail::Scheduler::GetInstance()->Start(); });
+    std::call_once(once, []() { bbt::co::detail::Scheduler::GetInstance()->Start(); });
 }
 } // namespace
 
@@ -181,7 +181,7 @@ BOOST_AUTO_TEST_CASE(t_defer_in_copool_exception)
     bbt::core::thread::CountDownLatch done{1};
     std::atomic_int defer_executed{0};
 
-    auto pool = bbtco_make_copool(4);
+    auto pool = bbt::co::pool::CoPool::Create(4);
     pool->Submit([&]() {
         bbtco_defer
         {

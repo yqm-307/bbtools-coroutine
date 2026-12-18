@@ -9,7 +9,7 @@
 
 #include <bbt/coroutine/runtime/RuntimeOptions.hpp>
 
-namespace bbt::coroutine::pool {
+namespace bbt::co::pool {
 
 /**
  * @brief 一个尺寸类的不可变配置。
@@ -54,4 +54,4 @@ enum class CoPoolSubmitStatus {
     AllocationFailed,
 };
 
-} // namespace bbt::coroutine::pool
+} // namespace bbt::co::pool

@@ -6,7 +6,7 @@
  * @file IPoller.hpp
  * @brief 底层就绪事件注册、删除、修改与等待的遗留抽象。
  */
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 /**
  * @brief 可替换 backend 的最小接口；遗留接口，CoPoller 未实现，EventLoop 契约见 CoPoller.hpp。
@@ -34,4 +34,4 @@ public:
     virtual int PollOnce() = 0;
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

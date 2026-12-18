@@ -43,7 +43,7 @@ namespace {
 thread_local size_t g_fail_new_size = 0;
 thread_local size_t g_skip_matching_new = 0;
 thread_local size_t g_borrowed_at_new_failure = 0;
-thread_local bbt::coroutine::detail::StackPool* g_observed_pool = nullptr;
+thread_local bbt::co::detail::StackPool* g_observed_pool = nullptr;
 
 } // namespace
 
@@ -96,8 +96,8 @@ size_t AlignUp(size_t request)
 
 int RunRuntime(bool stack_protect)
 {
+    using bbt::co::GetLocalCoroutineStackSize;
     using bbt::core::thread::CountDownLatch;
-    using bbt::coroutine::GetLocalCoroutineStackSize;
 
     auto* cfg = g_bbt_coroutine_config.get();
 
@@ -246,8 +246,8 @@ void CheckProfileStackEvents(size_t allocations, size_t releases)
 
 void RunDescriptionAssignFailure()
 {
-    using bbt::coroutine::detail::Coroutine;
-    using bbt::coroutine::detail::CoroutineCallback;
+    using bbt::co::detail::Coroutine;
+    using bbt::co::detail::CoroutineCallback;
     auto* pool = g_bbt_stackpoll.get();
     const size_t borrowed = pool->GetCurCoNum();
 
@@ -323,8 +323,8 @@ void RunDescriptionAssignFailure()
 
 void RunPreloadFailures()
 {
-    using bbt::coroutine::detail::Stack;
-    using bbt::coroutine::detail::StackPool;
+    using bbt::co::detail::Stack;
+    using bbt::co::detail::StackPool;
     auto* cfg = g_bbt_coroutine_config.get();
     const size_t old_preload = cfg->m_cfg_static_coroutine;
     const size_t old_limit = cfg->m_cfg_max_coroutine;

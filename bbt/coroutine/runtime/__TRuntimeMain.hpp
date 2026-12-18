@@ -5,7 +5,7 @@
 #pragma once
 #include <bbt/coroutine/runtime/RuntimeMain.hpp>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 template <class OptionsFactory>
 RuntimeMain::Completion
@@ -47,4 +47,4 @@ RuntimeMain::Completion RuntimeMain::RunWithSetupHostHookAndOptions(
     });
 }
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

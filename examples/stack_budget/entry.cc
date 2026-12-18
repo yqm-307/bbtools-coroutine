@@ -17,7 +17,7 @@ extern "C" void StackBudgetEntry()
     volatile char frame[128];
     frame[0] = 3;
     const int result = StackBudgetLeaf(frame[0]);
-    const auto capacity = bbt::coroutine::GetLocalCoroutineStackSize();
+    const auto capacity = bbt::co::GetLocalCoroutineStackSize();
     __atomic_store_n(&stack_budget_result, result, __ATOMIC_RELAXED);
     __atomic_store_n(&stack_budget_capacity_seen, capacity, __ATOMIC_RELAXED);
     __atomic_store_n(&stack_budget_done, 1, __ATOMIC_RELEASE);

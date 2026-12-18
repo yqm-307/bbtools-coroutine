@@ -27,12 +27,12 @@ void EnsureRuntime()
     static std::once_flag once;
     std::call_once(once, []() {
         g_bbt_coroutine_config->m_cfg_static_thread_num = 1;
-        bbt::coroutine::detail::Scheduler::GetInstance()->Start();
+        bbt::co::detail::Scheduler::GetInstance()->Start();
     });
 }
 } // namespace
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 BOOST_AUTO_TEST_SUITE(CoSelectTest)
 

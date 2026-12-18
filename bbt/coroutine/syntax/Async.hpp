@@ -33,7 +33,7 @@
  */
 #define bbt_co_await
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 struct UnrestrictedAsyncOperation {};
 
@@ -123,7 +123,7 @@ public:
     }
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail
 
 #include <bbt/coroutine/syntax/__TAsync.hpp>
 
@@ -133,9 +133,9 @@ public:
  * 绑定时按值保存可移动的对象（左值拷贝、右值移动），消费时以右值调用。`std::ref` / `std::cref`、
  * 指针、视图和 lambda 引用捕获仍只借用；引用结果不能指向操作自身持有的数据。
  */
-#define bbt_co_bind ::bbt::coroutine::detail::BindAsyncOperation
+#define bbt_co_bind ::bbt::co::detail::BindAsyncOperation
 
 /**
  * 启动 detached async 操作，不等待完成结果。
  */
-#define bbt_co_fire ::bbt::coroutine::detail::FireHelper{}->*
+#define bbt_co_fire ::bbt::co::detail::FireHelper{}->*

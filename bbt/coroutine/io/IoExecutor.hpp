@@ -1,7 +1,7 @@
 #pragma once
 #include <boost/asio/any_io_executor.hpp>
 
-namespace bbt::coroutine::io {
+namespace bbt::co::io {
 
 /**
  * @brief 获取 coroutine 运行时共享的 Asio executor
@@ -20,4 +20,4 @@ namespace bbt::coroutine::io {
  */
 boost::asio::any_io_executor GetExecutor();
 
-} // namespace bbt::coroutine::io
+} // namespace bbt::co::io

@@ -8,7 +8,7 @@
 #include <bbt/coroutine/detail/Profiler.hpp>
 #include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 namespace {
 
 std::atomic<const StackPool*> g_stats_stack_pool{nullptr};
@@ -425,4 +425,4 @@ size_t StackPool::_Preload(size_t preload_size)
     return AllocSize();
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

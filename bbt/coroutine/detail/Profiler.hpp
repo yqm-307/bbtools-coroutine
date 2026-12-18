@@ -11,7 +11,7 @@
 #include <bbt/core/clock/Clock.hpp>
 #include <bbt/coroutine/detail/Processer.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 class Profiler {
 public:
@@ -128,4 +128,4 @@ private:
     std::atomic_uint64_t m_comutex_lock_count{0};
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

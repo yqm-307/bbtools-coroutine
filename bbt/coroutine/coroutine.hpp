@@ -40,7 +40,7 @@
 
 namespace bbt {
 
-namespace coroutine {
+namespace co {
 
 /**
  * @brief 只读查询当前执行协程 id；受管协程外返回 0，不创建 Processer 或启动运行时。
@@ -62,18 +62,6 @@ bool IsInCoroutineContext();
  */
 void RequireCoroutineContext();
 
-/**
- * @brief 创建指定容量的 `Chan` 并返回共享 owner。
- * @tparam TItem 通道元素类型
- * @tparam ItemMax 缓冲容量
- * @return 新建通道的 shared_ptr
- */
-template <class TItem, int ItemMax> inline typename sync::Chan<TItem, ItemMax>::SPtr Chan()
-{
-    return std::make_shared<bbt::coroutine::sync::Chan<TItem, ItemMax>>();
-}
+} // namespace co
 
-} // namespace coroutine
-
-namespace co = coroutine;
 } // namespace bbt

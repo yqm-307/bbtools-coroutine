@@ -2,7 +2,7 @@
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/detail/Hook.hpp>
 #include <bbt/core/clock/Clock.hpp>
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 int main()
 {

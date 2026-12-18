@@ -1,7 +1,7 @@
 #include <bbt/coroutine/detail/StackBucket.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 StackBucket::StackBucket(size_t capacity)
 {
@@ -37,4 +37,4 @@ bool StackBucket::Pop(Stack*& item) noexcept
     return true;
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

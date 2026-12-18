@@ -10,7 +10,7 @@
 #include <bbt/coroutine/object/CoRuntimeOnly.hpp>
 #include <bbt/coroutine/runtime/RuntimeOptions.hpp>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 namespace detail {
 class HostHookState;
@@ -145,6 +145,6 @@ private:
         RuntimeOptions (*evaluate)(const void*)) noexcept;
 };
 
-} // namespace bbt::coroutine
+} // namespace bbt::co
 
 #include <bbt/coroutine/runtime/__TRuntimeMain.hpp>

@@ -22,7 +22,7 @@
 #include <bbt/coroutine/detail/Coroutine.hpp>
 #include <bbt/coroutine/object/CoRuntimeOnly.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 struct ProcesserScalingBounds;
 
@@ -500,4 +500,4 @@ private:
     uint64_t m_regist_coroutine_count{0};
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

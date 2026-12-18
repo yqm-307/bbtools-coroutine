@@ -21,7 +21,7 @@
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 namespace {
 

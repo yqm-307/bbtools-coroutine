@@ -5,7 +5,7 @@
 #pragma once
 #include <bbt/coroutine/detail/Defer.hpp>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 /**
  * @brief 作用域退出执行器宏的左操作数：`_DeferHelper() - cb` 构造一个 detail::Defer 局部对象。
@@ -19,4 +19,4 @@ public:
     detail::Defer operator-(const detail::DeferCallback& co_func) { return detail::Defer{co_func}; }
 };
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

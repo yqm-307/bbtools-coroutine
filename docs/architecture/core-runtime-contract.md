@@ -281,10 +281,10 @@ public:
 
 ### 12.2 `bbtco_main` 主入口与 `RuntimeMain`
 
-主入口属于 `bbt/coroutine/runtime`：应用定义 `int bbtco_main()`，可选定义 `void setup_runtime()`、提交前 `int bbtco_main_thread_hook()` 与提交后 `int bbtco_main_host_hook(bbt::coroutine::HostHookContext&)`；生成的原生 `main` 只调用运行时入口。`setup_runtime()` 在 Start 前执行，是设置既有 GlobalConfig 全部启动字段的唯一生命周期阶段；随后 RuntimeOptions 只覆盖 worker 数、默认栈和栈预算三类便捷输入，配置快照冻结后再执行 Start。需要非默认启动参数时，不提供第二个配置 hook 或依赖全局静态初始化。Strict/Auto 在 Start 前校验并应用到既有 StackPool，非法预算以 `StartFailed` 拒绝。
+主入口属于 `bbt/coroutine/runtime`：应用定义 `int bbtco_main()`，可选定义 `void setup_runtime()`、提交前 `int bbtco_main_thread_hook()` 与提交后 `int bbtco_main_host_hook(bbt::co::HostHookContext&)`；生成的原生 `main` 只调用运行时入口。`setup_runtime()` 在 Start 前执行，是设置既有 GlobalConfig 全部启动字段的唯一生命周期阶段；随后 RuntimeOptions 只覆盖 worker 数、默认栈和栈预算三类便捷输入，配置快照冻结后再执行 Start。需要非默认启动参数时，不提供第二个配置 hook 或依赖全局静态初始化。Strict/Auto 在 Start 前校验并应用到既有 StackPool，非法预算以 `StartFailed` 拒绝。
 
 ```cpp
-namespace bbt::coroutine {
+namespace bbt::co {
 
 struct StackRequest { std::size_t usable_bytes; bool protect; };
 enum class StackPolicy { Strict, Auto };
@@ -352,38 +352,38 @@ public:
                                                      OptionsFactory make_options) noexcept;
 };
 
-} // namespace bbt::coroutine
+} // namespace bbt::co
 
 #define BBTCO_MAIN() \
-    int main() { return ::bbt::coroutine::RuntimeMain::Run(&bbtco_main).exit_code; }
+    int main() { return ::bbt::co::RuntimeMain::Run(&bbtco_main).exit_code; }
 #define BBTCO_MAIN_WITH_HOOK() \
-    int main() { return ::bbt::coroutine::RuntimeMain::Run( \
+    int main() { return ::bbt::co::RuntimeMain::Run( \
         &bbtco_main, &bbtco_main_thread_hook).exit_code; }
 #define BBTCO_MAIN_WITH_OPTIONS(options_expr) \
-    int main() { return ::bbt::coroutine::RuntimeMain::RunWithOptions( \
+    int main() { return ::bbt::co::RuntimeMain::RunWithOptions( \
         &bbtco_main, nullptr, [] { return (options_expr); }).exit_code; }
 #define BBTCO_MAIN_WITH_HOOK_AND_OPTIONS(options_expr) \
-    int main() { return ::bbt::coroutine::RuntimeMain::RunWithOptions( \
+    int main() { return ::bbt::co::RuntimeMain::RunWithOptions( \
         &bbtco_main, &bbtco_main_thread_hook, [] { return (options_expr); }).exit_code; }
 #define BBTCO_MAIN_WITH_SETUP() \
-    int main() { return ::bbt::coroutine::RuntimeMain::RunWithSetup( \
+    int main() { return ::bbt::co::RuntimeMain::RunWithSetup( \
         &setup_runtime, &bbtco_main).exit_code; }
 #define BBTCO_MAIN_WITH_SETUP_AND_HOOK() \
-    int main() { return ::bbt::coroutine::RuntimeMain::RunWithSetup( \
+    int main() { return ::bbt::co::RuntimeMain::RunWithSetup( \
         &setup_runtime, &bbtco_main, &bbtco_main_thread_hook).exit_code; }
 #define BBTCO_MAIN_WITH_SETUP_AND_OPTIONS(options_expr) \
-    int main() { return ::bbt::coroutine::RuntimeMain::RunWithSetupAndOptions( \
+    int main() { return ::bbt::co::RuntimeMain::RunWithSetupAndOptions( \
         &setup_runtime, &bbtco_main, nullptr, [] { return (options_expr); }).exit_code; }
 #define BBTCO_MAIN_WITH_SETUP_HOOK_AND_OPTIONS(options_expr) \
-    int main() { return ::bbt::coroutine::RuntimeMain::RunWithSetupAndOptions( \
+    int main() { return ::bbt::co::RuntimeMain::RunWithSetupAndOptions( \
         &setup_runtime, &bbtco_main, &bbtco_main_thread_hook, \
         [] { return (options_expr); }).exit_code; }
-// 提交后 host hook：定义 int bbtco_main_host_hook(bbt::coroutine::HostHookContext&)。
+// 提交后 host hook：定义 int bbtco_main_host_hook(bbt::co::HostHookContext&)。
 #define BBTCO_MAIN_WITH_SETUP_AND_HOST_HOOK() \
-    int main() { return ::bbt::coroutine::RuntimeMain::RunWithSetupAndHostHook( \
+    int main() { return ::bbt::co::RuntimeMain::RunWithSetupAndHostHook( \
         &setup_runtime, &bbtco_main, &bbtco_main_host_hook).exit_code; }
 #define BBTCO_MAIN_WITH_SETUP_HOST_HOOK_AND_OPTIONS(options_expr) \
-    int main() { return ::bbt::coroutine::RuntimeMain::RunWithSetupHostHookAndOptions( \
+    int main() { return ::bbt::co::RuntimeMain::RunWithSetupHostHookAndOptions( \
         &setup_runtime, &bbtco_main, &bbtco_main_host_hook, \
         [] { return (options_expr); }).exit_code; }
 ```
@@ -395,8 +395,8 @@ public:
 非默认消费示例（仅构造值，无启动副作用）：
 
 ```cpp
-bbt::coroutine::RuntimeOptions MainOptions() {
-    using namespace bbt::coroutine;
+bbt::co::RuntimeOptions MainOptions() {
+    using namespace bbt::co;
     RuntimeOptions o;
     o.initial_workers = 1;
     o.default_stack = StackRequest{128 * 1024, true};
@@ -425,7 +425,7 @@ BBTCO_MAIN_WITH_OPTIONS(MainOptions())
 
 ### 12.3 `ICoObject`、`CoObject` 与统计契约
 
-保留现有 `bbt::coroutine::ICoObject` 及其精确签名：
+保留现有 `bbt::co::ICoObject` 及其精确签名：
 
 ```cpp
 virtual ~ICoObject() = default;

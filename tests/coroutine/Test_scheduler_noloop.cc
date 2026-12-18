@@ -29,7 +29,7 @@
 #include <bbt/coroutine/detail/GlobalConfig.hpp>
 #include <bbt/coroutine/detail/Scheduler.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 namespace {
 
@@ -52,7 +52,7 @@ void StartNoLoopOnce()
         auto* cfg = g_bbt_coroutine_config.get();
         cfg->m_cfg_static_thread_num = 1;
         cfg->m_cfg_stack_protect = false;
-        bbt::coroutine::detail::Scheduler::GetInstance()->Start(SCHE_START_OPT_SCHE_NO_LOOP);
+        bbt::co::detail::Scheduler::GetInstance()->Start(SCHE_START_OPT_SCHE_NO_LOOP);
     });
 }
 

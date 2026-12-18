@@ -88,9 +88,9 @@ int main() {
     def test_named_and_direct_submission(self):
         src = '''#include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/detail/Coroutine.hpp>
-using bbt::coroutine::detail::Scheduler;
-using bbt::coroutine::detail::Coroutine;
-using bbt::coroutine::detail::CoroutineCallback;
+using bbt::co::detail::Scheduler;
+using bbt::co::detail::Coroutine;
+using bbt::co::detail::CoroutineCallback;
 void named() { char named_obj[600]; }
 void static_helper() { char helper_obj[600]; }
 struct X {
@@ -102,8 +102,8 @@ struct Ignore {
   void operator()() const {}
 };
 void unused() { char unused_obj[600]; }
-void startup(Scheduler& s, bbt::coroutine::pool::CoPool& pool,
-             bbt::coroutine::HostHookContext& host) {
+void startup(Scheduler& s, bbt::co::pool::CoPool& pool,
+             bbt::co::HostHookContext& host) {
   char submitter[600];
   s.RegistCoroutineTask([] { char reg[600]; });
   s.RegistCoroutineTask(16384, &named);
@@ -146,8 +146,8 @@ BBTCO_MAIN()
 
     def test_targeted_submission_cuts_real_ast_edges_but_not_argument_evaluation(self):
         src = '''#include <bbt/coroutine/coroutine.hpp>
-using bbt::coroutine::detail::Scheduler;
-namespace bbt::coroutine::detail {
+using bbt::co::detail::Scheduler;
+namespace bbt::co::detail {
 // Give the real declaration an observable callee path in this AST-only
 // fixture. The nested submit must not propagate across that call edge.
 void registration_helper() { char registration_local[600]; }

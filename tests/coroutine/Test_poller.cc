@@ -16,7 +16,7 @@
 #include <bbt/coroutine/detail/CoPoller.hpp>
 #include <bbt/coroutine/detail/CoPollEvent.hpp>
 
-using namespace bbt::coroutine::detail;
+using namespace bbt::co::detail;
 
 BOOST_AUTO_TEST_SUITE(CoPollerTest)
 

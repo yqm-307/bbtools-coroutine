@@ -15,7 +15,7 @@
 #include <sanitizer/tsan_interface.h>
 #endif
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 #ifdef BBT_COROUTINE_STACK_TESTING
 namespace {
@@ -340,4 +340,4 @@ StackBudgetSample Context::GetStackBudgetSample() const noexcept
 }
 #endif
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

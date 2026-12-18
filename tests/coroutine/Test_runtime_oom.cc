@@ -54,7 +54,7 @@ void operator delete[](void* p, std::size_t) noexcept
 {
     std::free(p);
 }
-namespace d = bbt::coroutine::detail;
+namespace d = bbt::co::detail;
 #define CHECK(x)                                                                                                       \
     do {                                                                                                               \
         if (!(x)) {                                                                                                    \

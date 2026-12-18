@@ -26,8 +26,8 @@
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 
-using namespace bbt::coroutine;
-using namespace bbt::coroutine::detail;
+using namespace bbt::co;
+using namespace bbt::co::detail;
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 

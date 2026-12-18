@@ -9,7 +9,7 @@
 #include <mutex>
 #include <bbt/coroutine/sync/WaitTypes.hpp>
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 /**
  * @brief 初始未通知，首次通知后保持就绪，等待不会消耗信号；不拥有业务操作或资源。
@@ -17,6 +17,13 @@ namespace bbt::coroutine::sync {
  */
 class CoSignal {
 public:
+    using SPtr = std::shared_ptr<CoSignal>;
+
+    /**
+     * @brief 创建一次性广播信号。
+     */
+    static SPtr Create();
+
 #ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
     CoSignal() noexcept
         : m_diag_flag(0)
@@ -50,4 +57,4 @@ private:
     std::shared_ptr<Registration> m_first;
 };
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync

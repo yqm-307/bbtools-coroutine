@@ -4,7 +4,7 @@
 #include <memory>
 #include <bbt/coroutine/detail/Define.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 /**
  * @brief Processer driver 通用 adapter（契约见 docs/architecture/core-runtime-contract.md）。
@@ -146,4 +146,4 @@ public:
     virtual void Wake() noexcept = 0;
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

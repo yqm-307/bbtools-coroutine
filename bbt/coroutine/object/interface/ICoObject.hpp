@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <string>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 using CoObjectId = std::uint64_t;
 
@@ -52,4 +52,4 @@ public:
     virtual CoObjectInfo GetObjectInfo() const = 0;
 };
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

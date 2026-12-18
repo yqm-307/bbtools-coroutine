@@ -24,7 +24,7 @@
 #define bbt_co_native_only
 #endif
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 /**
  * @brief 无副作用查询当前是否在受管协程中；不创建 Processer、不启动运行时。
@@ -46,12 +46,12 @@ public:
     /**
      * @brief 同自由函数 `IsInCoroutineContext()`。
      */
-    static bool IsInCoroutineContext() { return bbt::coroutine::IsInCoroutineContext(); }
+    static bool IsInCoroutineContext() { return bbt::co::IsInCoroutineContext(); }
 
     /**
      * @brief 同自由函数 `RequireCoroutineContext()`。
      */
-    static void RequireCoroutineContext() { bbt::coroutine::RequireCoroutineContext(); }
+    static void RequireCoroutineContext() { bbt::co::RequireCoroutineContext(); }
 };
 
 /**
@@ -166,4 +166,4 @@ template <class T> inline constexpr bool HasCoDomainRestriction_v = HasCoDomainR
 
 template <class... Ts> inline constexpr bool IsCrossDomainSafe_v = (!HasCoDomainRestriction_v<Ts> && ...);
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

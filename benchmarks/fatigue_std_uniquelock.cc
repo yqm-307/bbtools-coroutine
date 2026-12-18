@@ -3,7 +3,7 @@
 int main()
 {
     const int nco = 1000;
-    auto lock = bbt::co::sync::StdLockWapper(bbtco_make_comutex());
+    auto lock = bbt::co::sync::StdLockWapper(bbt::co::sync::CoMutex::Create());
     int a = 0, b = 0;
 
     g_scheduler->Start();

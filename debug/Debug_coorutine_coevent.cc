@@ -1,6 +1,6 @@
 #include <bbt/coroutine/coroutine.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 /**
  * 协程挂起功能是否有问题

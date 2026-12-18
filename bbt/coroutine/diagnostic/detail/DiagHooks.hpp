@@ -10,7 +10,7 @@
 #include <atomic>
 #endif
 
-namespace bbt::coroutine::diagnostics {
+namespace bbt::co::diagnostics {
 
 namespace detail {
 

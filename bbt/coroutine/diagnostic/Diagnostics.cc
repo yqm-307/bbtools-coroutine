@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace bbt::coroutine::diagnostics {
+namespace bbt::co::diagnostics {
 
 std::atomic<std::uint64_t> detail::g_diag_active_generation{0};
 

@@ -26,7 +26,7 @@
 
 #include <bbt/coroutine/coroutine.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 namespace {
 
@@ -149,7 +149,7 @@ static_assert(!IsCrossDomainSafe_v<NestedRestricted>);
 struct StackOnly : CoRuntimeOnly {
     bool& destroyed_in_coroutine;
 
-    ~StackOnly() { destroyed_in_coroutine = bbt::coroutine::IsInCoroutineContext(); }
+    ~StackOnly() { destroyed_in_coroutine = bbt::co::IsInCoroutineContext(); }
 };
 
 struct ThrowingObject : CoObject {

@@ -2,11 +2,11 @@
 
 #include <bbt/coroutine/coroutine.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 int bbtco_main()
 {
-    auto done = Chan<int, 1>();
+    auto done = sync::Chan<int, 1>::Create();
     bbtco_desc("worker") [done]() {
         bbtco_defer
         {

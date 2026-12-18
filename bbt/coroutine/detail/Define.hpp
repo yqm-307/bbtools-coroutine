@@ -23,9 +23,9 @@
 /**
  * #define BBT_COROUTINE_PROFILE
  */
-#define g_scheduler (bbt::coroutine::detail::Scheduler::GetInstance())
+#define g_scheduler (bbt::co::detail::Scheduler::GetInstance())
 
-#define g_bbt_tls_helper (bbt::coroutine::detail::LocalThread::GetTLSInst())
+#define g_bbt_tls_helper (bbt::co::detail::LocalThread::GetTLSInst())
 
 #define g_bbt_tls_processer (g_bbt_tls_helper->GetProcesser())
 
@@ -34,17 +34,17 @@
  */
 #define g_bbt_tls_coroutine_co (g_bbt_tls_processer ? g_bbt_tls_processer->GetCurrentCoroutine() : nullptr)
 
-#define g_bbt_poller (bbt::coroutine::detail::CoPoller::GetInstance())
+#define g_bbt_poller (bbt::co::detail::CoPoller::GetInstance())
 
-#define g_bbt_coroutine_config (bbt::coroutine::detail::GlobalConfig::GetInstance())
+#define g_bbt_coroutine_config (bbt::co::detail::GlobalConfig::GetInstance())
 
-#define g_bbt_profiler (bbt::coroutine::detail::Profiler::GetInstance())
+#define g_bbt_profiler (bbt::co::detail::Profiler::GetInstance())
 
-#define g_bbt_stackpoll (bbt::coroutine::detail::StackPool::GetInstance())
+#define g_bbt_stackpoll (bbt::co::detail::StackPool::GetInstance())
 
-#define g_bbt_dbgmgr (bbt::coroutine::detail::DebugMgr::GetInstance())
+#define g_bbt_dbgmgr (bbt::co::detail::DebugMgr::GetInstance())
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 /**
  * 启动模式：THREAD 起后台调度线程后立即返回；LOOP 在当前线程阻塞调度；NO_LOOP 由用户
@@ -611,4 +611,4 @@ typedef std::function<void(std::shared_ptr<CoPollEvent>, int events, int)>
 
 } // namespace detail
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

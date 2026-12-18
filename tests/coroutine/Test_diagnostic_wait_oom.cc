@@ -57,7 +57,7 @@ void EnsureRuntime()
         g_bbt_coroutine_config->m_cfg_static_thread_num = 1;
         g_bbt_coroutine_config->m_cfg_stack_size = 65536;
         g_bbt_coroutine_config->m_cfg_stack_protect = false;
-        bbt::coroutine::detail::Scheduler::GetInstance()->Start();
+        bbt::co::detail::Scheduler::GetInstance()->Start();
     });
 }
 
@@ -253,8 +253,8 @@ struct LargeCallback {
 
 } // namespace
 
-using namespace bbt::coroutine;
-using namespace bbt::coroutine::detail;
+using namespace bbt::co;
+using namespace bbt::co::detail;
 
 BOOST_AUTO_TEST_SUITE(DiagnosticWaitOomTest)
 
@@ -390,7 +390,7 @@ BOOST_AUTO_TEST_CASE(t_pre_yield_log_alloc_rollback)
  */
 BOOST_AUTO_TEST_CASE(t_postyield_regist_map_oom_recovers)
 {
-    auto mutex = bbtco_make_comutex();
+    auto mutex = sync::CoMutex::Create();
     bbt::core::thread::CountDownLatch done{3};
     std::atomic_bool holding{false}, can_unlock{false}, victim_done{false};
     std::atomic<int> first_ret{-99}, second_ret{-99}, measure_ret{-99};
@@ -629,7 +629,7 @@ BOOST_AUTO_TEST_CASE(t_regist_pending_branch_oom_returns_fail)
 {
 #ifdef BBT_COROUTINE_STRINGENT_DEBUG
     EnsureRuntime();
-    auto mutex = bbtco_make_comutex();
+    auto mutex = sync::CoMutex::Create();
     bbt::core::thread::CountDownLatch done{3};
     std::atomic_bool holding{false}, can_unlock{false}, victim_done{false};
     std::atomic<int> lock_ret{-99}, second_ret{-99}, successor_got{0};

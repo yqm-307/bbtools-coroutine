@@ -16,7 +16,7 @@
 #include <valgrind/valgrind.h>
 #endif
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 namespace {
 
 /**
@@ -312,4 +312,4 @@ void Stack::_DeregisterValgrindStack()
 
 #endif
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

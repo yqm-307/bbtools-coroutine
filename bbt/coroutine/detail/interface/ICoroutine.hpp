@@ -6,7 +6,7 @@
  * @file ICoroutine.hpp
  * @brief 协程对象对外的稳定 C++ 表面：恢复、让出与身份/状态查询。
  */
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 /**
  * @brief 协程对象上允许外部调用的最小集合；Create 是 Coroutine 的静态入口，RequestCancel / GetException 见 Coroutine.hpp。
@@ -40,4 +40,4 @@ public:
     virtual CoroutineStatus GetStatus() const noexcept = 0;
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

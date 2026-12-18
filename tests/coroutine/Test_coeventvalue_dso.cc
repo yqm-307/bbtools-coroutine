@@ -15,15 +15,15 @@
 
 #include "coeventvalue_dso_types.hpp"
 
-extern "C" bbt::coroutine::CoEventValue dso_a_store(std::int64_t seq, std::uint32_t code);
+extern "C" bbt::co::CoEventValue dso_a_store(std::int64_t seq, std::uint32_t code);
 extern "C" std::uint32_t dso_a_payload_type_id();
-extern "C" bbt::coroutine::CoEventValue dso_a_store_opaque(const void* p);
+extern "C" bbt::co::CoEventValue dso_a_store_opaque(const void* p);
 extern "C" std::uint32_t dso_a_opaque_type_id();
-extern "C" bool dso_b_read(const bbt::coroutine::CoEventValue& value, std::int64_t* seq, std::uint32_t* code);
-extern "C" bool dso_b_read_wrong_type(const bbt::coroutine::CoEventValue& value);
+extern "C" bool dso_b_read(const bbt::co::CoEventValue& value, std::int64_t* seq, std::uint32_t* code);
+extern "C" bool dso_b_read_wrong_type(const bbt::co::CoEventValue& value);
 extern "C" std::uint32_t dso_b_payload_type_id();
-extern "C" bool dso_b_read_as_pointer_slot(const bbt::coroutine::CoEventValue& value);
-extern "C" bool dso_b_read_opaque(const bbt::coroutine::CoEventValue& value);
+extern "C" bool dso_b_read_as_pointer_slot(const bbt::co::CoEventValue& value);
+extern "C" bool dso_b_read_opaque(const bbt::co::CoEventValue& value);
 extern "C" std::uint32_t dso_b_opaque_type_id();
 
 BOOST_AUTO_TEST_SUITE(CoEventValueDsoTest)
@@ -31,7 +31,7 @@ BOOST_AUTO_TEST_SUITE(CoEventValueDsoTest)
 BOOST_AUTO_TEST_CASE(t_type_id_identical_across_dso)
 {
     BOOST_CHECK_EQUAL(dso_a_payload_type_id(), dso_b_payload_type_id());
-    BOOST_CHECK_EQUAL(dso_a_payload_type_id(), bbt::coroutine::CoEventValueTraits<CoroutineWakePayload>::id);
+    BOOST_CHECK_EQUAL(dso_a_payload_type_id(), bbt::co::CoEventValueTraits<CoroutineWakePayload>::id);
 }
 
 BOOST_AUTO_TEST_CASE(t_store_in_a_read_in_b)
@@ -65,7 +65,7 @@ BOOST_AUTO_TEST_CASE(t_store_in_a_read_in_b)
 BOOST_AUTO_TEST_CASE(t_void_family_identity_across_dso)
 {
     BOOST_CHECK_EQUAL(dso_a_opaque_type_id(), dso_b_opaque_type_id());
-    BOOST_CHECK(dso_a_opaque_type_id() != bbt::coroutine::CoEventValueTraits<void* const*>::id);
+    BOOST_CHECK(dso_a_opaque_type_id() != bbt::co::CoEventValueTraits<void* const*>::id);
 
     int dummy = 0;
     const auto opaque = dso_a_store_opaque(&dummy);

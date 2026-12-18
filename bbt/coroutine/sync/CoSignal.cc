@@ -7,7 +7,7 @@
 #include <bbt/coroutine/diagnostic/detail/SyncWaitDiagnostics.hpp>
 #include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 using detail::BaseStatsCounter;
 using detail::RecordBaseStat;
@@ -17,6 +17,11 @@ struct CoSignal::Registration final : detail::CoPollEvent {
     std::shared_ptr<Registration>* prev{nullptr};
     std::shared_ptr<Registration> next;
 };
+
+CoSignal::SPtr CoSignal::Create()
+{
+    return std::make_shared<CoSignal>();
+}
 
 void CoSignal::Notify() noexcept
 {
@@ -162,4 +167,4 @@ void CoSignal::_Unsubscribe(Registration& entry) noexcept
     entry.prev = nullptr;
 }
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync

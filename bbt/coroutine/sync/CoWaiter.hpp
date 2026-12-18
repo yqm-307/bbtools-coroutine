@@ -8,11 +8,11 @@
 #include <bbt/coroutine/sync/WaitTypes.hpp>
 #include <bbt/coroutine/sync/CoEventValue.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 class Coroutine;
 }
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 /**
  * @brief 单个等待位上的协程等待/唤醒原语：同时只容纳一个等待者，Notify 是尝试唤醒而非计数信号。
@@ -206,4 +206,4 @@ private:
 #endif
 };
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync

@@ -2,7 +2,7 @@
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/detail/Coroutine.hpp>
 
-using namespace bbt::coroutine::detail;
+using namespace bbt::co::detail;
 
 int main()
 {

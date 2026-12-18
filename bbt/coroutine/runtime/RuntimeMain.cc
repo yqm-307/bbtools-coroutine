@@ -13,7 +13,7 @@
 #include <bbt/coroutine/detail/Stack.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 namespace {
 
 using Terminal = RuntimeMain::Terminal;
@@ -312,4 +312,4 @@ RuntimeMain::Completion RuntimeMain::RunWithFactory(
     }
 }
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

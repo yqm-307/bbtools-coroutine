@@ -6,7 +6,7 @@
 #include <bbt/coroutine/detail/Coroutine.hpp>
 #include <bbt/coroutine/detail/interface/ICoroutine.hpp>
 
-using namespace bbt::coroutine::detail;
+using namespace bbt::co::detail;
 
 /**
  * 显式栈大小现在是真值（原先被忽略、实际借全局默认 12 KiB）。恢复/Yield 用例

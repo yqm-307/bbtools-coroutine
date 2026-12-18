@@ -1,7 +1,7 @@
 #include <bbt/coroutine/detail/LocalThread.hpp>
 #include <bbt/coroutine/detail/Processer.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 namespace {
 
@@ -60,4 +60,4 @@ bool LocalThread::EnableUseCo()
     return m_coroutineSchedulingEnabled;
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

@@ -76,8 +76,8 @@ void WaitFor(const std::atomic<int>& value, int expected)
 
 RoundResult RunRound(int waiters)
 {
-    using bbt::coroutine::WaitStatus;
-    using bbt::coroutine::sync::CoSignal;
+    using bbt::co::WaitStatus;
+    using bbt::co::sync::CoSignal;
 
     auto signal = std::make_shared<CoSignal>();
     std::atomic<int> entered{0};
@@ -136,7 +136,7 @@ int main(int argc, char** argv)
 {
     const Options options = ParseOptions(argc, argv);
     g_bbt_coroutine_config->m_cfg_static_thread_num = options.workers;
-    bbt::coroutine::detail::Scheduler::GetInstance()->Start();
+    bbt::co::detail::Scheduler::GetInstance()->Start();
 
     for (int i = 0; i < options.warmup; ++i)
         RunRound(options.waiters);

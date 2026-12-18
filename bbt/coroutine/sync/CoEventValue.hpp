@@ -8,7 +8,7 @@
 #include <cstring>
 #include <type_traits>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 /**
  * @brief 唤醒载荷的类型标识：显式登记常量，不依赖 RTTI 或模板静态地址。
@@ -209,13 +209,13 @@ inline constexpr CoEventValueTypeId kCoEventValueUInt64 = CoEventValueTraits<std
 
 /**
  * @brief 登记自定义 POD 载荷类型：ID 须在自定义区间，各 DSO 用同一常量。
- *        特化须写在全局 / bbt::coroutine 命名空间，否则报 "does not enclose"；类型名用全限定 ::bbt::coroutine::...
+ *        特化须写在全局 / bbt::co 命名空间，否则报 "does not enclose"；类型名用全限定 ::bbt::co::...
  */
 #define BBT_COEVENT_VALUE_REGISTER_TYPE(TYPE, ID)                                                                      \
-    template <> struct bbt::coroutine::CoEventValueTraits<TYPE> {                                                      \
-        static constexpr ::bbt::coroutine::CoEventValueTypeId id = (ID);                                               \
+    template <> struct bbt::co::CoEventValueTraits<TYPE> {                                                             \
+        static constexpr ::bbt::co::CoEventValueTypeId id = (ID);                                                      \
         static_assert(                                                                                                 \
-            id >= ::bbt::coroutine::kCoEventValueCustomBegin && id < ::bbt::coroutine::kCoEventValuePointerBegin,      \
+            id >= ::bbt::co::kCoEventValueCustomBegin && id < ::bbt::co::kCoEventValuePointerBegin,                    \
             "CoEventValue: custom type ID must fall inside the custom registration range");                            \
     }
 
@@ -269,6 +269,6 @@ private:
     CoEventValueTypeId m_type{kCoEventValueNone};
 };
 
-} // namespace bbt::coroutine
+} // namespace bbt::co
 
 #include <bbt/coroutine/sync/__TCoEventValue.hpp>

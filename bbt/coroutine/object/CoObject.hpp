@@ -11,7 +11,7 @@
 #include <bbt/coroutine/object/ManagerBase.hpp>
 #include <bbt/coroutine/object/interface/ICoObject.hpp>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 /**
  * @brief 仅分配对象身份（id/kind/name），不向任何 Manager 登记。
@@ -78,4 +78,4 @@ auto MakeCoObject(std::string kind, std::string name, Creator&& creator) -> decl
     return GetCoObjectManager()->Create(std::move(kind), std::move(name), std::forward<Creator>(creator));
 }
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

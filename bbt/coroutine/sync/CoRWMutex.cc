@@ -7,7 +7,7 @@
 #include <bbt/coroutine/diagnostic/detail/SyncWaitDiagnostics.hpp>
 #include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 namespace {
 using Counter = detail::BaseStatsCounter;

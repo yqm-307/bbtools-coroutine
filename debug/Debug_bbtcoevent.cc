@@ -2,8 +2,8 @@
 
 void debug_1()
 {
-    auto copool = bbtco_make_copool(10);
-    auto cocond = bbtco_make_cocond();
+    auto copool = bbt::co::pool::CoPool::Create(10);
+    auto cocond = bbt::co::sync::CoCond::Create();
     auto chan = bbt::co::sync::Chan<int, 10>();
 
     auto succ = bbtco_ev_t_with_copool(10, copool) [&](auto, auto) {
@@ -31,7 +31,7 @@ void debug_2()
     bbtco []() {
         while (true) {
             printf("======== turn once =========\n");
-            auto cond = bbtco_make_cocond();
+            auto cond = bbt::co::sync::CoCond::Create();
             auto chan = bbt::co::sync::Chan<int, 10>();
             std::atomic_int count{0};
 

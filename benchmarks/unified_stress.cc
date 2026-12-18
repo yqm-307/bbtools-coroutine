@@ -47,7 +47,7 @@ static int g_sleep_us = 0;
         bbtco_sleep(1);                                                                                                \
     } while (0)
 
-using namespace bbt::coroutine::sync;
+using namespace bbt::co::sync;
 
 static volatile sig_atomic_t g_running = 1;
 
@@ -77,7 +77,7 @@ static std::atomic_int g_ds_pressure_ticks{0};
 static const int g_ds_npressure = 128;
 static Chan<uint64_t, 1000> g_ch_buf;
 static Chan<uint64_t, 0> g_ch_nb;
-static std::shared_ptr<bbt::coroutine::pool::CoPool> g_ps_pool;
+static std::shared_ptr<bbt::co::pool::CoPool> g_ps_pool;
 
 void on_signal(int)
 {
@@ -96,7 +96,7 @@ static void stop_all()
 
 static void stress_comutex()
 {
-    g_cs_m = bbtco_make_comutex();
+    g_cs_m = CoMutex::Create();
     g_cs_a = g_cs_b = 0;
     for (int i = 0; i < 40; ++i)
         bbtco_ref
@@ -139,7 +139,7 @@ static void stress_comutex()
 
 static void stress_corwmutex()
 {
-    g_rs_rw = bbtco_make_corwmutex();
+    g_rs_rw = CoRWMutex::Create();
     g_rs_val = 0;
     for (int i = 0; i < 30; ++i)
         bbtco_ref
@@ -187,7 +187,7 @@ static void stress_corwmutex()
 
 static void stress_cocond()
 {
-    g_ds_cond = bbtco_make_cocond();
+    g_ds_cond = CoCond::Create();
     g_ds_alive.reset(new std::atomic_int[g_ds_nco]());
     g_ds_frame = 0;
     for (int i = 0; i < g_ds_nco; ++i)
@@ -340,7 +340,7 @@ static void stress_chan_close()
 
 static void stress_copool()
 {
-    g_ps_pool = bbtco_make_copool(20);
+    g_ps_pool = bbt::co::pool::CoPool::Create(20);
     bbtco_ref
     {
         while (g_running) {

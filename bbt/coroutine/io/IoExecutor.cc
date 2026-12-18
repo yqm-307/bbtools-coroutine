@@ -5,7 +5,7 @@
 #include <bbt/coroutine/io/IoExecutor.hpp>
 #include <bbt/coroutine/detail/CoPoller.hpp>
 
-namespace bbt::coroutine::io {
+namespace bbt::co::io {
 
 boost::asio::any_io_executor GetExecutor()
 {
@@ -16,4 +16,4 @@ boost::asio::any_io_executor GetExecutor()
     return detail::CoPoller::GetInstance()->GetExecutor();
 }
 
-} // namespace bbt::coroutine::io
+} // namespace bbt::co::io

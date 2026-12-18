@@ -14,7 +14,7 @@ int main()
     std::array<std::atomic_int, nco> alive_arr{0};
     std::atomic_int current_frame{0};
 
-    auto cond = bbtco_make_cocond();
+    auto cond = bbt::co::sync::CoCond::Create();
 
     for (int i = 0; i < nco; ++i) {
         bbtco [&, i]() {

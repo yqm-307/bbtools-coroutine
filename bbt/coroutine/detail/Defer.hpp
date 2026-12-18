@@ -5,7 +5,7 @@
 #include <boost/noncopyable.hpp>
 #include <bbt/coroutine/detail/Define.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 /**
  * @brief 作用域退出时执行一次回调的 RAII 对象（bbtco_defer 的实现）；不可复制。
@@ -23,4 +23,4 @@ private:
     DeferCallback m_defer_handler{nullptr};
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

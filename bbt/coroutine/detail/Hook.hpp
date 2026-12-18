@@ -124,7 +124,7 @@ static auto g_bbt_sys_hook_getnameinfo_func = (g_bbt_sys_hook_getnameinfo_fn_t)d
 static auto g_bbt_sys_hook_gethostbyname_func = (g_bbt_sys_hook_gethostbyname_fn_t)dlsym(RTLD_NEXT, "gethostbyname");
 static auto g_bbt_sys_hook_gethostbyaddr_func = (g_bbt_sys_hook_gethostbyaddr_fn_t)dlsym(RTLD_NEXT, "gethostbyaddr");
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 namespace detail {
 extern int Hook_Socket(int domain, int type, int protocol);
@@ -169,7 +169,7 @@ extern struct hostent* Hook_GetHostByName(const char* name);
 extern struct hostent* Hook_GetHostByAddr(const void* addr, socklen_t len, int type);
 } // namespace detail
 
-} // namespace bbt::coroutine
+} // namespace bbt::co
 
 /**
  * c api 接口导出声明

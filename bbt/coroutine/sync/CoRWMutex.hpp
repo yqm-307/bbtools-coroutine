@@ -9,12 +9,12 @@
 #include <bbt/coroutine/sync/CoCond.hpp>
 
 #ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
-namespace bbt::coroutine::diagnostics::detail {
+namespace bbt::co::diagnostics::detail {
 class ScopedLockWait;
 }
 #endif
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 /**
  * @brief 协程读写锁（写者优先）：有写者排队时新读者拿不到读锁；最后一个读者释放才通知写者。

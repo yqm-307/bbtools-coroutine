@@ -5,7 +5,7 @@
 #pragma once
 #include <bbt/coroutine/detail/Coroutine.hpp>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 /**
  * @brief 等 fd 事件的等待帮手：挂起动作在构造函数里，所以 `bbtco_wait_for(fd, event, ms);` 是一条语句，
@@ -24,4 +24,4 @@ public:
     virtual ~_WaitForHelper() = default;
 };
 
-}; // namespace bbt::coroutine
+}; // namespace bbt::co

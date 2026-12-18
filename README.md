@@ -87,11 +87,11 @@ sequenceDiagram
 #include <cstdio>
 #include <bbt/coroutine/coroutine.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 int bbtco_main()
 {
-    auto result = Chan<int, 1>();
+    auto result = sync::Chan<int, 1>::Create();
     bbtco [result]() { (void)result->Write(42); };
 
     int value = 0;

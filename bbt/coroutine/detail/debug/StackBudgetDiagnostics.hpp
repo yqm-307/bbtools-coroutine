@@ -10,7 +10,7 @@
  */
 #ifdef BBT_COROUTINE_STACK_DIAGNOSTICS
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 /**
  * @brief 快照覆盖度。当前唯一值 PARTIAL：观测面不完整（未插桩路径、
@@ -83,7 +83,7 @@ StackBudgetState* ExchangeActiveStackBudgetState(StackBudgetState* next) noexcep
  */
 StackBudgetState* GetActiveStackBudgetState() noexcept;
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail
 
 /**
  * BBT_COROUTINE_STACK_DIAGNOSTICS

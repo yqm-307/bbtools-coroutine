@@ -17,8 +17,8 @@
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>
 
-using namespace bbt::coroutine;
-using namespace bbt::coroutine::detail;
+using namespace bbt::co;
+using namespace bbt::co::detail;
 
 namespace {
 constexpr size_t kSmall = 12 * 1024;

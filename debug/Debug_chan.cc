@@ -5,7 +5,7 @@
  * #include <bbt/coroutine/sync/CoCond.hpp>
  */
 #include <bbt/coroutine/sync/Chan.hpp>
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 void FixSizeChan()
 {
@@ -80,7 +80,7 @@ void DebugWriteBlock()
     std::set<int> results;
 
     bbtco [&]() {
-        auto chan = Chan<int, 1>();
+        auto chan = sync::Chan<int, 1>::Create();
 
         for (int i = 0; i < nwrite; ++i) {
             bbtco [&chan, &n_read_succ_num, i]() {

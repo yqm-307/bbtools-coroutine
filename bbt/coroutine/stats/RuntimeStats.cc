@@ -12,7 +12,7 @@
 #include <bbt/coroutine/detail/StackPool.hpp>
 #include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 namespace {
 constexpr std::size_t kCounterCount = static_cast<std::size_t>(BaseStatsCounter::Count);
 constexpr std::size_t kMaxShards = 128;
@@ -145,9 +145,9 @@ namespace {
 [[maybe_unused]] const auto g_stats_initial_time = SampleBaseStatsTime();
 
 } // namespace
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail
 
-namespace bbt::coroutine {
+namespace bbt::co {
 namespace {
 using Counter = detail::BaseStatsCounter;
 using CounterArray = std::array<uint64_t, static_cast<std::size_t>(Counter::Count)>;
@@ -290,4 +290,4 @@ ChanSelectStats GetChanSelectStats() noexcept
     return stats;
 }
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

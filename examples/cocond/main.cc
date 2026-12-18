@@ -2,12 +2,12 @@
 
 #include <bbt/coroutine/coroutine.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 int bbtco_main()
 {
-    auto condition = bbtco_make_cocond();
-    auto result = Chan<int, 1>();
+    auto condition = sync::CoCond::Create();
+    auto result = sync::Chan<int, 1>::Create();
     bbtco [condition, result]() {
         (void)result->TryWrite(condition->NotifyOne());
     };

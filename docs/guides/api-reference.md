@@ -12,7 +12,7 @@
 
 int bbtco_main()
 {
-    auto result = bbt::coroutine::Chan<int, 1>();
+    auto result = bbt::co::sync::Chan<int, 1>::Create();
     bbtco [result] { (void)result->Write(42); };
     int value = 0;
     if (result->Read(value) != 0)
@@ -98,16 +98,16 @@ sequenceDiagram
 
 ### 应用入口和配置
 
-每个应用定义 `int bbtco_main()`。`BBTCO_MAIN_WITH_OPTIONS(expr)` 在启动前取一次 `bbt::coroutine::RuntimeOptions` 值：`initial_workers`、`default_stack`（`StackRequest{usable_bytes, protect}`）和 `stacks` 可选；不用的字段保持默认。完整配置在 `void setup_runtime()` 中设置，返回后冻结，不是运行期调参入口。
+每个应用定义 `int bbtco_main()`。`BBTCO_MAIN_WITH_OPTIONS(expr)` 在启动前取一次 `bbt::co::RuntimeOptions` 值：`initial_workers`、`default_stack`（`StackRequest{usable_bytes, protect}`）和 `stacks` 可选；不用的字段保持默认。完整配置在 `void setup_runtime()` 中设置，返回后冻结，不是运行期调参入口。
 
-`BBTCO_MAIN_WITH_SETUP_AND_HOST_HOOK()` 需要 `void setup_runtime()` 和 `int bbtco_main_host_hook(bbt::coroutine::HostHookContext&)`。host hook 在原生主线程运行，可阻塞但不可使用协程等待原语；不能假定主任务已经就绪。需要主任务完成通知时用 `OnMainTaskDone(callback)`；回调可能在主协程上执行，也可能由登记线程立即执行。回调必须不受执行域限制，不能捕获 `CoRuntimeOnly` 对象、抛异常、阻塞或借用可能失效的栈变量。
+`BBTCO_MAIN_WITH_SETUP_AND_HOST_HOOK()` 需要 `void setup_runtime()` 和 `int bbtco_main_host_hook(bbt::co::HostHookContext&)`。host hook 在原生主线程运行，可阻塞但不可使用协程等待原语；不能假定主任务已经就绪。需要主任务完成通知时用 `OnMainTaskDone(callback)`；回调可能在主协程上执行，也可能由登记线程立即执行。回调必须不受执行域限制，不能捕获 `CoRuntimeOnly` 对象、抛异常、阻塞或借用可能失效的栈变量。
 
 以下 `Scheduler` 接口供接入自有运行循环或测试；常规应用不需要手动调用 `Start()` 或 `LoopOnce()`。
 
 ### `g_scheduler`
 
 - 头文件：`bbt/coroutine/detail/Define.hpp`、`bbt/coroutine/detail/Scheduler.hpp`
-- 签名：`#define g_scheduler (bbt::coroutine::detail::Scheduler::GetInstance())`
+- 签名：`#define g_scheduler (bbt::co::detail::Scheduler::GetInstance())`
 - 说明：全局单例。`GetInstance()` 返回 `std::unique_ptr<Scheduler>&`。
 
 ### `Scheduler::Start`
@@ -137,7 +137,7 @@ sequenceDiagram
 
 ### Processer 扩缩容控制与查询
 
-头文件：`bbt/coroutine/detail/Scheduler.hpp`；结果及状态类型位于 `Define.hpp`，命名空间均为 `bbt::coroutine::detail`。
+头文件：`bbt/coroutine/detail/Scheduler.hpp`；结果及状态类型位于 `Define.hpp`，命名空间均为 `bbt::co::detail`。
 
 | 签名 | 行为 |
 |---|---|
@@ -179,7 +179,7 @@ sequenceDiagram
 
 ### Processer driver adapter（B1，契约 §11）
 
-头文件：`bbt/coroutine/detail/interface/IProcesserDriver.hpp`（`bbt::coroutine::detail`）。运行时内部支撑接口，不暴露第三方类型；语义细节以契约 §11 为准。
+头文件：`bbt/coroutine/detail/interface/IProcesserDriver.hpp`（`bbt::co::detail`）。运行时内部支撑接口，不暴露第三方类型；语义细节以契约 §11 为准。
 
 #### `IProcesserDriver`
 
@@ -325,7 +325,7 @@ bbt_co_fire std::move(other);                          // 提交独立协程，�
 - 无状态、无虚函数、可平凡复制的基类。继承它限制整个类型，包括构造、复制/移动、析构、静态工厂和不挂起的 getter。可以在协程栈上直接构造，无需统一工厂；原生宿主需要读取状态时，在协程内读取 getter，再传不含 Co-only 句柄的普通值快照。
 
 ```cpp
-struct Session : bbt::coroutine::CoRuntimeOnly {
+struct Session : bbt::co::CoRuntimeOnly {
     int Id() const { return 42; }  // 不挂起，但仍只在协程内调用。
 };
 
@@ -361,7 +361,7 @@ bbt_co_domain_only int GetSessionId()
 ### `sync::Chan<TItem, Max>`
 
 - `Max > 0`：有缓冲，容量 `Max`。`Max == 0`：真零缓冲，读写双方就绪才完成一次交接，无隐藏存储。
-- 构造：`sync::Chan<int, 8>{}` 或 `bbt::coroutine::Chan<int, 8>()`（返回 `SPtr`）。
+- 创建：`sync::Chan<int, 8>::Create()`（返回 `SPtr`；也可直接构造栈对象 `sync::Chan<int, 8>{}`）。
 - 不可拷贝。
 - 多生产者/多消费者：等待的写者、读者各按入队 FIFO 匹配。
 
@@ -415,7 +415,7 @@ int idx = sync::CoSelect()
 ### `sync::CoMutex`
 
 - 头文件：`bbt/coroutine/sync/CoMutex.hpp`
-- 创建：`bbtco_make_comutex()` → `SPtr`
+- 创建：`sync::CoMutex::Create()` → `SPtr`
 - 会等待的加锁必须在协程内。
 
 | 方法 | 返回 |
@@ -435,7 +435,7 @@ int idx = sync::CoSelect()
 ### `sync::CoRWMutex`
 
 - 头文件：`bbt/coroutine/sync/CoRWMutex.hpp`
-- 创建：`bbtco_make_corwmutex()`
+- 创建：`sync::CoRWMutex::Create()` → `SPtr`
 - 写优先：有等待写锁时新读者挂起。
 - `RLock` / `WLock` 成功返回 `0`，等待登记失败返回 `-1`；等待准备分配失败可抛出 `std::bad_alloc`，异常离开前释放内部锁。持读锁再取写锁不受支持。
 - `TryRLock` / `TryWLock`：`0` 成功，`-1` 未获得。带 `ms`：`0` 成功、`1` 超时、`-1` 错误。
@@ -447,7 +447,7 @@ int idx = sync::CoSelect()
 ## 7. CoCond
 
 - 头文件：`bbt/coroutine/sync/CoCond.hpp`
-- 创建：`bbtco_make_cocond()` → `SPtr`
+- 创建：`sync::CoCond::Create()` → `SPtr`
 - `Wait` / `WaitFor` 必须在协程内；它们不释放外部业务锁。`Notify*` 只通知当前等待者，不记住早到的通知。
 
 | 方法 | 返回 |
@@ -464,7 +464,7 @@ int idx = sync::CoSelect()
 ## 8. CoPool
 
 - 头文件：`bbt/coroutine/pool/CoPool.hpp`
-- 创建：`bbtco_make_copool(pool_max_co)`，协程数固定，全部 worker 用默认栈，队列无界。
+- 创建：`pool::CoPool::Create(pool_max_co)`，协程数固定，全部 worker 用默认栈，队列无界。
 
 | 方法 | 行为 |
 |------|------|
@@ -474,7 +474,7 @@ int idx = sync::CoSelect()
 | `uint64_t GetUnhandledExceptionCount() const noexcept` | 未被回调/future 接住的异常数 |
 | `void Release()` | 停止 `Submit`；等运行中协程退出；丢弃未执行任务；带 future 的以 `broken_promise` 兑现。可重复调用。在池自身 worker 内调用抛 `std::logic_error`（自等待） |
 
-尺寸路由池使用 `bbtco_make_copool(options)`，其中 `options` 为 `CoPoolOptions`。每个类给出不可变 `StackRequest`、固定 `worker_num`
+尺寸路由池使用 `pool::CoPool::Create(options)`，其中 `options` 为 `CoPoolOptions`。每个类给出不可变 `StackRequest`、固定 `worker_num`
 与 `queue_capacity`，只路由精确 `(U, protect)`：
 
 | 方法 | 行为 |
@@ -514,11 +514,11 @@ int idx = sync::CoSelect()
 
 包含 `<bbt/coroutine/sync/CoWaiter.hpp>`。`sync::CoWaiter::Create()` 创建一个等待位，不缓存提前到达的通知。若第三方提交操作可能同步完成，在受管协程中用 `WaitWithCallback(options, on_registered, &payload)`：登记成功后才在 `on_registered` 中投递；该回调不可挂起。外部完成回调使用 `Notify(CoEventValue::From(value))`，由恢复后的等待者取值。
 
-`bbt::coroutine::WaitOptions::deadline` 是 `steady_clock` 截止时间。先检查 `WaitStatus`：仅 `Completed` 可能携带完成载荷；区分 `TimedOut`、`Cancelled`、`AlreadyWaiting`、`InvalidContext` 和 `RuntimeUnavailable`。需要区分 fd 就绪、完成或超时时，使用 `Wait(sync::CombinedWaitOptions)`，按 `CombinedWaitStatus` 分支；就绪不是已读到业务数据。可运行的两种写法见[回调和 fd 示例](../../examples/socketpair_adapter/main.cc)。
+`bbt::co::WaitOptions::deadline` 是 `steady_clock` 截止时间。先检查 `WaitStatus`：仅 `Completed` 可能携带完成载荷；区分 `TimedOut`、`Cancelled`、`AlreadyWaiting`、`InvalidContext` 和 `RuntimeUnavailable`。需要区分 fd 就绪、完成或超时时，使用 `Wait(sync::CombinedWaitOptions)`，按 `CombinedWaitStatus` 分支；就绪不是已读到业务数据。可运行的两种写法见[回调和 fd 示例](../../examples/socketpair_adapter/main.cc)。
 
 ### 一次性广播：`sync::CoSignal`
 
-通知方从原生线程或协程调用 `signal.Notify()`；等待方在受管协程内调用 `signal.Wait()`，也可传 `WaitOptions{deadline}`。所有等待者共享同一个通知，早到不丢，晚到也不消耗。调用方须保持信号存活到相关调用返回；`Notify()` 返回不代表等待者已执行或资源已排空。
+创建：`sync::CoSignal::Create()` → `SPtr`（也可直接栈构造）。通知方从原生线程或协程调用 `signal->Notify()`；等待方在受管协程内调用 `signal->Wait()`，也可传 `WaitOptions{deadline}`。所有等待者共享同一个通知，早到不丢，晚到也不消耗。调用方须保持信号存活到相关调用返回；`Notify()` 返回不代表等待者已执行或资源已排空。
 
 例如轮询协程用 `closing.Wait(WaitOptions{next_tick})`：`Completed` 表示收到关闭通知，应退出；`TimedOut` 表示轮询间隔已到，可以继续。`Cancelled` 表示本协程被取消，其他失败按 `WaitStatus` 处理。单个异步操作的结果交付仍用 `CoWaiter`，不是一次广播。
 
@@ -665,7 +665,7 @@ CoObjectStats GetCoObjectStats(std::string_view kind) noexcept;
 
 ## 15. 运行时基础统计
 
-包含 `<bbt/coroutine/coroutine.hpp>`，或从 `<bbt/coroutine/stats/RuntimeStats.hpp>` 直接使用 `bbt::coroutine` 下的全局查询。这些统计常驻采集，不依赖 `BBT_COROUTINE_PROFILE`（构建选项 `PROFILE`）。全局查询和下面的成员查询均为 `noexcept`，可在任意原生线程或受管协程中读取，不会启动运行时。调用成员查询时，须持有仍存活的池或通道；查询的执行域不改变业务操作本身的限制。部分查询会短暂持锁，不保证无锁。
+包含 `<bbt/coroutine/coroutine.hpp>`，或从 `<bbt/coroutine/stats/RuntimeStats.hpp>` 直接使用 `bbt::co` 下的全局查询。这些统计常驻采集，不依赖 `BBT_COROUTINE_PROFILE`（构建选项 `PROFILE`）。全局查询和下面的成员查询均为 `noexcept`，可在任意原生线程或受管协程中读取，不会启动运行时。调用成员查询时，须持有仍存活的池或通道；查询的执行域不改变业务操作本身的限制。部分查询会短暂持锁，不保证无锁。
 
 - **时间**：全局快照的 `origin_time_ns` 和 `sample_time_ns` 是同一 `steady_clock` 时间基准下的纳秒值，不是墙钟时间。进程内共享固定起点，`origin_time_ns <= sample_time_ns`；两者之差是距该起点的纳秒数。池与通道实例快照不带时间戳。
 - **字节与计数**：`*_bytes` 的单位是字节。其余数值字段分别按任务、worker、栈、等待、通道元素或操作次数计，不是速率。累计计数不重置：全局计数随进程累积；实例计数随该实例累积，关闭或排空不清零。`live`、`running`、`queued`、`active_*` 等当前量可以下降；`peak_*` 是历史峰值。
@@ -706,13 +706,15 @@ CoObjectStats GetCoObjectStats(std::string_view kind) noexcept;
 
 | 类型 | 创建方式 | 主要方法 | 描述 |
 |------|----------|----------|------|
-| `Chan<T, Size>` | `sync::Chan<int, 100>{}` | `Write()`, `Read()`, `TryWrite()`, `TryRead()`, `Close()`, `IsClosed()`, `<<` / `>>` | 协程间通信通道（`Size=0` 为无缓冲，写阻塞至读端取走） |
+| `Chan<T, Size>` | `sync::Chan<int, 100>::Create()` | `Write()`, `Read()`, `TryWrite()`, `TryRead()`, `Close()`, `IsClosed()`, `<<` / `>>` | 协程间通信通道（`Size=0` 为无缓冲，写阻塞至读端取走） |
 | `CoSelect` | `sync::CoSelect()` | `CaseRead()`, `CaseWrite()`, `CaseTimeout()`, `Default()`, `Run()` | 多 Chan 复用，返回分支下标；`-1` 表示未命中或交付失败 |
-| `CoMutex` | `bbtco_make_comutex()` | `Lock()`, `UnLock()`, `TryLock()` | 协程互斥锁；RAII 用 `CoLockGuard<CoMutex>` |
-| `CoRWMutex` | `bbtco_make_corwmutex()` | `RLock()`, `WLock()`, `RUnLock()`, `WUnLock()`, `TryRLock()`, `TryWLock()` | 协程读写锁；RAII 用 `CoReadLock` / `CoWriteLock` |
+| `CoMutex` | `sync::CoMutex::Create()` | `Lock()`, `UnLock()`, `TryLock()` | 协程互斥锁；RAII 用 `CoLockGuard<CoMutex>` |
+| `CoRWMutex` | `sync::CoRWMutex::Create()` | `RLock()`, `WLock()`, `RUnLock()`, `WUnLock()`, `TryRLock()`, `TryWLock()` | 协程读写锁；RAII 用 `CoReadLock` / `CoWriteLock` |
 | `CoLockGuard<Mutex>` | `sync::CoLockGuard<CoMutex> g(lock)` | 构造加锁，析构解锁 | 通用 RAII 守卫（另有 `CoUniqueLock`） |
-| `CoCond` | `bbtco_make_cocond()` | `Wait()`, `NotifyOne()`, `NotifyAll()` | 协程条件变量 |
-| `CoPool` | `bbtco_make_copool(size)` 或 `bbtco_make_copool(options)` | `Submit()`, `SubmitWithFuture()`, `Submit(StackRequest, …)`, `Release()` | 协程池（`Release` 取消式停机：等运行中退出、排空未执行；池 worker 内调用抛 `std::logic_error`） |
+| `CoCond` | `sync::CoCond::Create()` | `Wait()`, `NotifyOne()`, `NotifyAll()` | 协程条件变量 |
+| `CoSignal` | `sync::CoSignal::Create()` | `Notify()`, `Wait()` | 一次性协程广播信号 |
+| `CoWaiter` | `sync::CoWaiter::Create()` | `Wait()`, `WaitWithCallback()`, `Notify()`, `Cancel()` | 单等待位异步等待/唤醒原语 |
+| `CoPool` | `pool::CoPool::Create(size)` 或 `pool::CoPool::Create(options)` | `Submit()`, `SubmitWithFuture()`, `Submit(StackRequest, …)`, `Release()` | 协程池（`Release` 取消式停机：等运行中退出、排空未执行；池 worker 内调用抛 `std::logic_error`） |
 
 ### 事件等待
 

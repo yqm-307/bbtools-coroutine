@@ -17,17 +17,17 @@
 #ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
 #include <bbt/coroutine/diagnostic/detail/DiagHooks.hpp>
 
-namespace bbt::coroutine::diagnostics::detail {
+namespace bbt::co::diagnostics::detail {
 class ScopedSyncWait;
 }
 #endif
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 class CoWaiter;
 class CoMutex;
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 class Scheduler;
 
@@ -66,8 +66,8 @@ public:
      * _RegistAwaitEvent（取消预检），否则 custom 等待不响应预取消。
      * 仅开放给工具层等待原语，不扩大为公共 API。
      */
-    friend class bbt::coroutine::sync::CoWaiter;
-    friend class bbt::coroutine::sync::CoMutex;
+    friend class bbt::co::sync::CoWaiter;
+    friend class bbt::co::sync::CoMutex;
     friend class Scheduler;
     friend class Processer;
 
@@ -389,6 +389,6 @@ private:
     uint64_t m_parked_us{0};
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail
 
 #include <bbt/coroutine/detail/__TCoroutine.hpp>

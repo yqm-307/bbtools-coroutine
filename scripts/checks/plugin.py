@@ -584,11 +584,11 @@ class Collector:
         """Return the callback argument index only for a resolved runtime API."""
         name = ref.get('detail', '') if ref else ''
         if name.startswith('RegistCoroutineTask'):
-            owner, header = 'bbt::coroutine::detail::Scheduler::', SCHEDULER
+            owner, header = 'bbt::co::detail::Scheduler::', SCHEDULER
         elif name.startswith('Submit'):
-            owner, header = 'bbt::coroutine::pool::CoPool::', CO_POOL
+            owner, header = 'bbt::co::pool::CoPool::', CO_POOL
         elif name == 'OnMainTaskDone':
-            owner, header = 'bbt::coroutine::HostHookContext::', RUNTIME_MAIN
+            owner, header = 'bbt::co::HostHookContext::', RUNTIME_MAIN
         else:
             return None
         pos = self.callee_position(ref)
@@ -598,7 +598,7 @@ class Collector:
         args = children(node)[1:]
         # The leading operands are routing/stack options; the rest are status/description.
         first = 1 if name == 'RegistCoroutineTaskOn' else 0
-        if first < len(args) and any(t in ('bbt::coroutine::StackRequest', 'StackRequest', 'size_t',
+        if first < len(args) and any(t in ('bbt::co::StackRequest', 'StackRequest', 'size_t',
                                            'std::size_t', 'unsigned long', 'unsigned int') for t in types(args[first])):
             first += 1
         return first + 1
@@ -804,7 +804,7 @@ class Collector:
         if name not in NEW_STACK:
             return
         owner, header, indexes = NEW_STACK[name]
-        prefix = f'c:@N@bbt@N@coroutine@N@detail@S@{owner}@F@{name}#'
+        prefix = f'c:@N@bbt@N@co@N@detail@S@{owner}@F@{name}#'
         if not usr.startswith(prefix) or not self.origin(pos, 'bbt/coroutine/detail/' + header):
             return
         self.graph.new_stack_calls.add((caller, usr, site))
@@ -837,8 +837,6 @@ class Collector:
         if name == 'operator->*' and self.trusted(start, 'bbt_co_fire'):
             self.graph.task_events[id(node)] = 'fire'
             return False
-        if name == 'Create' and token in ('bbtco_make_comutex', 'bbtco_make_copool') and self.trusted(start, token):
-            return False
         if name == 'Hook_Sleep' and (origin := self.trusted(start, 'bbtco_sleep')):
             self.anchor('bbtco_sleep', origin, caller, site, self.marker(node, caller, site))
             return False
@@ -854,10 +852,10 @@ class Collector:
                 t.removeprefix('const ').startswith(('std::__shared_ptr_access<', 'std::unique_ptr<', 'std::shared_ptr<'))
                 for t in types(receiver)):
             return False
-        if name == 'operator=' and any(t.startswith('bbt::coroutine::detail::AsyncOperation<') for t in types(receiver)):
+        if name == 'operator=' and any(t.startswith('bbt::co::detail::AsyncOperation<') for t in types(receiver)):
             return False
-        if name == 'operator=' and any(t in ('std::optional<bbt::coroutine::StackRequest>',
-                                            'std::optional<bbt::coroutine::StackConfig>') for t in types(receiver)):
+        if name == 'operator=' and any(t in ('std::optional<bbt::co::StackRequest>',
+                                            'std::optional<bbt::co::StackConfig>') for t in types(receiver)):
             return False
         if index := self.task_callback(node, ref):
             if name != 'OnMainTaskDone':
@@ -884,20 +882,32 @@ class Collector:
                 return False
             if name in ('lock', 'unlock') and '@unique_lock@' in usr:
                 return False
-        if name == 'Chan' and usr.startswith('c:@N@bbt@N@coroutine@FT@'):
-            if self.origin(pos, 'bbt/coroutine/coroutine.hpp'):
-                return False
         if name == 'GetLocalCoroutineStackSize' and self.origin(pos, 'bbt/coroutine/coroutine.hpp'):
             return False
         if name == 'Release' and '@S@CoPool@F@Release#' in usr and self.origin(pos, CO_POOL):
             return False
+        if name == 'Create':
+            if usr.startswith('c:@N@bbt@N@co@N@pool@S@CoPool@F@Create#') and self.origin(pos, CO_POOL):
+                return False
+            if usr.startswith('c:@N@bbt@N@co@N@sync@') and '@Chan@F@Create#' in usr and self.origin(
+                    pos, 'bbt/coroutine/sync/Chan.hpp'):
+                return False
+            sync_factories = {
+                'c:@N@bbt@N@co@N@sync@S@CoMutex@F@Create#S': 'bbt/coroutine/sync/CoMutex.hpp',
+                'c:@N@bbt@N@co@N@sync@S@CoRWMutex@F@Create#S': 'bbt/coroutine/sync/CoRWMutex.hpp',
+                'c:@N@bbt@N@co@N@sync@S@CoCond@F@Create#S': 'bbt/coroutine/sync/CoCond.hpp',
+                'c:@N@bbt@N@co@N@sync@S@CoSignal@F@Create#S': 'bbt/coroutine/sync/CoSignal.hpp',
+                'c:@N@bbt@N@co@N@sync@S@CoWaiter@F@Create#S': 'bbt/coroutine/sync/CoWaiter.hpp',
+            }
+            if (header := sync_factories.get(usr)) and self.origin(pos, header):
+                return False
         if '@F@' not in usr:
             self.graph.gap(site, 'indirect or unsupported callee: ' + name, caller, indirect_call=True)
             return False
         if self.graph.collect_stack_domains:
             self.stack_boundary(name, usr, pos, caller, site, node)
         marked = self.marker(node, caller, site)
-        if usr.startswith('c:@N@bbt@N@coroutine@N@sync@') and '@Chan@F@' in usr:
+        if usr.startswith('c:@N@bbt@N@co@N@sync@') and '@Chan@F@' in usr:
             origin = self.origin(pos, 'bbt/coroutine/sync/Chan.hpp')
             if origin and name in ('Read', 'Write', 'ReadAll', 'TryRead', 'TryWrite'):
                 if not name.startswith('Try') or len(children(node)) > 2:
@@ -1247,7 +1257,7 @@ def check_thread_state(g, path, caller, block):
     sequence(block, {}, {})
 
 
-_TASK_OP_TYPE = re.compile(r'(?:const )?bbt::coroutine::detail::AsyncOperation<.*>')
+_TASK_OP_TYPE = re.compile(r'(?:const )?bbt::co::detail::AsyncOperation<.*>')
 _TASK_STD_TYPE = r'(?:const )?std::(?:__\w+::)*'
 _TASK_STRING_TYPE = re.compile(_TASK_STD_TYPE + r'(?:string|basic_string<char(?:,.*)?>)(?: const)?')
 _TASK_VIEW_TYPE = re.compile(_TASK_STD_TYPE + r'(?:string_view|basic_string_view<char(?:,.*)?>)(?: const)?')
@@ -1602,7 +1612,7 @@ class _TaskFlow:
 
 CO, NATIVE = 1, 2
 BOTH = CO | NATIVE
-CO_TYPE = 'bbt::coroutine::CoRuntimeOnly'
+CO_TYPE = 'bbt::co::CoRuntimeOnly'
 DOMAIN_ATTRS = {
     'bbt_co_domain_only': ('bbt.domain.co_only', CO),
     'bbt_co_native_only': ('bbt.domain.native_only', NATIVE),
@@ -1780,7 +1790,7 @@ class DomainGraph:
         return name
 
     def restricted(self, ty, scope):
-        if 'bbt::coroutine::detail::AsyncOperation<' in ty and re.search(r',\s*false\s*>', ty):
+        if 'bbt::co::detail::AsyncOperation<' in ty and re.search(r',\s*false\s*>', ty):
             return True
         if ty.startswith(('(lambda at ', 'const (lambda at ')):
             return False
@@ -2052,8 +2062,8 @@ class DomainGraph:
         'std::mutex', 'std::recursive_mutex', 'std::shared_mutex', 'std::condition_variable',
         'std::atomic<', 'std::atomic_', 'std::chrono::', 'std::error_code', 'std::exception_ptr',
         'std::thread::id', 'std::size_t', 'std::ptrdiff_t', 'std::uint', 'std::int',
-        'bbt::coroutine::Chan<', 'bbt::coroutine::sync::Chan<', 'bbt::coroutine::sync::CoWaiter',
-        'bbt::coroutine::sync::CoSignal', 'bbt::coroutine::sync::CoMutex', 'bbt::coroutine::sync::CoCond',
+        'bbt::co::sync::Chan<', 'bbt::co::sync::CoWaiter',
+        'bbt::co::sync::CoSignal', 'bbt::co::sync::CoMutex', 'bbt::co::sync::CoCond',
     )
     SAFE_CONTAINERS = re.compile(
         r'^(?:std::(?:__\w+::)*)?(?:vector|deque|list|optional|variant|set|unordered_set|pair|tuple|map|unordered_map|array|enable_shared_from_this)<(.*)>$'
@@ -2180,7 +2190,7 @@ class DomainCollector:
         for match in re.finditer(r'\bCoRuntimeOnly\b', spelled):
             pos = self.c.position(start + match.start())
             uri = (self.c.graph.header_root / CO_MARKER).as_uri()
-            if not any(i.get('usr') == 'c:@N@bbt@N@coroutine@S@CoRuntimeOnly'
+            if not any(i.get('usr') == 'c:@N@bbt@N@co@S@CoRuntimeOnly'
                        and i.get('definitionRange', {}).get('uri') == uri
                        for i in self.c.lookup('symbolInfo', pos) or []):
                 self.g.gap(self.site_at(pos), 'untrusted CoRuntimeOnly definition; use ' + CO_MARKER)
@@ -2666,8 +2676,8 @@ class DomainCollector:
         if token in TASK_MACROS or token.startswith('bbtco_ev_') or token in ('bbt_co_fire', 'bbt_co_bind'):
             if not self.c.trusted(node['range']['start'], token):
                 self.g.gap(site, 'untrusted task boundary: ' + token)
-            elif name in ('operator-', 'operator+') and ty in ('bbt::coroutine::_CoHelper', 'bbt::coroutine::_EventHelper'):
-                arity = 2 if ty == 'bbt::coroutine::_EventHelper' else 0
+            elif name in ('operator-', 'operator+') and ty in ('bbt::co::_CoHelper', 'bbt::co::_EventHelper'):
+                arity = 2 if ty == 'bbt::co::_EventHelper' else 0
                 self.boundary(parts, len(parts) - 1, CO, token, uid, scope, site, arity=arity)
                 return True
             elif name == 'BindAsyncOperation' and token == 'bbt_co_bind':
@@ -2682,10 +2692,9 @@ class DomainCollector:
                     self.g.gap(site, 'unresolved bound operation at fire')
                     self.g.payloads.append((token, site, self.payload(parts[-1], scope, site)))
                 return True
-        if token in ('bbtco_sleep', 'bbtco_make_copool', 'bbtco_make_comutex', 'bbtco_make_corwmutex', 'bbtco_make_cocond'):
+        if token == 'bbtco_sleep':
             if origin := self.c.trusted(node['range']['start'], token):
-                if token == 'bbtco_sleep':
-                    self.g.anchor(uid, token, origin, site, CO, async_only=True)
+                self.g.anchor(uid, token, origin, site, CO, async_only=True)
                 return True
         if index := self.c.task_callback(node, ref):
             bit = BOTH if name == 'OnMainTaskDone' else CO
@@ -2722,7 +2731,7 @@ class DomainCollector:
             self.g.indirect.append((uid, site, 'cannot resolve declaration for ' + name))
         if (location and name == 'pthread_create' and owner == '' and uri.startswith('file:///usr/')):
             self.boundary(parts, 3, NATIVE, name, uid, scope, site, arity=1, named=True)
-        if uri == (self.c.graph.header_root / RUNTIME_MAIN).as_uri() and owner == 'bbt::coroutine::RuntimeMain' and name.startswith('Run'):
+        if uri == (self.c.graph.header_root / RUNTIME_MAIN).as_uri() and owner == 'bbt::co::RuntimeMain' and name.startswith('Run'):
             self.g.seed(target, NATIVE, self.header_site(RUNTIME_MAIN, location))
         if uri == (self.c.graph.header_root / SYNTAX / 'Async.hpp').as_uri() and name == 'Run' and 'AsyncOperation<' in owner:
             self.g.seed(target, CO, self.header_site(SYNTAX + 'Async.hpp', location), async_only=True)

@@ -9,7 +9,7 @@
 #include <system_error>
 #include <utility>
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 /**
  * @brief RAII 协程锁守卫：构造即 Lock()、析构 UnLock()，持 shared_ptr 保锁生命周期。
@@ -314,6 +314,6 @@ private:
  * @}
  */
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync
 
 #include <bbt/coroutine/sync/__TCoLockGuard.hpp>

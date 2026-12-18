@@ -7,7 +7,7 @@
 #include <bbt/coroutine/detail/Define.hpp>
 #include <boost/noncopyable.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 /**
  * 固定栈：创建后大小不变（不支持扩栈/换栈），低地址一页 PROT_NONE 保护，越界直接 SIGSEGV；
@@ -155,4 +155,4 @@ private:
 #endif
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

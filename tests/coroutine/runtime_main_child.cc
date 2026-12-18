@@ -16,7 +16,7 @@
 #include <stdexcept>
 #include <thread>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 namespace {
 const char* g_mode = std::getenv("BBT_ENTRY_CASE");
@@ -92,7 +92,7 @@ void Require(bool condition)
 struct MainLocal : CoRuntimeOnly {
     ~MainLocal()
     {
-        Require(bbt::coroutine::IsInCoroutineContext());
+        Require(bbt::co::IsInCoroutineContext());
         std::puts("MAIN_LOCAL_DESTROYED");
         g_main_local_destroyed.store(true);
     }
@@ -396,7 +396,7 @@ int bbtco_main_host_hook(HostHookContext& ctx)
         g_host_probe = probe;
         ctx.OnMainTaskDone([probe] {
             Require(g_main_local_destroyed.load());
-            Require(bbt::coroutine::IsInCoroutineContext());
+            Require(bbt::co::IsInCoroutineContext());
             std::puts("MAIN_DONE_CALLBACK");
             std::puts("MAIN_DONE_CALLBACK_COROUTINE");
             probe->calls.fetch_add(1, std::memory_order_acq_rel);
@@ -414,7 +414,7 @@ int bbtco_main_host_hook(HostHookContext& ctx)
         while (!ctx.MainTaskDone())
             std::this_thread::yield();
         ctx.OnMainTaskDone([probe] {
-            Require(!bbt::coroutine::IsInCoroutineContext() && std::this_thread::get_id() == g_native_thread);
+            Require(!bbt::co::IsInCoroutineContext() && std::this_thread::get_id() == g_native_thread);
             std::puts("HOST_LATE_CALLBACK_NATIVE");
             probe->calls.fetch_add(1, std::memory_order_acq_rel);
         });
@@ -606,8 +606,8 @@ int bbtco_main()
         CheckReentry();
     }
     if (Mode("detached")) {
-        auto entered = Chan<int, 1>();
-        auto never = Chan<int, 1>();
+        auto entered = sync::Chan<int, 1>::Create();
+        auto never = sync::Chan<int, 1>::Create();
         bbtco [entered, never]() {
             (*entered) << 1;
             int value = 0;

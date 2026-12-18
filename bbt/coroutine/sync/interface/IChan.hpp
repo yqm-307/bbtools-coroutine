@@ -5,7 +5,7 @@
 #pragma once
 #include <bbt/coroutine/detail/Define.hpp>
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 /**
  * @brief 信道抽象接口；挂起型接口必须在协程内调用，返回值口径与 Chan 一致。
@@ -67,4 +67,4 @@ public:
     virtual bool IsClosed() = 0;
 };
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync

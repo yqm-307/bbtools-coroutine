@@ -17,7 +17,7 @@
 #include <bbt/coroutine/object/CoRuntimeOnly.hpp>
 #include <bbt/coroutine/object/interface/ICoObject.hpp>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 /**
  * @brief 分配一个对象身份（id/kind/name）。
@@ -158,6 +158,6 @@ private:
     std::shared_ptr<detail::CoObjectCounters> m_stats{std::make_shared<detail::CoObjectCounters>()};
 };
 
-} // namespace bbt::coroutine
+} // namespace bbt::co
 
 #include <bbt/coroutine/object/__TManagerBase.hpp>

@@ -2,11 +2,11 @@
 
 #include <bbt/coroutine/coroutine.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 template <int Capacity> bool ReceiveJobs()
 {
-    auto jobs = Chan<int, Capacity>();
+    auto jobs = sync::Chan<int, Capacity>::Create();
     bbtco [jobs]() {
         bbtco_defer
         {

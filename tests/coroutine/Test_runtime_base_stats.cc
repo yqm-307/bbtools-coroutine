@@ -19,7 +19,7 @@
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 using namespace std::chrono_literals;
 
 namespace {
@@ -250,7 +250,7 @@ struct EventFd {
 template <class Hold, class Release, class Timed, class Acquire>
 void ExerciseLock(Hold hold, Release release, Timed timed, Acquire acquire)
 {
-    auto gate = Chan<int, 1>();
+    auto gate = sync::Chan<int, 1>::Create();
     auto holder = Post([=] {
         const int locked = hold();
         if (locked != 0)

@@ -8,7 +8,7 @@
 #include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 #include <bbt/coroutine/utils/DebugPrint.hpp>
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 namespace {
 using Counter = detail::BaseStatsCounter;
@@ -185,4 +185,4 @@ int CoCond::_NotifyOne()
     return ret;
 }
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync

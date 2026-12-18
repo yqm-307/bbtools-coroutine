@@ -11,8 +11,8 @@
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 
-using namespace bbt::coroutine;
-using namespace bbt::coroutine::detail;
+using namespace bbt::co;
+using namespace bbt::co::detail;
 using Clock = std::chrono::steady_clock;
 
 namespace {

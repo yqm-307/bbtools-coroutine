@@ -4,7 +4,7 @@
 
 #include <bbt/coroutine/diagnostic/Diagnostics.hpp>
 
-using namespace bbt::coroutine::diagnostics;
+using namespace bbt::co::diagnostics;
 
 #ifndef BBT_COROUTINE_ENABLE_DIAGNOSTICS
 
@@ -35,7 +35,7 @@ BOOST_AUTO_TEST_CASE(disabled_build_has_only_stubs)
 #include <vector>
 #include <bbt/coroutine/coroutine.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 using namespace std::chrono_literals;
 
 namespace {

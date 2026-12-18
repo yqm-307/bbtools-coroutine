@@ -5,7 +5,7 @@
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/object/CoObject.hpp>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 namespace {
 
@@ -49,4 +49,4 @@ CoObjectInfo CreateObjectInfo(std::string kind, std::string name)
     return CoObjectInfo{cur, std::move(kind), std::move(name)};
 }
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

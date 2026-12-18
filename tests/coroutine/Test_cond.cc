@@ -28,7 +28,7 @@ namespace {
 void EnsureRuntime()
 {
     static std::once_flag once;
-    std::call_once(once, []() { bbt::coroutine::detail::Scheduler::GetInstance()->Start(); });
+    std::call_once(once, []() { bbt::co::detail::Scheduler::GetInstance()->Start(); });
 }
 
 /**
@@ -62,7 +62,7 @@ void WaitCountBounded(std::atomic_int& count, int target, int timeout_ms)
 }
 } // namespace
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 namespace {
 
@@ -174,7 +174,7 @@ BOOST_AUTO_TEST_CASE(t_cond_wait)
     bbt::core::thread::CountDownLatch l2{nmax_co};
 
     bbtco [&]() {
-        auto cond = bbtco_make_cocond();
+        auto cond = sync::CoCond::Create();
 
         for (int i = 0; i < nmax_co; ++i) {
             bbtco [&]() {
@@ -205,7 +205,7 @@ BOOST_AUTO_TEST_CASE(t_waitfor_timeout)
     int result = -999;
 
     bbtco [&]() {
-        auto cond = bbtco_make_cocond();
+        auto cond = sync::CoCond::Create();
         auto begin = bbt::core::clock::gettime_mono();
         result = cond->WaitFor(100);
         auto elapsed = bbt::core::clock::gettime_mono() - begin;
@@ -240,7 +240,7 @@ BOOST_AUTO_TEST_CASE(t_waitfor_notifyone)
     int result = -999;
 
     bbtco [&]() {
-        auto cond = bbtco_make_cocond();
+        auto cond = sync::CoCond::Create();
 
         bbtco [cond, &result, &l]() {
             auto begin = bbt::core::clock::gettime_mono();
@@ -276,7 +276,7 @@ BOOST_AUTO_TEST_CASE(t_waitfor_notifyall)
     std::atomic_int woken{0};
 
     bbtco [&]() {
-        auto cond = bbtco_make_cocond();
+        auto cond = sync::CoCond::Create();
 
         for (int i = 0; i < n; ++i) {
             bbtco [cond, &woken, &l]() {
@@ -307,7 +307,7 @@ BOOST_AUTO_TEST_CASE(t_notifyone_empty)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [&]() {
-        auto cond = bbtco_make_cocond();
+        auto cond = sync::CoCond::Create();
         int ret = cond->NotifyOne();
 
         /**
@@ -328,7 +328,7 @@ BOOST_AUTO_TEST_CASE(t_notifyone_empty_then_use)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [&]() {
-        auto cond = bbtco_make_cocond();
+        auto cond = sync::CoCond::Create();
 
         /**
          * 空队列 NotifyOne 应该返回 -1
@@ -361,7 +361,7 @@ BOOST_AUTO_TEST_CASE(t_wait_notifyone_single)
     int woken = 0;
 
     bbtco [&]() {
-        auto cond = bbtco_make_cocond();
+        auto cond = sync::CoCond::Create();
 
         bbtco [cond, &woken, &l]() {
             cond->Wait();
@@ -383,7 +383,7 @@ BOOST_AUTO_TEST_CASE(t_wait_notifyone_single)
  */
 BOOST_AUTO_TEST_CASE(t_cancelled_waiter_skipped)
 {
-    using namespace bbt::coroutine::sync;
+    using namespace bbt::co::sync;
 
     auto waiter = CoWaiter::Create();
 
@@ -557,7 +557,7 @@ BOOST_AUTO_TEST_CASE(t_cancel_after_notify_claim_pairing)
  */
 BOOST_AUTO_TEST_CASE(t_notifyall_snapshot_excludes_late_waiter)
 {
-    auto cond = bbtco_make_cocond();
+    auto cond = sync::CoCond::Create();
     std::mutex mutex;
     std::condition_variable cv;
     bool entered = false;
@@ -612,7 +612,7 @@ BOOST_AUTO_TEST_CASE(t_notifyall_snapshot_excludes_late_waiter)
  */
 BOOST_AUTO_TEST_CASE(t_notifyall_snapshot_preserves_fifo)
 {
-    auto cond = bbtco_make_cocond();
+    auto cond = sync::CoCond::Create();
     std::vector<int> order;
     for (int i = 0; i < 4; ++i) {
         auto waiter = MakeManualWaiter([&order, i]() { order.push_back(i); });
@@ -631,7 +631,7 @@ BOOST_AUTO_TEST_CASE(t_notifyall_snapshot_preserves_fifo)
  */
 BOOST_AUTO_TEST_CASE(t_notifyall_skips_cancelled_waiter)
 {
-    auto cond = bbtco_make_cocond();
+    auto cond = sync::CoCond::Create();
     std::atomic_int active_notified{0};
     std::atomic_int cancelled_notified{0};
     auto active = MakeManualWaiter([&]() { active_notified.fetch_add(1); });
@@ -651,7 +651,7 @@ BOOST_AUTO_TEST_CASE(t_notifyall_skips_cancelled_waiter)
  */
 BOOST_AUTO_TEST_CASE(t_notifyall_notifyone_concurrent_no_duplicate)
 {
-    auto cond = bbtco_make_cocond();
+    auto cond = sync::CoCond::Create();
     constexpr int kWaiters = 64;
     std::array<std::atomic_int, kWaiters> notified{};
     std::vector<ManualWaiter> waiters;

@@ -26,7 +26,7 @@
 #include <bbt/coroutine/detail/debug/DebugMgr.hpp>
 #include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 namespace {
 std::atomic<const Scheduler*> g_stats_scheduler{nullptr};
 
@@ -1653,4 +1653,4 @@ void Scheduler::_InitGlobalUniqInstance()
 #pragma optimize("", on)
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

@@ -9,13 +9,13 @@
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/diagnostic/detail/DiagHooks.hpp>
 
-namespace bbt::coroutine::diagnostics {
+namespace bbt::co::diagnostics {
 
 namespace detail {
 
 inline std::uint64_t CurrentCoroutineId() noexcept
 {
-    const auto worker = coroutine::detail::Processer::TryGetLocalProcesser();
+    const auto worker = bbt::co::detail::Processer::TryGetLocalProcesser();
     const auto* co = worker ? worker->GetCurrentCoroutine() : nullptr;
     return co ? co->GetId() : 0;
 }
@@ -101,7 +101,7 @@ public:
     }
 
 private:
-    friend class coroutine::detail::Coroutine;
+    friend class bbt::co::detail::Coroutine;
 
     void BeginImpl(
         WaitResourceKind kind,
@@ -114,7 +114,7 @@ private:
         bool has_timeout_or_cancel,
         bool deadline_is_relative) noexcept
     {
-        const auto worker = coroutine::detail::Processer::TryGetLocalProcesser();
+        const auto worker = bbt::co::detail::Processer::TryGetLocalProcesser();
         auto* co = worker ? worker->GetCurrentCoroutine() : nullptr;
         if (!co || (m_finish == SyncWaitEnd::Wake && co->m_diag_active_sync_wait.load(std::memory_order_relaxed)))
             return;
@@ -139,7 +139,7 @@ private:
 
     const SyncWaitEnd m_finish;
     WaitToken m_token;
-    coroutine::detail::Coroutine* m_coroutine{nullptr};
+    bbt::co::detail::Coroutine* m_coroutine{nullptr};
 };
 
 /**

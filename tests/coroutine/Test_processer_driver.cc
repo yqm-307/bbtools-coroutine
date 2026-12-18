@@ -47,10 +47,10 @@
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 #include <bbt/coroutine/sync/Chan.hpp>
 
-using namespace bbt::coroutine;
-using namespace bbt::coroutine::detail;
+using namespace bbt::co;
+using namespace bbt::co::detail;
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 /**
  * Boost.Test 打印支持：scoped enum 无内建 operator<<
  */
@@ -73,7 +73,7 @@ static std::ostream& operator<<(std::ostream& os, ProcesserDriverFailure v)
 {
     return os << "{pid=" << v.m_processer_id << ",gen=" << v.m_generation << "}";
 }
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail
 
 namespace {
 
@@ -1858,7 +1858,7 @@ void CaseReentrancy()
              * scope 退出后锁已释放：带载荷 Notify 返回 -1 不死锁
              */
             case 2:
-                *notify_reenter = waiter->Notify(bbt::coroutine::CoEventValue::From(1));
+                *notify_reenter = waiter->Notify(bbt::co::CoEventValue::From(1));
                 break;
 
             /**

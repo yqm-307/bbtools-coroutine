@@ -1,7 +1,7 @@
 #include <bbt/coroutine/utils/DebugPrint.hpp>
 #include <stdarg.h>
 
-namespace bbt::coroutine::utils {
+namespace bbt::co::utils {
 
 /**
  * 宏关闭时这里整体编译为空函数：调用点已经展开成空，VPrint 只是保留符号，
@@ -23,4 +23,4 @@ void VPrint(const char* fmt, ...)
 #endif
 }
 
-} // namespace bbt::coroutine::utils
+} // namespace bbt::co::utils

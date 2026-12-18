@@ -12,7 +12,7 @@
  * CoPoller 门面实现：底层 Event 只能由驱动线程（首个调用 PollOnce 的线程）析构——asio 对象
  * 与派发中的回调共用同一 context，别处析构会与 event loop 竞态；其它线程只能 DeferDestroyEvent。
  */
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 /**
  * StartLoop 内的在 poll 标记；handler 抛异常也不遗留 m_in_poll == true。
@@ -225,4 +225,4 @@ boost::asio::any_io_executor CoPoller::GetExecutor() const
     return m_event_loop->GetEventBase()->GetContext().get_executor();
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

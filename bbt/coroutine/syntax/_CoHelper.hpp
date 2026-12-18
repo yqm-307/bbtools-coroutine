@@ -8,7 +8,7 @@
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/object/CoRuntimeOnly.hpp>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 /**
  * @brief 启动协程宏的左操作数：`_CoHelper(...) - cb` 转调 RegistCoroutineTask，noexcept 版用 operator+ 写回 bool。
@@ -68,4 +68,4 @@ private:
     const char* m_desc{nullptr};
 };
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

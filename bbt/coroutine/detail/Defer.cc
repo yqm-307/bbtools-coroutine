@@ -1,6 +1,6 @@
 #include <bbt/coroutine/detail/Defer.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 Defer::Defer(const DeferCallback& cb)
     : m_defer_handler(cb)
@@ -17,4 +17,4 @@ Defer::~Defer()
         m_defer_handler();
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

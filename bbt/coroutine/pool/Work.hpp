@@ -7,7 +7,7 @@
 #include <memory>
 #include <bbt/coroutine/detail/Define.hpp>
 
-namespace bbt::coroutine::pool {
+namespace bbt::co::pool {
 
 /**
  * @brief 池任务：持有回调，带 promise 时负责把结果交付给 future。入队后由池接管，未执行的任务销毁时
@@ -76,4 +76,4 @@ private:
     std::shared_ptr<std::promise<void>> m_promise{nullptr};
 };
 
-} // namespace bbt::coroutine::pool
+} // namespace bbt::co::pool

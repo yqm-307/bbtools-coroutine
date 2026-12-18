@@ -12,7 +12,7 @@
  */
 void StackBudgetRegister(std::size_t usable_bytes)
 {
-    using namespace bbt::coroutine::detail;
+    using namespace bbt::co::detail;
     g_scheduler->Start();
     /**
      * 静态分析需要显式栈大小，见 SyntaxMacro.hpp 的「已知缺口」。

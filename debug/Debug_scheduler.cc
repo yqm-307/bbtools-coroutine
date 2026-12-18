@@ -1,7 +1,7 @@
 #include <atomic>
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/core/clock/Clock.hpp>
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 std::atomic_int g_count = 0;
 
@@ -31,7 +31,7 @@ void SchedulerThread()
 
 void LoopOnce()
 {
-    g_scheduler->Start(bbt::coroutine::SCHE_START_OPT_SCHE_NO_LOOP);
+    g_scheduler->Start(bbt::co::SCHE_START_OPT_SCHE_NO_LOOP);
 
     bbtco []() {
         printf("i can print!\n");

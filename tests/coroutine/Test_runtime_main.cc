@@ -72,7 +72,7 @@ std::size_t Count(const std::string& text, const std::string& needle)
 
 ProcessResult Check(
     const char* mode,
-    bbt::coroutine::RuntimeMain::Terminal terminal,
+    bbt::co::RuntimeMain::Terminal terminal,
     int code,
     int main_calls,
     int hook_calls,
@@ -93,7 +93,7 @@ ProcessResult Check(
 
 ProcessResult CheckHost(
     const char* mode,
-    bbt::coroutine::RuntimeMain::Terminal terminal,
+    bbt::co::RuntimeMain::Terminal terminal,
     int code,
     int main_calls,
     int host_calls,
@@ -115,7 +115,7 @@ ProcessResult CheckHost(
     return result;
 }
 
-using Terminal = bbt::coroutine::RuntimeMain::Terminal;
+using Terminal = bbt::co::RuntimeMain::Terminal;
 } /* namespace */
 
 BOOST_AUTO_TEST_SUITE(runtime_main)

@@ -14,7 +14,7 @@ namespace {
 void EnsureRuntime()
 {
     static std::once_flag once;
-    std::call_once(once, []() { bbt::coroutine::detail::Scheduler::GetInstance()->Start(); });
+    std::call_once(once, []() { bbt::co::detail::Scheduler::GetInstance()->Start(); });
 }
 
 /**
@@ -40,7 +40,7 @@ template <typename Pred> bool WaitUntil(Pred pred, int budget_ms = 2000)
 }
 } // namespace
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 BOOST_AUTO_TEST_SUITE()
 
@@ -51,7 +51,7 @@ BOOST_AUTO_TEST_CASE(t_begin)
 
 BOOST_AUTO_TEST_CASE(t_test_copool)
 {
-    auto pool = bbtco_make_copool(100);
+    auto pool = pool::CoPool::Create(100);
     const int max_co = 100000;
     bbt::core::thread::CountDownLatch l{max_co};
     std::atomic_int count = 0;
@@ -81,7 +81,7 @@ BOOST_AUTO_TEST_CASE(t_release_stops_pool)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [&]() {
-        auto pool = bbtco_make_copool(10);
+        auto pool = pool::CoPool::Create(10);
 
         /**
          * 提交一些任务并等待完成
@@ -128,7 +128,7 @@ BOOST_AUTO_TEST_CASE(t_double_release_safe)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [&]() {
-        auto pool = bbtco_make_copool(10);
+        auto pool = pool::CoPool::Create(10);
         pool->Release();
 
         /**
@@ -150,7 +150,7 @@ BOOST_AUTO_TEST_CASE(t_release_empty_pool)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [&]() {
-        auto pool = bbtco_make_copool(10);
+        auto pool = pool::CoPool::Create(10);
         pool->Release();
         BOOST_TEST(true);
         l.Down();
@@ -172,8 +172,8 @@ BOOST_AUTO_TEST_CASE(t_multiple_pools_release)
         bbt::core::thread::CountDownLatch done1{100};
         bbt::core::thread::CountDownLatch done2{100};
 
-        auto pool1 = bbtco_make_copool(20);
-        auto pool2 = bbtco_make_copool(20);
+        auto pool1 = pool::CoPool::Create(20);
+        auto pool2 = pool::CoPool::Create(20);
 
         for (int i = 0; i < 100; ++i) {
             pool1->Submit([&]() {
@@ -224,7 +224,7 @@ BOOST_AUTO_TEST_CASE(t_stress_submit_release)
 
     bbtco [&]() {
         for (int r = 0; r < 10; ++r) {
-            auto pool = bbtco_make_copool(20);
+            auto pool = pool::CoPool::Create(20);
             std::atomic_int count{0};
             bbt::core::thread::CountDownLatch done{500};
 
@@ -257,7 +257,7 @@ BOOST_AUTO_TEST_CASE(t_throwing_tasks_pool_alive)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [&]() {
-        auto pool = bbtco_make_copool(8);
+        auto pool = pool::CoPool::Create(8);
 
         /**
          * 抛异常与正常任务各 100，交错提交
@@ -328,7 +328,7 @@ BOOST_AUTO_TEST_CASE(t_exception_ignore_count)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [&]() {
-        auto pool = bbtco_make_copool(4);
+        auto pool = pool::CoPool::Create(4);
         const int n = 25;
         bbt::core::thread::CountDownLatch done{n};
 
@@ -368,7 +368,7 @@ BOOST_AUTO_TEST_CASE(t_exception_callback)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [&]() {
-        auto pool = bbtco_make_copool(4);
+        auto pool = pool::CoPool::Create(4);
         std::atomic_int cb_calls{0};
         std::atomic_bool got_runtime_error{false};
         bbt::core::thread::CountDownLatch done{1};
@@ -440,7 +440,7 @@ BOOST_AUTO_TEST_CASE(t_submit_with_future)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [&]() {
-        auto pool = bbtco_make_copool(4);
+        auto pool = pool::CoPool::Create(4);
 
         /**
          * 正常任务：future.get() 正常返回
@@ -486,7 +486,7 @@ BOOST_AUTO_TEST_CASE(t_release_after_throwing)
 
     bbtco [&]() {
         for (int round = 0; round < 5; ++round) {
-            auto pool = bbtco_make_copool(4);
+            auto pool = pool::CoPool::Create(4);
             for (int i = 0; i < 20; ++i)
                 pool->Submit([]() { throw std::runtime_error("x"); });
 
@@ -514,7 +514,7 @@ BOOST_AUTO_TEST_CASE(t_release_drains_pending_futures)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [&]() {
-        auto pool = bbtco_make_copool(1);
+        auto pool = pool::CoPool::Create(1);
 
         /**
          * 唯一 worker 被占住，后续任务只能滞留在队列
@@ -580,7 +580,7 @@ BOOST_AUTO_TEST_CASE(t_release_seal_linearizes_default_submit)
     bbt::core::thread::CountDownLatch l{1};
 
     bbtco [&]() {
-        auto pool = bbtco_make_copool(1);
+        auto pool = pool::CoPool::Create(1);
 
         /**
          * 唯一 worker 进入后不再取队列：它在任务体里反复投递探针，直到探针被拒绝。

@@ -9,7 +9,7 @@
 #include <queue>
 #include <thread>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 /**
  * @brief DNS 阻塞解析的单 worker 任务池：getaddrinfo 等投到 worker 线程跑，协程经 CoWaiter 挂起。
@@ -83,4 +83,4 @@ private:
     std::unique_ptr<std::thread> m_thread;
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

@@ -6,7 +6,7 @@
  * @file DebugMgr.hpp：严格调试模式的配对记账，resume/yield 与事件注册/触发必须成对，失配即断言。
  *  调用点都在 BBT_COROUTINE_STRINGENT_DEBUG 下，默认构建不调用，但本类始终编译。
  */
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 /**
  * @brief 两张配对表的持有者：只登记、核销、断言，不参与调度决策；事件表存 weak_ptr，不延长等待对象寿命。
@@ -91,4 +91,4 @@ private:
     std::mutex m_event_map_mtx;
 };
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

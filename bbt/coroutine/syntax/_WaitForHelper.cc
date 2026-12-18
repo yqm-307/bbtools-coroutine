@@ -3,7 +3,7 @@
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/detail/LocalThread.hpp>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 /**
  * 挂起发生在构造里：先确认当前在协程上下文（否则断言），再让出到 fd 事件。
@@ -18,4 +18,4 @@ _WaitForHelper::_WaitForHelper(int fd, short event, int ms)
         throw std::runtime_error("wait for failed!");
 }
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

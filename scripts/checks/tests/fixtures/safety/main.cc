@@ -47,8 +47,8 @@ bbt_co_async void NotHolding(std::mutex& mutex)
 
 bbt_co_async void HoldingCoroutineLock()
 {
-    auto mutex = bbtco_make_comutex();
-    bbt::coroutine::sync::CoLockGuard<bbt::coroutine::sync::CoMutex> lock(mutex);
+    auto mutex = bbt::co::sync::CoMutex::Create();
+    bbt::co::sync::CoLockGuard<bbt::co::sync::CoMutex> lock(mutex);
     (void)bbtco_sleep(1);
 }
 

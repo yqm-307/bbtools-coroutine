@@ -5,7 +5,7 @@
 #pragma once
 #include <chrono>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 /**
  * @brief 等待截止时间：单调时钟（steady_clock）。
@@ -60,9 +60,9 @@ struct WaitOptions {
     Deadline deadline = Deadline::max();
 };
 
-} // namespace bbt::coroutine
+} // namespace bbt::co
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 /**
  * @brief 组合等待结果：首胜原因可区分（同窄接口 WaitStatus 的扩展口径）
@@ -132,4 +132,4 @@ struct CombinedWaitOptions {
     Deadline deadline = Deadline::max();
 };
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync

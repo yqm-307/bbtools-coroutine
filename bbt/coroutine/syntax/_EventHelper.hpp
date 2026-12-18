@@ -8,7 +8,7 @@
 #include <bbt/coroutine/detail/CoPoller.hpp>
 #include <bbt/coroutine/object/CoRuntimeOnly.hpp>
 
-namespace bbt::coroutine {
+namespace bbt::co {
 
 /**
  * @brief 把「fd/定时器就绪后跑一段回调」注册成一次性事件，bbtco_ev_* 宏的实现；宏里的临时 shared_ptr 表达式
@@ -67,4 +67,4 @@ private:
     bool m_arg_check_rlt{false};
 };
 
-} // namespace bbt::coroutine
+} // namespace bbt::co

@@ -133,8 +133,8 @@ BOOST_AUTO_TEST_CASE(t_context_honors_explicit_stack_size)
     const size_t page = static_cast<size_t>(getpagesize());
     const size_t request = 64 * 1024 + 1;
     const size_t expected = request + (page - request % page) % page;
-    bbt::coroutine::detail::Context large(request, []() {}, false);
-    bbt::coroutine::detail::Context medium(32 * 1024, []() {}, false);
+    bbt::co::detail::Context large(request, []() {}, false);
+    bbt::co::detail::Context medium(32 * 1024, []() {}, false);
     BOOST_CHECK_EQUAL(large.GetStackSize(), expected);
     BOOST_CHECK_EQUAL(medium.GetStackSize(), 32 * 1024);
 }
@@ -145,7 +145,7 @@ BOOST_AUTO_TEST_CASE(t_context_honors_explicit_stack_size)
  */
 BOOST_AUTO_TEST_CASE(t_factory_default_stack_size_without_runtime)
 {
-    using bbt::coroutine::detail::StackPool;
+    using bbt::co::detail::StackPool;
 
     ConfigGuard guard;
     auto* cfg = g_bbt_coroutine_config.get();
@@ -195,12 +195,12 @@ BOOST_AUTO_TEST_CASE(t_factory_default_stack_size_without_runtime)
 
 BOOST_AUTO_TEST_CASE(t_coroutine_stack_create)
 {
-    auto single_stack = bbt::coroutine::detail::Stack(1024 * 4);
+    auto single_stack = bbt::co::detail::Stack(1024 * 4);
 
-    std::vector<bbt::coroutine::detail::Stack> array;
+    std::vector<bbt::co::detail::Stack> array;
 
     for (int i = 0; i < 1000; ++i) {
-        array.push_back(bbt::coroutine::detail::Stack(1024 * 40));
+        array.push_back(bbt::co::detail::Stack(1024 * 40));
     }
 }
 
@@ -210,7 +210,7 @@ BOOST_AUTO_TEST_CASE(t_coroutine_stack_create)
  */
 BOOST_AUTO_TEST_CASE(t_stack_size_alignment_and_guard_layout)
 {
-    using bbt::coroutine::detail::Stack;
+    using bbt::co::detail::Stack;
     const size_t P = static_cast<size_t>(getpagesize());
     const size_t requests[] = {1, P - 1, P, P + 1, 12 * 1024, 16 * 1024 + 1, 64 * 1024};
 
@@ -263,7 +263,7 @@ BOOST_AUTO_TEST_CASE(t_stack_guard_page_subprocess_sigsegv)
         ::signal(SIGSEGV, SIG_DFL);
         ::signal(SIGBUS, SIG_DFL);
         ::signal(SIGABRT, SIG_DFL);
-        bbt::coroutine::detail::Stack stack(16 * 1024, true);
+        bbt::co::detail::Stack stack(16 * 1024, true);
 
         /**
          * 保护页最后一字节
@@ -289,7 +289,7 @@ BOOST_AUTO_TEST_CASE(t_stack_guard_page_subprocess_sigsegv)
     BOOST_REQUIRE(pid >= 0);
     if (pid == 0) {
         ::signal(SIGSEGV, SIG_DFL);
-        bbt::coroutine::detail::Stack stack(16 * 1024, false);
+        bbt::co::detail::Stack stack(16 * 1024, false);
         volatile char* first = stack.MemChunkBegin();
         *first = 1;
         for (size_t i = 0; i < stack.UseableSize(); i += P)
@@ -309,7 +309,7 @@ BOOST_AUTO_TEST_CASE(t_stack_guard_page_subprocess_sigsegv)
  */
 BOOST_AUTO_TEST_CASE(t_stack_clear_releases_and_is_idempotent)
 {
-    bbt::coroutine::detail::Stack stk(1024 * 64, false);
+    bbt::co::detail::Stack stk(1024 * 64, false);
     BOOST_REQUIRE(stk.MemChunkBegin() != nullptr);
     BOOST_REQUIRE(stk.MemChunkSize() > 0);
 
@@ -337,13 +337,13 @@ BOOST_AUTO_TEST_CASE(t_stack_clear_releases_and_is_idempotent)
  */
 BOOST_AUTO_TEST_CASE(t_stack_move_transfers_ownership)
 {
-    bbt::coroutine::detail::Stack a(1024 * 64);
+    bbt::co::detail::Stack a(1024 * 64);
     char* const p = a.MemChunkBegin();
     size_t const sz = a.MemChunkSize();
     BOOST_REQUIRE(p != nullptr);
     BOOST_REQUIRE(sz > 0);
 
-    bbt::coroutine::detail::Stack b(std::move(a));
+    bbt::co::detail::Stack b(std::move(a));
     BOOST_CHECK(a.MemChunkBegin() == nullptr);
     BOOST_CHECK(a.MemChunkSize() == 0);
     BOOST_CHECK(a.UseableSize() == 0);
@@ -365,7 +365,7 @@ BOOST_AUTO_TEST_CASE(t_stack_move_transfers_ownership)
  */
 BOOST_AUTO_TEST_CASE(t_stack_protect_layout_and_clear_resets_state)
 {
-    bbt::coroutine::detail::Stack s(1024 * 64, true);
+    bbt::co::detail::Stack s(1024 * 64, true);
     BOOST_REQUIRE(s.MemChunkBegin() != nullptr);
     BOOST_REQUIRE(s.UseableSize() > 0);
     BOOST_CHECK_EQUAL(s.StackBottom(), s.MemChunkBegin() + static_cast<size_t>(getpagesize()));
@@ -379,7 +379,7 @@ BOOST_AUTO_TEST_CASE(t_stack_protect_layout_and_clear_resets_state)
     /**
      * 真实归还后重新申请应成功（复用路径）
      */
-    bbt::coroutine::detail::Stack t(1024 * 64, true);
+    bbt::co::detail::Stack t(1024 * 64, true);
     BOOST_CHECK(t.MemChunkBegin() != nullptr);
     t.Clear();
     BOOST_CHECK(t.MemChunkBegin() == nullptr);
@@ -400,9 +400,9 @@ BOOST_AUTO_TEST_CASE(t_release_protect_failure_is_fail_stop)
     BOOST_REQUIRE(pid >= 0);
     if (pid == 0) {
         std::set_terminate([]() { ::_exit(kTerminateSentinel); });
-        bbt::coroutine::detail::Stack::_TestFailNextReleaseProtect();
+        bbt::co::detail::Stack::_TestFailNextReleaseProtect();
         {
-            bbt::coroutine::detail::Stack stack(16 * 1024, true);
+            bbt::co::detail::Stack stack(16 * 1024, true);
 
             /**
              * 解除保护失败 → 不得继续 free → terminate
@@ -428,7 +428,7 @@ BOOST_AUTO_TEST_CASE(t_release_protect_failure_is_fail_stop)
     BOOST_REQUIRE(pid >= 0);
     if (pid == 0) {
         std::set_terminate([]() { ::_exit(kTerminateSentinel); });
-        bbt::coroutine::detail::Stack stack(16 * 1024, true);
+        bbt::co::detail::Stack stack(16 * 1024, true);
         stack.Clear();
         const bool cleared = (stack.MemChunkBegin() == nullptr) && (stack.UseableSize() == 0);
         ::_exit(cleared ? kNormalExitCode : 9);
@@ -444,11 +444,11 @@ BOOST_AUTO_TEST_CASE(t_release_protect_failure_is_fail_stop)
  */
 BOOST_AUTO_TEST_CASE(t_invalid_stack_size_rejected_before_alloc)
 {
-    using bbt::coroutine::detail::Context;
-    using bbt::coroutine::detail::Coroutine;
-    using bbt::coroutine::detail::CoroutineCallback;
-    using bbt::coroutine::detail::Stack;
-    using bbt::coroutine::detail::StackPool;
+    using bbt::co::detail::Context;
+    using bbt::co::detail::Coroutine;
+    using bbt::co::detail::CoroutineCallback;
+    using bbt::co::detail::Stack;
+    using bbt::co::detail::StackPool;
 
     const size_t pool_alloc = g_bbt_stackpoll->AllocSize();
     const size_t pool_cur = g_bbt_stackpoll->GetCurCoNum();
@@ -500,8 +500,8 @@ BOOST_AUTO_TEST_CASE(t_invalid_stack_size_rejected_before_alloc)
  */
 BOOST_AUTO_TEST_CASE(t_pool_capacity_exhaustion_contract)
 {
-    using bbt::coroutine::detail::Context;
-    using bbt::coroutine::detail::StackPool;
+    using bbt::co::detail::Context;
+    using bbt::co::detail::StackPool;
 
     ConfigGuard guard;
     auto* cfg = g_bbt_coroutine_config.get();
@@ -541,7 +541,7 @@ BOOST_AUTO_TEST_CASE(t_pool_capacity_exhaustion_contract)
  */
 BOOST_AUTO_TEST_CASE(t_pool_reuses_exact_bucket_and_isolates_attributes)
 {
-    using bbt::coroutine::detail::StackPool;
+    using bbt::co::detail::StackPool;
 
     ConfigGuard guard;
     const size_t P = static_cast<size_t>(getpagesize());
@@ -656,7 +656,7 @@ BOOST_AUTO_TEST_CASE(t_pool_reuses_exact_bucket_and_isolates_attributes)
  */
 BOOST_AUTO_TEST_CASE(t_pool_reuses_recently_returned_stack)
 {
-    using bbt::coroutine::detail::StackPool;
+    using bbt::co::detail::StackPool;
 
     ConfigGuard guard;
     g_bbt_coroutine_config->m_cfg_static_coroutine = 0;
@@ -688,7 +688,7 @@ BOOST_AUTO_TEST_CASE(t_pool_reuses_recently_returned_stack)
  */
 BOOST_AUTO_TEST_CASE(t_pool_capacity_is_cross_bucket_and_atomic)
 {
-    using bbt::coroutine::detail::StackPool;
+    using bbt::co::detail::StackPool;
 
     ConfigGuard guard;
     const size_t kMax = 4;
@@ -743,7 +743,7 @@ BOOST_AUTO_TEST_CASE(t_pool_capacity_is_cross_bucket_and_atomic)
  */
 BOOST_AUTO_TEST_CASE(t_pool_concurrent_borrow_release_and_reclaim)
 {
-    using bbt::coroutine::detail::StackPool;
+    using bbt::co::detail::StackPool;
 
     ConfigGuard guard;
     g_bbt_coroutine_config->m_cfg_max_coroutine = 64;
@@ -861,8 +861,8 @@ BOOST_AUTO_TEST_CASE(t_pool_concurrent_borrow_release_and_reclaim)
  */
 BOOST_AUTO_TEST_CASE(t_pool_preload_creates_distinct_default_stacks)
 {
-    using bbt::coroutine::detail::Stack;
-    using bbt::coroutine::detail::StackPool;
+    using bbt::co::detail::Stack;
+    using bbt::co::detail::StackPool;
 
     ConfigGuard guard;
     auto* cfg = g_bbt_coroutine_config.get();
@@ -962,7 +962,7 @@ BOOST_AUTO_TEST_CASE(t_pool_preload_creates_distinct_default_stacks)
  */
 BOOST_AUTO_TEST_CASE(t_pool_release_unused_keeps_borrowed_and_onupdate_target)
 {
-    using bbt::coroutine::detail::StackPool;
+    using bbt::co::detail::StackPool;
 
     ConfigGuard guard;
     StackPool pool;
@@ -1041,9 +1041,9 @@ BOOST_AUTO_TEST_CASE(t_pool_release_unused_keeps_borrowed_and_onupdate_target)
  */
 BOOST_AUTO_TEST_CASE(t_pool_injected_failures_rollback_and_recover)
 {
-    using bbt::coroutine::detail::Context;
-    using bbt::coroutine::detail::Stack;
-    using bbt::coroutine::detail::StackPool;
+    using bbt::co::detail::Context;
+    using bbt::co::detail::Stack;
+    using bbt::co::detail::StackPool;
 
     ConfigGuard guard;
     StackPool pool;
@@ -1117,7 +1117,7 @@ BOOST_AUTO_TEST_CASE(t_pool_injected_failures_rollback_and_recover)
         bool threw = false;
         ThrowingCallable callable;
         try {
-            bbt::coroutine::detail::Context ctx(8 * 1024, callable, false);
+            bbt::co::detail::Context ctx(8 * 1024, callable, false);
         } catch (const std::runtime_error&) {
             threw = true;
         }
@@ -1139,8 +1139,8 @@ BOOST_AUTO_TEST_CASE(t_pool_injected_failures_rollback_and_recover)
  */
 BOOST_AUTO_TEST_CASE(t_context_releases_callables_before_stack_return)
 {
-    using bbt::coroutine::detail::Context;
-    using bbt::coroutine::detail::CoroutineCallback;
+    using bbt::co::detail::Context;
+    using bbt::co::detail::CoroutineCallback;
 
     const size_t baseline = g_bbt_stackpoll->GetCurCoNum();
 
@@ -1173,7 +1173,7 @@ BOOST_AUTO_TEST_CASE(t_context_releases_callables_before_stack_return)
  */
 BOOST_AUTO_TEST_CASE(t_stack_pool_releases_unused_stacks)
 {
-    bbt::coroutine::detail::StackPool pool;
+    bbt::co::detail::StackPool pool;
     auto* stack = pool.Apply();
     BOOST_REQUIRE(stack != nullptr);
     pool.Release(stack);

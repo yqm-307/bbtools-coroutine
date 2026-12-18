@@ -3,7 +3,7 @@
 #include <limits>
 #include <thread>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 GlobalConfig::GlobalConfig()
 {
@@ -114,4 +114,4 @@ const RuntimeConfigSnapshot& GlobalConfig::RuntimeSnapshot() const
     return pending;
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

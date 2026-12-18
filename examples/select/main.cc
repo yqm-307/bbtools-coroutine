@@ -3,13 +3,13 @@
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/sync/CoSelect.hpp>
 
-using namespace bbt::coroutine;
+using namespace bbt::co;
 
 int bbtco_main()
 {
-    auto left = Chan<int, 1>();
-    auto right = Chan<int, 1>();
-    auto written = Chan<int, 1>();
+    auto left = sync::Chan<int, 1>::Create();
+    auto right = sync::Chan<int, 1>::Create();
+    auto written = sync::Chan<int, 1>::Create();
     bbtco [right, written]() {
         (void)written->TryWrite(right->Write(42));
     };

@@ -9,7 +9,7 @@
 #include <bbt/coroutine/object/CoRuntimeOnly.hpp>
 #include <bbt/coroutine/syntax/Async.hpp>
 
-namespace bbt::coroutine::detail {
+namespace bbt::co::detail {
 
 template <class T, bool CrossDomainSafe> bbt_co_async T AsyncOperation<T, CrossDomainSafe>::Run() &&
 {
@@ -33,4 +33,4 @@ BindAsyncOperation(F&& callable, Args&&... args)
         });
 }
 
-} // namespace bbt::coroutine::detail
+} // namespace bbt::co::detail

@@ -9,7 +9,7 @@
 #include <vector>
 #include <bbt/coroutine/sync/Chan.hpp>
 
-namespace bbt::coroutine::sync {
+namespace bbt::co::sync {
 
 /**
  * @brief 从缓冲和零缓冲 Chan 的多个分支中选择至多一个。
@@ -99,6 +99,6 @@ private:
     bool m_has_default{false};
 };
 
-} // namespace bbt::coroutine::sync
+} // namespace bbt::co::sync
 
 #include <bbt/coroutine/sync/__TCoSelect.hpp>
