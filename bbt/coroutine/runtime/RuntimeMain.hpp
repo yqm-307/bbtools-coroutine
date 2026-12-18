@@ -137,6 +137,11 @@ public:
 
     /**
      * @brief 无 setup_runtime，将原生 main 的 argc/argv 透传给主协程入口。
+     *
+     * 运行时不复制 argv 数组或字符串，调用方须保证其在 RunWithArgs 返回前有效，
+     * 勿将借用带入 detached 任务。argc < 0 或 (argc > 0 && argv == nullptr)
+     * 在 setup/factory/Start 前返回 StartFailed/1；argc == 0 && argv == nullptr 允许。
+     * 拒参同样消耗单次进入门，后续重复调用返回 StartFailed/1。
      */
     bbt_co_native_only static Completion RunWithArgs(
         int argc,
@@ -146,7 +151,7 @@ public:
         const RuntimeOptions& options = {}) noexcept;
 
     /**
-     * @brief 执行 setup_runtime 并将原生 main 的 argc/argv 透传给主协程入口。
+     * @brief 执行 setup_runtime 并将原生 main 的 argc/argv 透传给主协程入口；借用与拒参契约同 RunWithArgs。
      */
     bbt_co_native_only static Completion RunWithSetupAndArgs(
         int argc,
@@ -157,7 +162,7 @@ public:
         const RuntimeOptions& options = {}) noexcept;
 
     /**
-     * @brief setup_runtime、argc/argv 透传与提交后 host hook 组合入口。
+     * @brief setup_runtime、argc/argv 透传与提交后 host hook 组合入口；借用与拒参契约同 RunWithArgs。
      */
     bbt_co_native_only static Completion RunWithSetupArgsAndHostHook(
         int argc,
@@ -168,7 +173,7 @@ public:
         const RuntimeOptions& options = {}) noexcept;
 
     /**
-     * @brief setup_runtime、argc/argv 透传与 RuntimeOptions 工厂组合入口。
+     * @brief setup_runtime、argc/argv 透传与 RuntimeOptions 工厂组合入口；借用与拒参契约同 RunWithArgs。
      */
     template <class OptionsFactory>
     bbt_co_native_only static Completion RunWithSetupArgsAndOptions(
@@ -181,6 +186,14 @@ public:
 
 private:
     bbt_co_native_only static Completion RunWithFactory(
+        void (*setup_runtime)(),
+        int (*main_task)(),
+        int (*pre_submit_native_callback)(),
+        HostHook host_hook,
+        const void* factory,
+        RuntimeOptions (*evaluate)(const void*)) noexcept;
+
+    bbt_co_native_only static Completion RunWithFactoryArgs(
         void (*setup_runtime)(),
         int (*main_task)(),
         int (*main_args_task)(int, char**),

@@ -387,18 +387,31 @@ BOOST_AUTO_TEST_CASE(args)
 
     const auto neg = RunArgsChild(4, "neg");
     BOOST_CHECK_EQUAL(neg.exit_code, 1);
-    BOOST_CHECK_MESSAGE(
-        neg.output.find("INVALID terminal=" + std::to_string(static_cast<int>(Terminal::StartFailed)) + " code=1\n")
-            != std::string::npos,
-        neg.output);
+    const auto expected_invalid = "INVALID terminal=" + std::to_string(static_cast<int>(Terminal::StartFailed))
+                                  + " code=1 setup=0 factory=0 hook=0 main=0 init=0 retry_terminal="
+                                  + std::to_string(static_cast<int>(Terminal::StartFailed)) + " retry_code=1\n";
+    BOOST_CHECK_MESSAGE(neg.output.find(expected_invalid) != std::string::npos, neg.output);
 
     const auto null_argv = RunArgsChild(4, "null");
     BOOST_CHECK_EQUAL(null_argv.exit_code, 1);
+    BOOST_CHECK_MESSAGE(null_argv.output.find(expected_invalid) != std::string::npos, null_argv.output);
+
+    const auto zero = RunArgsChild(4, "zero");
+    BOOST_CHECK_EQUAL(zero.exit_code, 5);
+    BOOST_CHECK_MESSAGE(zero.output.find("ARGS argc=0 ") != std::string::npos, zero.output);
     BOOST_CHECK_MESSAGE(
-        null_argv.output.find(
-            "INVALID terminal=" + std::to_string(static_cast<int>(Terminal::StartFailed)) + " code=1\n")
+        zero.output.find("ZERO terminal=" + std::to_string(static_cast<int>(Terminal::MainReturned)) + " code=5\n")
             != std::string::npos,
-        null_argv.output);
+        zero.output);
+
+    const auto threw = RunArgsChild(4, "throw_host");
+    BOOST_CHECK_EQUAL(threw.exit_code, 1);
+    BOOST_CHECK_EQUAL(Count(threw.output, "ARGS_HOST_DONE\n"), 1u);
+    BOOST_CHECK_MESSAGE(
+        threw.output.find(
+            "THREW terminal=" + std::to_string(static_cast<int>(Terminal::MainThrew)) + " code=1 main=1\n")
+            != std::string::npos,
+        threw.output);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

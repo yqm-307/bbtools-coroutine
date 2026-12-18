@@ -194,34 +194,31 @@ void ApplyOptions(const RuntimeOptions& options)
 RuntimeMain::Completion
 RuntimeMain::Run(int (*main_task)(), int (*native_hook)(), const RuntimeOptions& options) noexcept
 {
-    return RunWithFactory(
-        nullptr, main_task, nullptr, 0, nullptr, native_hook, nullptr, &options, [](const void* value) {
-            return *static_cast<const RuntimeOptions*>(value);
-        });
+    return RunWithFactory(nullptr, main_task, native_hook, nullptr, &options, [](const void* value) {
+        return *static_cast<const RuntimeOptions*>(value);
+    });
 }
 
 RuntimeMain::Completion RuntimeMain::RunWithSetup(
     void (*setup_runtime)(), int (*main_task)(), int (*native_hook)(), const RuntimeOptions& options) noexcept
 {
-    return RunWithFactory(
-        setup_runtime, main_task, nullptr, 0, nullptr, native_hook, nullptr, &options, [](const void* value) {
-            return *static_cast<const RuntimeOptions*>(value);
-        });
+    return RunWithFactory(setup_runtime, main_task, native_hook, nullptr, &options, [](const void* value) {
+        return *static_cast<const RuntimeOptions*>(value);
+    });
 }
 
 RuntimeMain::Completion RuntimeMain::RunWithSetupAndHostHook(
     void (*setup_runtime)(), int (*main_task)(), HostHook host_hook, const RuntimeOptions& options) noexcept
 {
-    return RunWithFactory(
-        setup_runtime, main_task, nullptr, 0, nullptr, nullptr, host_hook, &options, [](const void* value) {
-            return *static_cast<const RuntimeOptions*>(value);
-        });
+    return RunWithFactory(setup_runtime, main_task, nullptr, host_hook, &options, [](const void* value) {
+        return *static_cast<const RuntimeOptions*>(value);
+    });
 }
 
 RuntimeMain::Completion RuntimeMain::RunWithArgs(
     int argc, char** argv, int (*main_task)(int, char**), int (*native_hook)(), const RuntimeOptions& options) noexcept
 {
-    return RunWithFactory(
+    return RunWithFactoryArgs(
         nullptr, nullptr, main_task, argc, argv, native_hook, nullptr, &options, [](const void* value) {
             return *static_cast<const RuntimeOptions*>(value);
         });
@@ -235,7 +232,7 @@ RuntimeMain::Completion RuntimeMain::RunWithSetupAndArgs(
     int (*native_hook)(),
     const RuntimeOptions& options) noexcept
 {
-    return RunWithFactory(
+    return RunWithFactoryArgs(
         setup_runtime, nullptr, main_task, argc, argv, native_hook, nullptr, &options, [](const void* value) {
             return *static_cast<const RuntimeOptions*>(value);
         });
@@ -249,13 +246,25 @@ RuntimeMain::Completion RuntimeMain::RunWithSetupArgsAndHostHook(
     HostHook host_hook,
     const RuntimeOptions& options) noexcept
 {
-    return RunWithFactory(
+    return RunWithFactoryArgs(
         setup_runtime, nullptr, main_task, argc, argv, nullptr, host_hook, &options, [](const void* value) {
             return *static_cast<const RuntimeOptions*>(value);
         });
 }
 
 RuntimeMain::Completion RuntimeMain::RunWithFactory(
+    void (*setup_runtime)(),
+    int (*main_task)(),
+    int (*pre_submit_native_callback)(),
+    HostHook host_hook,
+    const void* factory,
+    RuntimeOptions (*evaluate)(const void*)) noexcept
+{
+    return RunWithFactoryArgs(
+        setup_runtime, main_task, nullptr, 0, nullptr, pre_submit_native_callback, host_hook, factory, evaluate);
+}
+
+RuntimeMain::Completion RuntimeMain::RunWithFactoryArgs(
     void (*setup_runtime)(),
     int (*main_task)(),
     int (*main_args_task)(int, char**),

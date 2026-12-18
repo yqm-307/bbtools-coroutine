@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <stdexcept>
 #include <bbt/coroutine/detail/GlobalConfig.hpp>
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/runtime/RuntimeMain.hpp>
@@ -17,7 +18,7 @@ std::atomic<int> g_setup_calls{0};
 std::atomic<int> g_host_calls{0};
 std::atomic<int> g_factory_calls{0};
 
-#if BBT_ARGS_VARIANT == 1 || BBT_ARGS_VARIANT == 2 || BBT_ARGS_VARIANT == 3
+#if BBT_ARGS_VARIANT == 1 || BBT_ARGS_VARIANT == 2 || BBT_ARGS_VARIANT == 3 || BBT_ARGS_VARIANT == 4
 void setup_runtime()
 {
     ++g_setup_calls;
@@ -26,7 +27,7 @@ void setup_runtime()
 }
 #endif
 
-#if BBT_ARGS_VARIANT == 3
+#if BBT_ARGS_VARIANT == 3 || BBT_ARGS_VARIANT == 4
 RuntimeOptions MakeOptions()
 {
     ++g_factory_calls;
@@ -36,7 +37,7 @@ RuntimeOptions MakeOptions()
 }
 #endif
 
-#if BBT_ARGS_VARIANT == 2
+#if BBT_ARGS_VARIANT == 2 || BBT_ARGS_VARIANT == 4
 int bbtco_main_host_hook(HostHookContext& context)
 {
     ++g_host_calls;
@@ -57,11 +58,28 @@ int bbtco_main_host_hook(HostHookContext& context)
 }
 #endif
 
+#if BBT_ARGS_VARIANT == 4
+std::atomic<int> g_hook_calls{0};
+std::atomic<int> g_main_calls{0};
+
+int NativeHook()
+{
+    ++g_hook_calls;
+    return 0;
+}
+#endif
+
 int bbtco_main(int argc, char* argv[])
 {
+#if BBT_ARGS_VARIANT == 4
+    ++g_main_calls;
+#endif
     if (!IsInCoroutineContext() || !g_scheduler->IsInitialized()) {
         std::puts("ARGS_FAIL context");
         return 9;
+    }
+    if (argc == 2 && argv != nullptr && argv[1] != nullptr && std::strcmp(argv[1], "--throw") == 0) {
+        throw std::runtime_error("args main boom");
     }
     std::printf("ARGS argc=%d", argc);
     for (int i = 1; i < argc; ++i) {
@@ -87,10 +105,45 @@ BBTCO_MAIN_WITH_SETUP_ARGS_AND_OPTIONS(MakeOptions())
 #else
 int main(int argc, char* argv[])
 {
-    const auto invalid = (argc >= 2 && std::strcmp(argv[1], "neg") == 0)
-                             ? RuntimeMain::RunWithArgs(-1, argv, &bbtco_main)
-                             : RuntimeMain::RunWithArgs(1, nullptr, &bbtco_main);
-    std::printf("INVALID terminal=%d code=%d\n", static_cast<int>(invalid.terminal), invalid.exit_code);
-    return invalid.exit_code;
+    const char* mode = (argc >= 2 && argv[1] != nullptr) ? argv[1] : "";
+    if (std::strcmp(mode, "neg") == 0 || std::strcmp(mode, "null") == 0) {
+        const auto invalid = std::strcmp(mode, "neg") == 0
+                                 ? RuntimeMain::RunWithSetupArgsAndOptions(
+                                       -1, argv, &setup_runtime, &bbtco_main, &NativeHook, MakeOptions)
+                                 : RuntimeMain::RunWithSetupArgsAndOptions(
+                                       1, nullptr, &setup_runtime, &bbtco_main, &NativeHook, MakeOptions);
+        const auto retry = RuntimeMain::RunWithArgs(0, nullptr, &bbtco_main);
+        std::printf(
+            "INVALID terminal=%d code=%d setup=%d factory=%d hook=%d main=%d init=%d retry_terminal=%d retry_code=%d\n",
+            static_cast<int>(invalid.terminal),
+            invalid.exit_code,
+            g_setup_calls.load(),
+            g_factory_calls.load(),
+            g_hook_calls.load(),
+            g_main_calls.load(),
+            g_scheduler->IsInitialized() ? 1 : 0,
+            static_cast<int>(retry.terminal),
+            retry.exit_code);
+        return invalid.exit_code;
+    }
+    if (std::strcmp(mode, "zero") == 0) {
+        const auto zero = RuntimeMain::RunWithArgs(0, nullptr, &bbtco_main);
+        std::printf("ZERO terminal=%d code=%d\n", static_cast<int>(zero.terminal), zero.exit_code);
+        return zero.exit_code;
+    }
+    if (std::strcmp(mode, "throw_host") == 0) {
+        char prog[] = "args";
+        char flag[] = "--throw";
+        char* fake_argv[] = {prog, flag, nullptr};
+        const auto threw =
+            RuntimeMain::RunWithSetupArgsAndHostHook(2, fake_argv, &setup_runtime, &bbtco_main, &bbtco_main_host_hook);
+        std::printf(
+            "THREW terminal=%d code=%d main=%d\n",
+            static_cast<int>(threw.terminal),
+            threw.exit_code,
+            g_main_calls.load());
+        return threw.exit_code;
+    }
+    return 99;
 }
 #endif
