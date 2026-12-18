@@ -418,7 +418,7 @@ def publish_context(ctx):
         if any(d.virtual or d.base for d in graph.decls.get(edge.target, ())):
             continue
         direct[edge.caller].add(edge.target)
-    reachable = graph.entries | graph.stack_entries | {
+    reachable = graph.stack_entries | {
         usr for usr, decls in graph.decls.items() if any(d.marked for d in decls)
     }
     queue = deque(reachable)
@@ -437,8 +437,8 @@ NEW_STACK = {
     'RegistCoroutineTaskOn': ('Scheduler', 'Scheduler.hpp', (1, 2)),
     'Create': ('Coroutine', 'Coroutine.hpp', (1,)),
 }
-CALLABLE_WRAPPERS = {'ImplicitCast', 'MaterializeTemporary', 'CXXBindTemporary', 'CXXConstruct',
-                     'CXXFunctionalCast', 'ExprWithCleanups', 'Paren', 'UnaryOperator'}
+CALLABLE_WRAPPERS = {'ImplicitCast', 'MaterializeTemporary', 'CXXBindTemporary', 'ExprWithCleanups', 'Paren'}
+STACK_CALLBACK_TYPES = {'std::function<void ()>', 'std::function<void (int, short)>'}
 
 
 class Collector:
@@ -614,7 +614,11 @@ class Collector:
             for ref in walk(node):
                 if ref['kind'] == 'DeclRef' and ref.get('detail') == 'bbtco_main':
                     if reference(ref) in self.ids:
-                        g.entries.add(self.ids[reference(ref)])
+                        usr = self.ids[reference(ref)]
+                        g.entries.add(usr)
+                        if g.collect_stack_domains:
+                            # The trusted macro's reference has no source range for symbolInfo.
+                            g.stack_entries.add(usr)
                         return
             g.gap(self.site(node), 'unresolved managed main')
             return
@@ -771,7 +775,16 @@ class Collector:
 
     def stack_callback(self, arg):
         """Unwrap a directly supplied callable, never chase an alias or a factory."""
-        while arg['kind'] in CALLABLE_WRAPPERS:
+        while (kind := arg['kind']) not in ('Lambda', 'DeclRef'):
+            if kind in ('CXXConstruct', 'CXXTemporaryObject', 'CXXFunctionalCast', 'CXXStaticCast', 'CStyleCast'):
+                # Include desugared runtime aliases, but never unwrap user constructors.
+                if not any(t.removeprefix('const ') in STACK_CALLBACK_TYPES for t in types(arg)[:2]):
+                    return
+            elif kind == 'UnaryOperator':
+                if arg.get('detail') != '&' or any('::*' in t for t in types(arg)):
+                    return
+            elif kind not in CALLABLE_WRAPPERS:
+                return
             parts = [c for c in children(arg) if c.get('role') == 'expression']
             if len(parts) != 1:
                 return
@@ -780,7 +793,8 @@ class Collector:
             return
         if arg['kind'] == 'Lambda':
             self.graph.stack_entries.add('lambda:' + ':'.join(map(str, self.site(arg))))
-        elif arg['kind'] == 'DeclRef' and ' Function ' in arg.get('arcana', ''):
+        # A direct CXXMethod DeclRef is an lvalue only for a static method.
+        elif re.search(r"\b(?:Function|lvalue CXXMethod) 0x[0-9a-f]+ '", arg.get('arcana', '')):
             end = arg['range']['end']
             infos = self.lookup('symbolInfo', dict(end, character=end['character'] - 1)) or []
             if len(infos) == 1 and infos[0].get('usr'):

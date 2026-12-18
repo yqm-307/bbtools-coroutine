@@ -81,19 +81,59 @@ int main() {
 #include <bbt/coroutine/detail/Coroutine.hpp>
 using bbt::coroutine::detail::Scheduler;
 using bbt::coroutine::detail::Coroutine;
+using bbt::coroutine::detail::CoroutineCallback;
 void named() { char named_obj[600]; }
-void startup(Scheduler& s) {
+void static_helper() { char helper_obj[600]; }
+struct X {
+  static void work() { char static_obj[600]; static_helper(); }
+  static void macro_work() { char macro_obj[600]; }
+};
+struct Ignore {
+  template<class T> Ignore(T) {}
+  void operator()() const {}
+};
+void unused() { char unused_obj[600]; }
+void startup(Scheduler& s, bbt::coroutine::pool::CoPool& pool,
+             bbt::coroutine::HostHookContext& host) {
   char submitter[600];
   s.RegistCoroutineTask([] { char reg[600]; });
   s.RegistCoroutineTask(16384, &named);
+  s.RegistCoroutineTask(&X::work);
+  s.RegistCoroutineTask(Ignore(&unused));
+  s.RegistCoroutineTask(CoroutineCallback([] { char alias_obj[600]; }));
+  bbtco Ignore([] { char ignored[600]; });
+  bbtco (X::macro_work);
+  bbtco std::function<void ()>{[] { char erased_obj[600]; }};
+  bbtco static_cast<CoroutineCallback>([] { char cast_obj[600]; });
+  bbtco_ev_t(1) std::function<void (int, short)>([](int, short) { char event_obj[600]; });
+  pool.Submit([] { char pool_obj[600]; });
+  host.OnMainTaskDone([] { char host_obj[600]; });
   Coroutine::Create(16384, [] { char created[600]; });
 }
+int bbtco_main() { char managed_obj[600]; return 0; }
+BBTCO_MAIN()
 '''
-        status, report = self.run_check(src,'S01')
-        self.assertEqual(status,0,report)
-        self.assertEqual({r['symbol']:r['facts']['stack_domain'] for r in report['findings']},
-                         dict(named_obj='coroutine_reachable',reg='coroutine_reachable',
-                              created='coroutine_reachable',submitter='unknown_domain'), report)
+        status, report = self.run_check(src, 'S01')
+        self.assertEqual(status, 0, report)
+        self.assertEqual(report['parsed'], ['entry.cc'])
+        self.assertCountEqual([(f['symbol'], f['facts']['stack_domain']) for f in report['findings']], [
+            ('named_obj', 'coroutine_reachable'),
+            ('reg', 'coroutine_reachable'),
+            ('static_obj', 'coroutine_reachable'),
+            ('helper_obj', 'coroutine_reachable'),
+            ('macro_obj', 'coroutine_reachable'),
+            ('alias_obj', 'coroutine_reachable'),
+            ('erased_obj', 'coroutine_reachable'),
+            ('cast_obj', 'coroutine_reachable'),
+            ('event_obj', 'coroutine_reachable'),
+            ('pool_obj', 'coroutine_reachable'),
+            ('created', 'coroutine_reachable'),
+            ('managed_obj', 'coroutine_reachable'),
+            ('submitter', 'unknown_domain'),
+            ('unused_obj', 'unknown_domain'),
+            ('ignored', 'unknown_domain'),
+            ('host_obj', 'unknown_domain'),
+        ])
 
     def test_targeted_submission_cuts_real_ast_edges_but_not_argument_evaluation(self):
         src = '''#include <bbt/coroutine/coroutine.hpp>
@@ -164,7 +204,8 @@ int main() {
         ctx = SimpleNamespace(root=self.root, sources={}, state={}, checks=frozenset(), exports_requested=True,
                               publish_context=exported.__setitem__)
         graph = ctx.state['graph'] = module.Graph(ctx)
-        graph.entries.add('entry')
+        graph.stack_entries.add('entry')
+        graph.entries.add('boundary')  # Suspension-only entries do not seed the stack graph.
         a, b, c, d = (('entry.cc',i,1) for i in range(1,5))
         for name, site in zip(('entry','helper','boundary','under_boundary'), (a,b,c,d)):
             graph.stack_sites[name].add(site)
