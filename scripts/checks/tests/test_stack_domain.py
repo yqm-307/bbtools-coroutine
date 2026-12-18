@@ -11,6 +11,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import test_plugin_cli as cli
+
 REPO = Path(__file__).resolve().parents[3]
 PLUGIN = REPO / 'scripts/checks/plugin.json'
 
@@ -23,19 +25,26 @@ class StackDomain(unittest.TestCase):
         cls.check = check.resolve(strict=True)
 
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         shutil.copytree(REPO / 'bbt', self.root / 'bbt')
 
     def run_check(self, source, *checks, options=()):
         name = 'entry.cc'
-        (self.root / name).write_text(source)
-        (self.root / 'compile_commands.json').write_text(json.dumps([dict(directory=str(self.root), file=name,
-            arguments=['g++','-std=c++17','-I',str(self.root),'-c',name])]))
+        file = self.root / name
+        compiler = shutil.which('c++') or shutil.which('g++')
+        if not compiler:
+            raise RuntimeError('c++ or g++ must be on PATH for the acceptance CDB')
+        file.write_text(source, encoding='utf-8')
+        commands = [dict(directory=str(self.root), file=str(file),
+                         arguments=[str(Path(compiler).absolute()), '-std=c++17',
+                                    '-I', str(self.root), '-fsyntax-only',
+                                    *cli.boost_include_args(), str(file)])]
+        (self.root / 'compile_commands.json').write_text(json.dumps(commands), encoding='utf-8')
         cmd = [sys.executable, '-IB', str(self.check),'--root',str(self.root),'--plugin',str(PLUGIN),
                '--tu',name,'--format','json']
         cmd += [arg for check in checks for arg in ('--check', check)]
         cmd += [arg for opt in options for arg in ('--option', opt)]
-        p = subprocess.run(cmd, text=True, capture_output=True, timeout=30)
+        p = subprocess.run(cmd, text=True, capture_output=True, timeout=60)
         try:
             report = json.loads(p.stdout)
         except json.JSONDecodeError:
