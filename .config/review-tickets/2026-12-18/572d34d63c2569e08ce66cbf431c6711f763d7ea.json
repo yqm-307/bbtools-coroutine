@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-18",
+  "commit": "572d34d63c2569e08ce66cbf431c6711f763d7ea",
+  "base": "f82f7a9fa75224ada1ab8f7577d6e18399f727e9",
+  "result": "pass",
+  "reviewer": "acpx reviewer",
+  "summary": "独立只读审查 PASS（0 P0/P1/P2，1 P3 非阻断）：README.md（160 行）新增「示例与核心特性展示」表格与 examples 构建运行引导，12 个示例目标与源码路径均与 examples/CMakeLists.txt、examples/README.md 及各源码一致。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "核对 8 行 12 个示例目标、源码链接、构建命令（ccache + flock + --parallel 2）与 docs/conventions.md §8，check-bbtools-docs 与 git diff --check 均通过。",
+      "evidence": {
+        "reviewer": "acpx reviewer",
+        "scope": "f82f7a9fa75224ada1ab8f7577d6e18399f727e9..572d34d63c2569e08ce66cbf431c6711f763d7ea: README.md"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      {
+        "rule_id": "R-005",
+        "priority": "P3",
+        "path": "README.md",
+        "line": 120,
+        "summary": "CoPool 示例描述“多规格 StackRequest 路由”可进一步精确为“按 StackRequest 指定栈规格路由”，与 examples/README.md:21 对齐。"
+      }
+    ]
+  }
+}
