@@ -26,6 +26,7 @@
 #include <boost/test/included/unit_test.hpp>
 #include <mutex>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -1675,16 +1676,24 @@ BOOST_AUTO_TEST_CASE(t_cowaiter_timeout_callback_oom_last_alloc)
 
     bbtco [waiter, &go_notify, &total, &deep_oom, &oom_count, &timeout_ret, &notify_ret, &status_bad, &req_bad, &done]() {
             /**
-         * 预热+计量：30ms 定时器窗口不依赖外部动作
-         */
+             * 使用超出 std::function SBO 的回调，确保在 wait_event 登记后仍有堆分配以覆盖 _RollbackWait。
+             */
+            const std::array<std::uint64_t, 4> pad{1, 2, 3, 4};
+            const detail::CoroutineOnYieldCallback cb = [pad]() {
+                return pad[0] == 1;
+            };
+
+            /**
+             * 预热+计量：30ms 定时器窗口不依赖外部动作
+             */
             {
-                const int r = waiter->WaitWithTimeoutAndCallback(30, [] { return true; });
+                const int r = waiter->WaitWithTimeoutAndCallback(30, cb);
                 if (r != 1)
                     req_bad.fetch_add(1);
             }
             {
                 OrdinalGuard g(0);
-                const int r = waiter->WaitWithTimeoutAndCallback(30, [] { return true; });
+                const int r = waiter->WaitWithTimeoutAndCallback(30, cb);
                 total.store(g.Seen(), std::memory_order_release);
                 if (r != 1)
                     req_bad.fetch_add(1);
@@ -1696,7 +1705,7 @@ BOOST_AUTO_TEST_CASE(t_cowaiter_timeout_callback_oom_last_alloc)
                 {
                     OrdinalGuard g(i);
                     try {
-                        waiter->WaitWithTimeoutAndCallback(30, [] { return true; });
+                        waiter->WaitWithTimeoutAndCallback(30, cb);
                     } catch (const std::bad_alloc&) {
                         caught = 1;
                     } catch (...) {
