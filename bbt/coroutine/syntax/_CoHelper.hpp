@@ -3,7 +3,10 @@
  * @brief bbtco / bbtco_noexcept / bbtco_desc 三个宏的运算符帮手。
  */
 #pragma once
+#include <type_traits>
+#include <utility>
 #include <bbt/coroutine/detail/Scheduler.hpp>
+#include <bbt/coroutine/object/CoRuntimeOnly.hpp>
 
 namespace bbt::coroutine {
 
@@ -41,6 +44,20 @@ public:
     void operator+(const detail::CoroutineCallback& co_func)
     {
         g_scheduler->RegistCoroutineTask(co_func, *m_regist_succ);
+    }
+
+    template <class F, std::enable_if_t<!std::is_same_v<std::decay_t<F>, detail::CoroutineCallback>, int> = 0>
+    void operator-(F&& co_func)
+    {
+        static_assert(!HasCoDomainRestriction_v<std::decay_t<F>>, "bbtco tasks cannot carry Co-only types");
+        g_scheduler->RegistCoroutineTask(std::forward<F>(co_func), m_desc);
+    }
+
+    template <class F, std::enable_if_t<!std::is_same_v<std::decay_t<F>, detail::CoroutineCallback>, int> = 0>
+    void operator+(F&& co_func)
+    {
+        static_assert(!HasCoDomainRestriction_v<std::decay_t<F>>, "bbtco tasks cannot carry Co-only types");
+        g_scheduler->RegistCoroutineTask(std::forward<F>(co_func), *m_regist_succ);
     }
 
 private:

@@ -3,7 +3,10 @@
  * @brief bbtco_ev_* 宏的事件帮手：一次性 fd/定时器事件的注册器。
  */
 #pragma once
+#include <type_traits>
+#include <utility>
 #include <bbt/coroutine/detail/CoPoller.hpp>
+#include <bbt/coroutine/object/CoRuntimeOnly.hpp>
 
 namespace bbt::coroutine {
 
@@ -34,6 +37,13 @@ public:
      * @return -1 参数检查失败（事件位为空）或 StartListen 失败，此时回调不会被调用；0 已登记。
      */
     int operator-(const ExtCoEventCallback& event_handle);
+
+    template <class F, std::enable_if_t<!std::is_same_v<std::decay_t<F>, ExtCoEventCallback>, int> = 0>
+    int operator-(F&& event_handle)
+    {
+        static_assert(!HasCoDomainRestriction_v<std::decay_t<F>>, "Event callbacks cannot carry Co-only types");
+        return operator-(ExtCoEventCallback(std::forward<F>(event_handle)));
+    }
 
 private:
     /**

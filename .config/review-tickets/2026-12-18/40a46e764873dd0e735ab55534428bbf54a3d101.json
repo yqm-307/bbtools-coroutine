@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-18",
+  "commit": "40a46e764873dd0e735ab55534428bbf54a3d101",
+  "base": "46d9376ea9c334b67d7d0a487585aa063d5ddf8f",
+  "result": "pass",
+  "reviewer": "acpx reviewer (read-only)",
+  "summary": "增量复核 40a46e7 通过：在 t_cowaiter_timeout_callback_oom_last_alloc 中使用超出 std::function SBO 的回调，使 wait_event 登记后的拷贝稳定触发堆分配并验证 _RollbackWait；定向测试 5/5 断言通过且 307/307 格式通过。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "独立只读 reviewer 复核 tests/coroutine/Test_sync_wait_regist_fail.cc 改动及定向单测、全仓格式，PASS。",
+      "evidence": {
+        "reviewer": "acpx reviewer (read-only)",
+        "scope": "46d9376ea9c334b67d7d0a487585aa063d5ddf8f..40a46e764873dd0e735ab55534428bbf54a3d101: tests/coroutine/Test_sync_wait_regist_fail.cc"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}

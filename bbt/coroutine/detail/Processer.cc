@@ -5,7 +5,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
+#include <utility>
+#include <bbt/core/clock/Clock.hpp>
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
 #include <bbt/coroutine/detail/CoPollEvent.hpp>
@@ -138,6 +141,14 @@ private:
     std::atomic_bool& m_busy;
 };
 
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+std::uint64_t DiagNowNs() noexcept
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+#endif
+
 } // namespace
 
 Processer::SPtr Processer::Create()
@@ -236,6 +247,13 @@ bool Processer::AddCoroutineTask(CoroutinePriority priority, Coroutine::Ptr coro
 bool Processer::_EnqueueAdmitted(CoroutinePriority priority, Coroutine::Ptr coroutine, bool notify)
 {
     AssertWithInfo(coroutine != nullptr, "coroutine is nullptr!");
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+
+    /**
+     * 仍由投递方持有；即使本地拒绝后改投全局，也保留同一次就绪起点。
+     */
+    coroutine->_StampDiagEnqueue();
+#endif
     if (!m_admission_open.load(std::memory_order_acquire))
         return false;
 
@@ -256,6 +274,8 @@ bool Processer::_EnqueueAdmitted(CoroutinePriority priority, Coroutine::Ptr coro
         coroutine,
         priority,
         g_bbt_coroutine_config->RuntimeSnapshot().processer_priority_runtime_budget_us[priority]);
+    if (enqueued)
+        m_base_admitted_count.fetch_add(1, std::memory_order_relaxed);
     _ReleaseEnqueueSlot();
     if (!enqueued)
 
@@ -479,7 +499,9 @@ void Processer::_Run()
         bool any_dequeued = false;
         bool retire_now = false;
 
-        // Bound each scheduling round so global checks and retirement stay responsive.
+        /**
+         * 限制单轮执行次数，避免全局队列检查和退役延迟过久。
+         */
         for (unsigned turn = 0; turn < 64; ++turn) {
             if (m_retire_requested.load(std::memory_order_acquire)) {
                 retire_now = true;
@@ -517,10 +539,42 @@ void Processer::_Run()
             m_co_swap_times++;
 #endif
 
+            const auto last = m_running_coroutine->m_last_processer_id;
+            if (last != BBT_COROUTINE_INVALID_PROCESSER_ID && last != m_id)
+                m_base_migrated_in_count.fetch_add(1, std::memory_order_relaxed);
+            m_running_coroutine->m_last_processer_id = m_id;
+            m_base_scheduled_count.fetch_add(1, std::memory_order_relaxed);
+
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+            const auto expected_gen = diagnostics::detail::ActiveGeneration();
+            const auto enqueue_gen = std::exchange(m_running_coroutine->m_diag_enqueue_gen, 0);
+            const auto enqueue_ns = std::exchange(m_running_coroutine->m_diag_enqueue_ns, 0);
+            const auto wake_ns = std::exchange(m_running_coroutine->m_diag_wake_ns, 0);
+            const auto co_id = m_running_coroutine->GetId();
+            const auto resume_ns =
+                bbt_unlikely(expected_gen != 0) && diagnostics::detail::TryAdmitSample(co_id, expected_gen)
+                    ? DiagNowNs()
+                    : 0;
+#endif
             {
                 BusyScope busy_scope(m_busy);
                 m_running_coroutine->Resume();
             }
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+            if (bbt_unlikely(resume_ns != 0) && diagnostics::detail::ActiveGeneration() == expected_gen) {
+                const auto ended_ns = DiagNowNs();
+                const auto ready_delay_ns = enqueue_gen == expected_gen && enqueue_ns != 0 ? resume_ns - enqueue_ns : 0;
+                const auto wake_to_resume_ns = enqueue_gen == expected_gen && wake_ns != 0 ? resume_ns - wake_ns : 0;
+                diagnostics::detail::RecordRunSlice(
+                    expected_gen,
+                    co_id,
+                    static_cast<std::int32_t>(m_id),
+                    ready_delay_ns,
+                    ended_ns - resume_ns,
+                    wake_to_resume_ns,
+                    ended_ns);
+            }
+#endif
             if (stall_warn) {
                 std::lock_guard<std::mutex> lock(m_exec_mutex);
                 m_executing = false;
@@ -551,10 +605,12 @@ void Processer::_Run()
                     g_scheduler->_WakeActiveWorkers();
                 }
 
-                // READY 发布后所有权可能立即转给其它 worker，此后不得再访问该协程。
                 yielded = nullptr;
             } else if (disposition == CoroutineYieldDisposition::FINAL) {
+                m_base_completed_count.fetch_add(1, std::memory_order_relaxed);
                 delete yielded;
+            } else {
+                m_base_suspended_count.fetch_add(1, std::memory_order_relaxed);
             }
         }
 
@@ -562,6 +618,7 @@ void Processer::_Run()
             break;
 
         if (!any_dequeued && GetExecutableNum() > 0) {
+            m_base_stall_loops.fetch_add(1, std::memory_order_relaxed);
 #ifdef BBT_COROUTINE_PROFILE
             m_stall_loop_count++;
 #endif
@@ -575,7 +632,9 @@ void Processer::_Run()
             _TryGetCoroutineFromGlobal();
         }
 
-        // After hook 放在 global 检查和快进 continue 之前，保持每轮 before/after 成对。
+        /**
+         * After hook 放在 global 检查和快进 continue 之前，保持每轮 before/after 成对。
+         */
         _DriverOnTick(ProcesserDriverPhase::AfterSchedule);
 
         if (any_dequeued && GetExecutableNum() > 0)
@@ -654,6 +713,24 @@ size_t Processer::_TryGetCoroutineFromGlobal()
 Coroutine::Ptr Processer::GetCurrentCoroutine()
 {
     return m_running_coroutine;
+}
+
+WorkerStats Processer::SnapshotBaseStats() const noexcept
+{
+    WorkerStats stats;
+    stats.processer_id = m_id;
+    stats.busy = m_busy.load(std::memory_order_relaxed);
+    stats.ready_queue_size = m_coroutine_queue.Size();
+    stats.scheduled_count = m_base_scheduled_count.load(std::memory_order_relaxed);
+    stats.completed_count = m_base_completed_count.load(std::memory_order_relaxed);
+    stats.suspended_count = m_base_suspended_count.load(std::memory_order_relaxed);
+    stats.steal_in_count = m_base_steal_in_count.load(std::memory_order_relaxed);
+    stats.steal_out_count = m_base_steal_out_count.load(std::memory_order_relaxed);
+    stats.migrated_in_count = m_base_migrated_in_count.load(std::memory_order_relaxed);
+    stats.global_pull_count = m_base_global_pull_count.load(std::memory_order_relaxed);
+    stats.stall_loops = m_base_stall_loops.load(std::memory_order_relaxed);
+    stats.admitted_count = m_base_admitted_count.load(std::memory_order_relaxed);
+    return stats;
 }
 
 uint64_t Processer::GetContextSwapTimes()
@@ -745,6 +822,16 @@ size_t Processer::Steal(Processer::SPtr thief)
     const size_t min_steal_num = g_bbt_coroutine_config->RuntimeSnapshot().processer_steal_once_min_task_num;
     expect_size = min_steal_num > size / 2 ? min_steal_num : size / 2;
 
+    /**
+     * 复用源 worker 的在途门禁：退役可并发关闭 admission，但须等这批 steal
+     * 的记账结束再排空退出，否则 reaper 可能先截取最终计数。
+     */
+    ++m_enqueue_inflight;
+    if (!m_admission_open.load(std::memory_order_seq_cst)) {
+        _ReleaseEnqueueSlot();
+        return 0;
+    }
+
     while (steal_num < expect_size) {
         auto* entity = m_coroutine_queue.Take();
         if (entity == nullptr)
@@ -768,6 +855,12 @@ size_t Processer::Steal(Processer::SPtr thief)
         ++steal_num;
     }
 
+    if (steal_num != 0) {
+        m_base_steal_out_count.fetch_add(steal_num, std::memory_order_relaxed);
+        thief->m_base_steal_in_count.fetch_add(steal_num, std::memory_order_relaxed);
+    }
+    _ReleaseEnqueueSlot();
+
 #ifdef BBT_COROUTINE_PROFILE
     g_bbt_profiler->OnEvent_StealSucc(steal_num);
     m_steal_count += steal_num;
@@ -788,6 +881,9 @@ void Processer::_DrainLocalToGlobal()
     while (auto* entity = m_coroutine_queue.Take()) {
         auto* item = entity->Task();
         const auto priority = static_cast<CoroutinePriority>(entity->Priority());
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+        item->_StampDiagEnqueue();
+#endif
         while (!g_scheduler->_EnqueueGlobal(priority, item))
             std::this_thread::yield();
 

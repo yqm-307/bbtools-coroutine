@@ -4,6 +4,7 @@
 #pragma once
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <bbt/coroutine/detail/CfsRunQueue.hpp>
 #include <exception>
@@ -13,6 +14,13 @@
 #include <bbt/core/Attribute.hpp>
 #include <bbt/coroutine/detail/interface/ICoroutine.hpp>
 #include <bbt/coroutine/detail/Context.hpp>
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+#include <bbt/coroutine/diagnostic/detail/DiagHooks.hpp>
+
+namespace bbt::coroutine::diagnostics::detail {
+class ScopedSyncWait;
+}
+#endif
 
 namespace bbt::coroutine::sync {
 class CoWaiter;
@@ -20,6 +28,8 @@ class CoMutex;
 } // namespace bbt::coroutine::sync
 
 namespace bbt::coroutine::detail {
+
+class Scheduler;
 
 enum FollowEventStatus {
     DEFAULT = 0,
@@ -257,6 +267,11 @@ private:
      * 先做取消预检与单测注入，注册失败则清 await、回滚 disposition。
      */
     bool _RegistAwaitEvent();
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    friend class diagnostics::detail::ScopedSyncWait;
+    void _StampDiagEnqueue() noexcept;
+    void _EndDiagPollWait() noexcept;
+#endif
     void _YieldArmedEvent();
 
     CoroutinePriority _WaitResumePriority(int event) noexcept;
@@ -307,6 +322,19 @@ private:
     std::shared_ptr<CoPollEvent> m_await_event{nullptr};
     mutable std::mutex m_await_mu;
     std::atomic_bool m_cancel_requested{false};
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    /* 投递方在发布前写入，取得执行权的 worker 在 Resume 前消费。 */
+    std::uint64_t m_diag_enqueue_ns{0};
+    std::uint64_t m_diag_enqueue_gen{0};
+    std::uint64_t m_diag_wake_ns{0};
+
+    /* CommitPark 前登记；挂起后交给唯一唤醒方清理。 */
+    diagnostics::detail::WaitToken m_diag_poll_wait_token;
+
+    /* 栈上凭证在 CommitPark 前发布，唤醒方在协程重新入队前取走。 */
+    std::atomic<diagnostics::detail::ScopedSyncWait*> m_diag_active_sync_wait{nullptr};
+    std::uint8_t m_diag_flag : 1;
+#endif
     std::exception_ptr m_exception;
     CoroutineOnYieldCallback m_co_onyield_callback{nullptr};
 
@@ -314,6 +342,13 @@ private:
      * 本次让出的去向，由 Coroutine::Yield* 写入、CommitYield 读出后交给 Processer。
      */
     CoroutineYieldDisposition m_yield_disposition{CoroutineYieldDisposition::MANUAL};
+
+    /* 仅首投绑定，独立驱动的 Coroutine 不计入调度器存量。 */
+    Scheduler* m_stats_scheduler{nullptr};
+    bool m_base_parked{false};
+
+    /* 只有持有协程执行权的 worker 读写，首次 Resume 不算迁移。 */
+    ProcesserId m_last_processer_id{BBT_COROUTINE_INVALID_PROCESSER_ID};
 
     /**
      * 挂起方在 CommitPark 发布前写入，完成方经事件状态的 acquire 读取。

@@ -1,6 +1,8 @@
 #include <atomic>
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <bbt/core/clock/Clock.hpp>
 #include <bbt/coroutine/detail/Coroutine.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>
 #include <bbt/coroutine/detail/Scheduler.hpp>
@@ -11,12 +13,23 @@
 #include <bbt/coroutine/detail/Profiler.hpp>
 #include <bbt/coroutine/utils/DebugPrint.hpp>
 #include <bbt/coroutine/detail/debug/DebugMgr.hpp>
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+#include <bbt/coroutine/diagnostic/detail/SyncWaitDiagnostics.hpp>
+#endif
 
 namespace bbt::coroutine::detail {
 
 typedef bbt::pollevent::EventOpt EventOpt;
 
 namespace {
+
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+std::uint64_t DiagNowNs() noexcept
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+#endif
 
 /**
  * 完成回调交付的是 Trigger 锁存的原始掩码：fd 位为底层 EventOpt 口径
@@ -93,6 +106,9 @@ Coroutine::Coroutine(StackLease stack, const CoroutineCallback& co_func)
               }
           })
     , m_id(_GenCoroutineId())
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    , m_diag_flag(0)
+#endif
 {
     m_run_status = CoroutineStatus::CO_RUNNABLE;
 #ifdef BBT_COROUTINE_PROFILE
@@ -102,6 +118,11 @@ Coroutine::Coroutine(StackLease stack, const CoroutineCallback& co_func)
 
 Coroutine::~Coroutine()
 {
+    if (m_stats_scheduler != nullptr) {
+        if (m_base_parked)
+            m_stats_scheduler->m_base_blocked_coroutines.fetch_sub(1, std::memory_order_relaxed);
+        m_stats_scheduler->m_base_live_coroutines.fetch_sub(1, std::memory_order_relaxed);
+    }
 
     /**
      * Assert(m_bind_processer_id != BBT_COROUTINE_INVALID_PROCESSER_ID);
@@ -302,6 +323,9 @@ void Coroutine::OnException(std::exception_ptr eptr) noexcept
         ev->UnRegist();
         _SetAwaitEvent(nullptr);
     }
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    _EndDiagPollWait();
+#endif
 }
 
 void Coroutine::RequestCancel() noexcept
@@ -410,10 +434,15 @@ bool Coroutine::_ParkOperation(
     if (!_RegistAwaitEvent())
         return false;
 
-    // The timer is an interrupt source, not a second await slot or resumption path.
+    /**
+     * 定时器只提供中断，不占第二个等待槽，也不另行恢复协程。
+     */
     std::shared_ptr<bbt::pollevent::Event> timer;
     auto disarm = [&]() {
         event->UnRegist();
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+        _EndDiagPollWait();
+#endif
         _SetAwaitEvent(nullptr);
         m_parked_us = 0;
     };
@@ -547,9 +576,33 @@ void Coroutine::_TestFailNextAwaitRegist() noexcept
     s_test_fail_await_regist.store(true, std::memory_order_release);
 }
 
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+void Coroutine::_StampDiagEnqueue() noexcept
+{
+    const auto expected_gen = diagnostics::detail::ActiveGeneration();
+    if (bbt_unlikely(expected_gen != 0) && (m_diag_enqueue_ns == 0 || m_diag_enqueue_gen != expected_gen)
+        && diagnostics::detail::TryAdmitSample(GetId(), expected_gen)) {
+        m_diag_enqueue_gen = expected_gen;
+        m_diag_enqueue_ns = DiagNowNs();
+        m_diag_wake_ns = 0;
+    }
+}
+
+void Coroutine::_EndDiagPollWait() noexcept
+{
+    if (m_diag_poll_wait_token.valid()) {
+        diagnostics::detail::RecordWaitEnd(m_diag_poll_wait_token, false);
+        m_diag_poll_wait_token = {};
+    }
+}
+#endif
+
 bool Coroutine::_RegistAwaitEvent()
 {
-    // CommitPark 前，取消或通知只能锁存结果，不能清空等待槽。
+
+    /**
+     * CommitPark 前，取消或通知只能锁存结果，不能清空等待槽。
+     */
     auto* await_event = m_await_event.get();
 
     /**
@@ -574,6 +627,33 @@ bool Coroutine::_RegistAwaitEvent()
          * 现场时戳：parked 起点；唤醒时清零
          */
         m_parked_us = bbt::core::clock::gettime_mono<bbt::core::clock::microseconds>();
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+
+        /**
+         * custom 事件即使带 fd 或定时器，也是同步原语的等待，不再按 poll 重复登记。
+         */
+        if (bbt_unlikely(diagnostics::detail::ActiveGeneration() != 0) && await_event->HasPollerSource()
+            && !(await_event->GetEvent() & POLL_EVENT_CUSTOM)) {
+            const auto worker = Processer::TryGetLocalProcesser();
+            const auto kind = await_event->GetFd() >= 0 ? diagnostics::WaitResourceKind::PollFd
+                                                        : diagnostics::WaitResourceKind::PollTimer;
+            const auto timeout = await_event->GetTimeout();
+            const auto timeout_ns = timeout > 0 ? static_cast<std::uint64_t>(timeout) * 1'000'000ULL : 0;
+            m_diag_poll_wait_token = diagnostics::detail::RecordWaitBegin(
+                GetId(),
+                worker ? static_cast<std::int32_t>(worker->GetId()) : -1,
+                kind,
+                0,
+                0,
+                diagnostics::HolderKind::None,
+                0,
+                0,
+                timeout_ns,
+                await_event->GetWaitEpoch(),
+                true,
+                true);
+        }
+#endif
         return true;
     }
 
@@ -628,6 +708,15 @@ CoroutineYieldDisposition Coroutine::CommitYield(ProcesserId processer_id)
         m_wait_processer_id = processer_id;
         const auto event = m_await_event;
         Assert(event != nullptr);
+
+        /**
+         * 注册与放弃等待的回滚发生在 CommitYield 之前。必须在 CommitPark 发布前记账，
+         * 因为它既可能同步消费早到的唤醒，也可能把协程交给另一个 worker。
+         */
+        if (m_stats_scheduler != nullptr) {
+            m_base_parked = true;
+            m_stats_scheduler->m_base_blocked_coroutines.fetch_add(1, std::memory_order_relaxed);
+        }
         event->CommitPark();
     }
 
@@ -666,6 +755,19 @@ CoroutinePriority Coroutine::_WaitResumePriority(int event) noexcept
 
 void Coroutine::OnCoPollEvent(const CoPollEvent& ev, int event, int custom_key)
 {
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+
+    /**
+     * 首胜方在重新入队前收尾；等待栈退出时看到凭证已摘取，不会重复结算。
+     */
+    if (auto* wait = m_diag_active_sync_wait.exchange(nullptr, std::memory_order_acq_rel))
+        diagnostics::detail::RecordWaitEnd(wait->m_token, false);
+
+    const auto expected_gen = diagnostics::detail::ActiveGeneration();
+    const auto wake_ns =
+        bbt_unlikely(expected_gen != 0) && diagnostics::detail::TryAdmitSample(GetId(), expected_gen) ? DiagNowNs() : 0;
+    _EndDiagPollWait();
+#endif
 
     /**
      * 唤醒原因掩码统一归一化为 PollEventType 保存：fd 位从回调交付的
@@ -716,6 +818,18 @@ void Coroutine::OnCoPollEvent(const CoPollEvent& ev, int event, int custom_key)
      */
     if (ev.HasPollerSource())
         g_bbt_poller->FlushDeferredEvents();
+    if (m_base_parked) {
+        m_base_parked = false;
+        m_stats_scheduler->m_base_blocked_coroutines.fetch_sub(1, std::memory_order_relaxed);
+    }
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+
+    /**
+     * 唤醒可能直接投递到全局队列，须在交出协程前记录就绪起点。
+     */
+    _StampDiagEnqueue();
+    m_diag_wake_ns = m_diag_enqueue_gen == expected_gen ? wake_ns : 0;
+#endif
     g_scheduler->OnActiveCoroutine(priority, this, m_wait_processer_id);
 }
 

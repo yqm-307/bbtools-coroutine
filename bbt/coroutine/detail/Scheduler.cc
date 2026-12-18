@@ -24,8 +24,25 @@
 #include <bbt/coroutine/detail/LocalThread.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>
 #include <bbt/coroutine/detail/debug/DebugMgr.hpp>
+#include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
 
 namespace bbt::coroutine::detail {
+namespace {
+std::atomic<const Scheduler*> g_stats_scheduler{nullptr};
+
+void AddWorkerCounters(WorkerStats& total, const WorkerStats& worker) noexcept
+{
+    total.scheduled_count += worker.scheduled_count;
+    total.completed_count += worker.completed_count;
+    total.suspended_count += worker.suspended_count;
+    total.steal_in_count += worker.steal_in_count;
+    total.steal_out_count += worker.steal_out_count;
+    total.migrated_in_count += worker.migrated_in_count;
+    total.global_pull_count += worker.global_pull_count;
+    total.stall_loops += worker.stall_loops;
+    total.admitted_count += worker.admitted_count;
+}
+} // namespace
 
 Scheduler::UPtr& Scheduler::GetInstance()
 {
@@ -36,8 +53,17 @@ Scheduler::UPtr& Scheduler::GetInstance()
      * 直接销毁仍被 worker 线程使用的对象，因此这里故意让持有者泄漏——不是
      * detach 线程，也不依赖“退出时没人用”的假设（atexit 顺序不可依赖）。
      */
-    static UPtr* _holder = new UPtr(new Scheduler());
+    static UPtr* _holder = [] {
+        auto* holder = new UPtr(new Scheduler());
+        g_stats_scheduler.store(holder->get(), std::memory_order_release);
+        return holder;
+    }();
     return *_holder;
+}
+
+const Scheduler* Scheduler::TryGetInstance() noexcept
+{
+    return g_stats_scheduler.load(std::memory_order_acquire);
 }
 
 /**
@@ -135,21 +161,32 @@ void Scheduler::RegistCoroutineTask(size_t stack_size, const CoroutineCallback& 
 void Scheduler::RegistCoroutineTask(
     StackRequest request, const CoroutineCallback& handle, const WaitOptions& wait, const char* desc)
 {
+    m_base_submitted_total.fetch_add(1, std::memory_order_relaxed);
+    Processer::SPtr proc;
+    try {
+        /**
+         * Acquire 可挂起，不能持 global/map/admission 锁。Context 完成前不发布任务；
+         * live 先于入队记账，拒绝时由原 owner 的析构冲销，避免先完成再记入存量。
+         */
+        auto lease = g_bbt_stackpoll->Acquire(request, wait);
+        std::unique_ptr<Coroutine> coroutine(Coroutine::Create(std::move(lease), handle, desc));
+        coroutine->m_stats_scheduler = this;
+        m_base_live_coroutines.fetch_add(1, std::memory_order_relaxed);
 
-    /**
-     * Acquire 可挂起，不能持 global/map/admission 锁。Context 完成前不发布任务。
-     */
-    auto lease = g_bbt_stackpoll->Acquire(request, wait);
-    std::unique_ptr<Coroutine> coroutine(Coroutine::Create(std::move(lease), handle, desc));
-    Processer::SPtr proc = AdmitFirstSubmit(m_global_queue_mutex, coroutine, [&](Coroutine::Ptr co) {
+        proc = AdmitFirstSubmit(m_global_queue_mutex, coroutine, [&](Coroutine::Ptr co) {
 #ifdef BBT_COROUTINE_STACK_TESTING
-        if (s_test_fail_submit.exchange(false))
-            return Processer::SPtr{};
+            if (s_test_fail_submit.exchange(false))
+                return Processer::SPtr{};
 #endif
-        return _LoadBlance2Proc(CO_PRIORITY_NORMAL, co);
-    });
-    if (proc == nullptr)
-        throw std::runtime_error("scheduler rejected coroutine task");
+            return _LoadBlance2Proc(CO_PRIORITY_NORMAL, co);
+        });
+        if (proc == nullptr)
+            throw std::runtime_error("scheduler rejected coroutine task");
+    } catch (...) {
+        m_base_rejected_total.fetch_add(1, std::memory_order_relaxed);
+        throw;
+    }
+    m_base_admitted_total.fetch_add(1, std::memory_order_relaxed);
     proc->_WakeDriver();
 #ifdef BBT_COROUTINE_PROFILE
     g_bbt_profiler->OnEvent_RegistCoroutine();
@@ -173,29 +210,38 @@ void Scheduler::RegistCoroutineTaskOn(ProcesserId target, const CoroutineCallbac
 void Scheduler::RegistCoroutineTaskOn(
     ProcesserId target, size_t stack_size, const CoroutineCallback& handle, const char* desc)
 {
-    if (!IsInitialized())
-        throw std::logic_error{"Scheduler::RegistCoroutineTaskOn: runtime not initialized"};
+    m_base_submitted_total.fetch_add(1, std::memory_order_relaxed);
+    Processer::SPtr admitted;
+    try {
+        if (!IsInitialized())
+            throw std::logic_error{"Scheduler::RegistCoroutineTaskOn: runtime not initialized"};
 
-    /**
-     * 目标必须来自已登记 worker 表；GetLocalProcesser 惰性创建的未登记
-     * P（如主线程）不在表内，直接拒绝，不做静默回退。
-     */
-    Processer::SPtr proc = _FindActiveProcesser(target);
-    if (proc == nullptr)
-        throw std::invalid_argument{"Scheduler::RegistCoroutineTaskOn: invalid target processer"};
+        /**
+         * 目标必须来自已登记 worker 表；GetLocalProcesser 惰性创建的未登记
+         * P（如主线程）不在表内，直接拒绝，不做静默回退。
+         */
+        Processer::SPtr proc = _FindActiveProcesser(target);
+        if (proc == nullptr)
+            throw std::invalid_argument{"Scheduler::RegistCoroutineTaskOn: invalid target processer"};
 
-    std::unique_ptr<Coroutine> coroutine(
-        Coroutine::Create(stack_size, handle, g_bbt_coroutine_config->RuntimeSnapshot().stack_protect, desc));
-    /**
-     * 成功即把此后不再使用的 proc 移入返回值，省去一次引用计数；失败不移动，
-     * proc 仍持有目标。锁外 Wake 的强引用由 admitted 持有。
-     */
-    const Processer::SPtr admitted = AdmitFirstSubmit(m_global_queue_mutex, coroutine, [&](Coroutine::Ptr co) {
-        return proc->AddCoroutineTask(CO_PRIORITY_NORMAL, co) ? std::move(proc) : nullptr;
-    });
-    if (admitted == nullptr)
-        throw std::invalid_argument{"Scheduler::RegistCoroutineTaskOn: target processer is retiring"};
+        std::unique_ptr<Coroutine> coroutine(
+            Coroutine::Create(stack_size, handle, g_bbt_coroutine_config->RuntimeSnapshot().stack_protect, desc));
+        coroutine->m_stats_scheduler = this;
+        m_base_live_coroutines.fetch_add(1, std::memory_order_relaxed);
 
+        /**
+         * 成功时转移 proc 的引用，由 admitted 持有到锁外 Wake；失败时原 owner 回滚 live。
+         */
+        admitted = AdmitFirstSubmit(m_global_queue_mutex, coroutine, [&](Coroutine::Ptr co) {
+            return proc->AddCoroutineTask(CO_PRIORITY_NORMAL, co) ? std::move(proc) : nullptr;
+        });
+        if (admitted == nullptr)
+            throw std::invalid_argument{"Scheduler::RegistCoroutineTaskOn: target processer is retiring"};
+    } catch (...) {
+        m_base_rejected_total.fetch_add(1, std::memory_order_relaxed);
+        throw;
+    }
+    m_base_admitted_total.fetch_add(1, std::memory_order_relaxed);
     admitted->_WakeDriver();
 #ifdef BBT_COROUTINE_PROFILE
     g_bbt_profiler->OnEvent_RegistCoroutine();
@@ -407,6 +453,53 @@ size_t Scheduler::GetProcesserExitedUnjoinedNum()
 ProcesserScalingMode Scheduler::GetProcesserScalingMode()
 {
     return m_scaling_mode.load(std::memory_order_acquire);
+}
+
+SchedulerStats Scheduler::GetBaseStats() const noexcept
+{
+    SchedulerStats stats;
+    StampBaseStats(stats);
+    stats.submitted_total = m_base_submitted_total.load(std::memory_order_relaxed);
+    stats.admitted_total = m_base_admitted_total.load(std::memory_order_relaxed);
+    stats.rejected_total = m_base_rejected_total.load(std::memory_order_relaxed);
+    stats.live_coroutines = m_base_live_coroutines.load(std::memory_order_relaxed);
+    stats.blocked_coroutines = m_base_blocked_coroutines.load(std::memory_order_relaxed);
+    if (!IsInitialized())
+        return stats;
+
+    std::lock_guard<std::mutex> lock(m_processer_map_mutex);
+    stats.active_workers = m_processer_map.size();
+    stats.retired_workers_total = m_base_retired_workers_total.load(std::memory_order_relaxed);
+    uint64_t global_ready = 0;
+    for (const auto& lane : m_global_coroutine_queue)
+        global_ready += lane.size_approx();
+    stats.global_ready_queue_size = global_ready;
+    stats.ready_coroutines = global_ready;
+    try {
+        stats.workers.reserve(m_processer_map.size());
+    } catch (...) {
+        stats.details_complete = false;
+    }
+    WorkerStats total = m_retired_worker_totals;
+    for (const auto& record : m_workers) {
+        const auto& proc = *record->m_processer;
+        const auto worker = proc.SnapshotBaseStats();
+        AddWorkerCounters(total, worker);
+        stats.running_coroutines += worker.busy;
+        stats.ready_coroutines += worker.ready_queue_size;
+        if (proc._IsActive() && stats.details_complete)
+            stats.workers.push_back(worker);
+    }
+    stats.scheduled_total = total.scheduled_count;
+    stats.completed_total = total.completed_count;
+    stats.suspended_total = total.suspended_count;
+    stats.steal_in_total = total.steal_in_count;
+    stats.steal_out_total = total.steal_out_count;
+    stats.migrated_in_total = total.migrated_in_count;
+    stats.global_pull_total = total.global_pull_count;
+    stats.stall_loops = total.stall_loops;
+    stats.worker_admitted_total = total.admitted_count;
+    return stats;
 }
 
 Processer::SPtr Scheduler::_FindActiveProcesser(ProcesserId id)
@@ -831,6 +924,8 @@ size_t Scheduler::GetCoroutineFromGlobal(CoroutinePriority priority, size_t size
     size_t count = 0;
     Coroutine::Ptr item = nullptr;
     while (count < size && m_global_coroutine_queue[priority].try_dequeue(item)) {
+        owner.m_base_global_pull_count.fetch_add(1, std::memory_order_relaxed);
+
         /**
          * notify = false
          */
@@ -1441,6 +1536,8 @@ void Scheduler::_ReapRetiredWorkers()
             std::lock_guard<std::mutex> lock(m_processer_map_mutex);
             for (auto it = m_workers.begin(); it != m_workers.end(); ++it) {
                 if (it->get() == claimed.get()) {
+                    AddWorkerCounters(m_retired_worker_totals, claimed->m_processer->SnapshotBaseStats());
+                    m_base_retired_workers_total.fetch_add(1, std::memory_order_relaxed);
                     m_workers.erase(it);
                     break;
                 }

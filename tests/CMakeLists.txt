@@ -228,6 +228,8 @@ add_dependencies(Test_runtime_main Runtime_main_child_0 Runtime_main_child_1 Run
                  Runtime_main_child_6 Runtime_main_child_7)
 
 bbt_unit_test(Test_runtime_objects TIMEOUT 30 LABELS "unit")
+bbt_unit_test(Test_runtime_base_stats TIMEOUT 30 LABELS "unit;smoke")
+bbt_unit_test(Test_diagnostics TIMEOUT 30 LABELS "unit")
 bbt_unit_test(Test_async_syntax TIMEOUT 20 LABELS "unit")
 bbt_unit_test(Test_coroutine_exception LABELS "smoke;unit" TIMEOUT 60)
 bbt_unit_test(Test_coroutine_cancel TIMEOUT 10 LABELS "unit")

@@ -262,14 +262,22 @@ Hook 属于核心适配层，目标是参考 libco 的方式，尽可能将其�
 bool IsInCoroutineContext();
 void RequireCoroutineContext(); // 在受管协程外抛 std::logic_error
 
-class CoRuntimeOnly {
+class BBT_CO_DOMAIN_CLASS_ATTR CoRuntimeOnly {
 public:
     static bool IsInCoroutineContext();
     static void RequireCoroutineContext();
 };
 ```
 
-`CoRuntimeOnly` 是无状态、无虚函数的能力标记与检查转发层；它不删除复制/移动，不自动检查构造/析构，不保存 TLS、线程 id、对象 owner 或计数。静态成员只转调 namespace 函数，真源仍为 `GetLocalCoroutineId()`。重要入口在副作用、入队、加锁或提交等待责任前检查；普通 getter、值对象、原生回调的短路径不机械注入检查。Release 构建同样执行 gate；使用 `result` 的重要接口直接调用 bool 查询并返回既有 `InvalidContext`/`operation_not_permitted`，不走 Require→throw→catch，也不让异常穿过非抛出公共接口。
+`CoRuntimeOnly` 是无状态、无虚函数、可平凡复制的类型标记。执行域约束覆盖整个类型和派生类：构造、复制、移动、析构、静态工厂、私有方法和不挂起的 getter 都只在受管协程中使用。公共参数、返回值、字段和回调不得把直接操作或保活该对象的能力交到域外；改用能独立生存的普通值快照。受管协程可以直接构造栈对象，不要求统一工厂；普通值类型不因此受限。不能通过泛化基类、虚接口或成员例外扩大可用域。
+
+`bbt_co_domain_only` 和 `bbt_co_native_only` 只标记确有执行域前提的函数或回调入口，例如 `RuntimeMain::Run*` 只允许原生宿主调用；标记不切换执行域，也不授予新的调用权限。`bbt_co_async` / `bbt_co_await` 仍只描述挂起；不挂起与不限域是两回事。域注解只在 Clang 下展开为属性。
+
+跨域提交模板在擦除类型前用 `HasCoDomainRestriction` 拒绝可见的 Co-only 可调用对象及其包装；`bbt_co_bind` 还检查实参和结果类型。受限的绑定操作只能在当前协程用 `Run()` 消费，不能交给 `bbt_co_fire`。普通编译不会分析 lambda 捕获字段、任意用户类型的字段或已经擦除的目标；通过类型检查不代表释放域已证明。完整检查要求使用匹配的严格检查器，无法证明受限调用或释放域时不得放行。
+
+任务体内的自动对象在协程栈上按 C++ 规则析构：正常返回或异常展开时仍处于受管协程；取消是协作式的，只有任务实际退出才会展开其栈。任务闭包是另一份所有权：正常或异常终态下，`Processer` 切回原生调度栈后销毁 `Context`，依次清空 on-yield 回调和任务回调，再归还协程栈。首投失败不会执行任务体，也不会为了析构临时进入协程；尚未移交的任务和闭包副本由提交侧回滚释放。事件登记、池排空和宿主回调撤销也可能在非协程域释放闭包。不能以「任务在协程中运行」推断各闭包副本也在那里析构；无法证明时只跨域传数据、关闭请求和完成状态，在任务体内构造对象或取得有明确寿命的协程侧借用。
+
+标记不自动检查构造/析构，也不保存 TLS、线程 id、对象 owner 或计数。两个静态成员只转调 namespace 函数，真源仍为 `GetLocalCoroutineId()`；需要从原生域查询时用 namespace 函数。动态边界已有的运行时检查仍在副作用、入队、加锁或提交等待责任前执行，Release 同样保留；不为普通 getter 或值对象机械注入检查。使用 `result` 的重要接口直接调用 bool 查询并返回既有 `InvalidContext`/`operation_not_permitted`，不走 Require→throw→catch，也不让异常穿过非抛出公共接口。
 
 ### 12.2 `bbtco_main` 主入口与 `RuntimeMain`
 
@@ -406,6 +414,7 @@ BBTCO_MAIN_WITH_OPTIONS(MainOptions())
 - 提交前 hook 是原生回调：运行时已启动，但主协程尚未提交，回调在原生主线程上执行；不得挂起、不得调用 `bbtco_*`/Co 等待原语，也不能等待 Engine ready/closed/physical-released、执行 Engine::Run/native join 或阻塞等待 Co worker。运行时配置已在 Start 前冻结；Engine/资源的装配与启动参数在主 Co 任务内、首次 Engine Run 前冻结，不混淆两次 Start。hook 非零则不提交主任务，进程退出码取该返回值；hook 抛异常即 `HookThrew`，按失败退出，不逃出原生主线程。
 - 提交后 host hook 在提交成功之后、同一原生主线程、主任务并发运行期间执行一次。它只做宿主 native 工作的阻塞入口（framework 用它调用一次 `Engine::Run`），不能调用 Co 原语、不能提交主任务、不能假设主任务已发布任何状态；需要主任务的装配结果时用 `HostHookContext::OnMainTaskDone`/`MainTaskDone` 协调，并自行给有限等待。
 - host hook 完成与主任务完成都必须到达后运行时才返回。主任务（含未捕获异常）完成时运行时恰好一次调用已登记的 `OnMainTaskDone`；登记可在 hook 内任意时刻发生，若主任务已完成则立即在登记线程回调，回调一律在运行时内部锁之外执行（不持锁调用 hook 代码）。回调寿命只到 host hook 返回或抛异常为止：hook 先结束时运行时在同一线程丢弃未取出的登记，此后不再发起新回调，主任务之后完成既不丢失完成记录（仍兑现唯一 `MainCompletion`）也不会再调用该登记；但清除登记无法撤销已与完成路径竞争而取出的回调，它可能在 hook 返回后仍在执行，因此闭包必须以值或自有共享状态捕获，运行时不保护任意 hook 栈引用。已发起的回调返回后运行时才发布主任务完成记录，`RuntimeMain` 返回时不存在本登记的在途回调；hook 抛异常同样按 `HostHookThrew` 收口并丢弃未取出的登记。该寿命规则只扩展既有单槽登记，不新增通用回调注册表，也不改提交前初始化 hook 与既有 `Run`/`BBTCO_MAIN*` 的兼容面。hook 先返回时运行时继续等主任务；主任务先完成时运行时继续等 hook 返回。完成记录仍只有一个，优先级：host hook 返回非零 → `HostHookFailed`（取该值）；host hook 抛出异常 → `HostHookThrew`（1）；主任务未捕获异常 → `MainThrew`（1）；否则 `MainReturned`（取主任务返回值）。提交前 hook 非零/抛异常仍为 `HookRejected`/`HookThrew`（主任务不提交）。
+- `OnMainTaskDone` 在完成发布前登记时，由主协程在发布路径上同步调用；完成发布后登记时，由原生登记线程立即调用。同一回调必须在两种域都可调用（`Unconstrained`），不能调用 `CoOnly` 或 `NativeOnly` 接口，也不能捕获 `CoRuntimeOnly` 能力。
 - 两向退出是宿主责任，不是运行时的取消能力：主任务结束如何让 host hook 的阻塞调用返回（例如对共享 Engine 发 `RequestClose`），以及 host hook 失败如何让主任务结束（例如让主任务的有限等待观察到失败），都由 hook 与主任务之间的应用层约定保证；运行时只保证通知恰好一次、返回前两边都结束，不提供第二个取消通道，也不用 `result.get()` 前后换位掩盖死等。
 - 主任务是一个普通受管协程，使用启动配置的默认栈请求（默认尺寸与保护属性），可正常 `bbt_co_await`。主任务正常返回即 `MainReturned`，进程退出码取其 `int` 返回值；未捕获异常在运行时边界转换为非零退出码。
 - 启动失败、hook 拒绝、提交失败、主任务返回/异常、host hook 返回/异常各自恰好兑现一次 `MainCompletion`（内部完成记录，仅一个 native 等待者）；重复 `RuntimeMain::Run`、在受管协程内调用或在 hook 中重入返回明确失败，不再次启动运行时、不进入永久等待、不重复通知。
@@ -423,7 +432,11 @@ virtual ~ICoObject() = default;
 virtual CoObjectInfo GetObjectInfo() const = 0;
 ```
 
-现有 `CoObjectInfo { CoObjectId id; std::string kind; std::string name; }` 仍是进程内身份快照；它不携带代际、owner、受管协程上下文或 fd 状态。coroutine 的 object 层有无反射、无 Boost 依赖的 `ManagerBase<TKey,TMember>`/`MemberBase<TKey,TMember>` 通用机制；它只提供创建提交、成员初始化、销毁通知和最小记账，不建立第二套对象表。`CoObject` 复用现有身份分配，`MakeCoObject` 只是薄转发到同一 Manager creator，不重新分配 ID 或重复登记。
+现有 `CoObjectInfo { CoObjectId id; std::string kind; std::string name; }` 仍是进程内身份快照；它不携带代际、owner、受管协程上下文或 fd 状态。`CreateObjectInfo(kind, name)` 只分配身份，不登记对象，也不改变任何 Manager 统计；`CoObject(kind, name)` 直接复用这一入口。
+
+`MakeCoObject`、`CoObjectManager`/`GetCoObjectManager`、`GetCoObjectStats` 仅为兼容保留，runtime、infra、framework 的生产代码均不调用。infra 的 `Engine`、`CoRpcClient`、`CoRpcServer` 与 framework 的 `CoApp`、`CoService`、`CoComponent`、`CoActor` 在各自层维护生命周期统计。观测与 Co-only 相互独立：native `Engine` 仍统计生命周期，但不因此继承 `CoRuntimeOnly`。
+
+兼容机制仍由不依赖反射或 Boost 的 `ManagerBase<TKey,TMember>`/`MemberBase<TKey,TMember>` 提供，只负责创建提交、成员初始化、销毁通知和最小记账。`MakeCoObject` 薄转发到默认 Manager 的 creator，不重新分配 ID 或重复登记。
 
 ```cpp
 class CoObject : public ICoObject { /* existing identity + observation; no owner */ };
@@ -438,22 +451,22 @@ CoObjectStats GetCoObjectStats(std::string_view kind) noexcept;
 template<class T, class Creator>
 auto MakeCoObject(std::string kind, std::string name, Creator&& creator)
     -> decltype(std::forward<Creator>(creator)());
-// creator 是立即调用的零参闭包，返回 T 已有的合法 owner/deleter。
 ```
 
-对象创建口径：`ManagerBase<TKey,TMember>::Create(key, kind, name, creator)` 实施唯一构造/登记/提交，`MakeCoObject<T>` 只是绑定同一 CoObject manager 的薄转发；不保留第二个默认 `unique_ptr<T>` 工厂。creator 在调用者已有权限域形成，只在上下文检查之后调用一次；返回非空 `unique_ptr<T,D>`、`shared_ptr<T>` 或可解引用的合法既有 owner，失败抛既有构造/登记错误。工厂只借用对象做 Member 初始化，不接管 deleter、不缓存 creator 或 owner。framework 可在已有 `ConstructKey` 权限域捕获 key，闭包中以 `Registry::NewManaged<T>(key, ...)` 和 `Registry::DeleteManaged<T>` 建立类型化 owner，观测提交后再转入原有擦除 owner；Registry 的访问权限不转移给工厂或 `default_delete`。
+兼容工厂的创建口径：`ManagerBase<TKey,TMember>::Create(key, kind, name, creator)` 实施唯一构造/登记/提交，不另设默认 `unique_ptr<T>` 工厂。creator 是在调用者已有权限域形成的零参闭包，只在上下文检查之后调用一次；返回非空 `unique_ptr<T,D>`、`shared_ptr<T>` 或可解引用的合法既有 owner，失败抛既有构造/登记错误。工厂只借用对象做 Member 初始化，不接管 deleter、不缓存 creator 或 owner。
 
 creator 的唯一提交顺序是：先为 Co-only T 做上下文检查；调用合法 creator 完整构造 T；复用对象已有 `CoObjectInfo`（没有时才分配一次）；把 `MemberBase` 初始化为 `weak_ptr<Manager>`、key 和独立最小记账状态；完成观测登记后再提交一次创建计数并把原 owner 交付。受限 protected/private 析构不开放，`std::default_delete<T>` 不是统一前置条件；已有 `unique_ptr<T,D>`、Registry 的类型化擦除 owner 或其他合法 owner 形态都可保留。
 
-创建或观测登记在提交前失败时，原 owner 立即释放，Member 析构不得误发 `OnMemberDestroy`/destroy 记账。外部 framework/infra 安装、依赖绑定和业务发布是另一笔事务；发布前失败时释放已经成功创建的对象，实际析构形成一对 created/destroyed，`alive` 回到安装前基线，不撤销历史 created。已发布对象的 `OnInstall` 失败若按 framework 原语义保留为 `InstallFailed`，则继续计 alive，直到显式卸载及实际析构才计 destroyed；不能为了计数回基线暗改失败状态或提早释放。
+创建或观测登记在提交前失败时，原 owner 立即释放，Member 析构不得误发 `OnMemberDestroy`/destroy 记账。framework/infra 的层内统计同样区分实际创建/析构与安装、依赖绑定和业务发布：发布前失败释放已经创建的对象，实际析构形成一对 created/destroyed，不撤销历史 created；若 `OnInstall` 失败的已发布对象按 framework 原语义保留为 `InstallFailed`，则继续计 alive，直到实际析构。
 
 Manager 的共享对象索引只保存 `weak_ptr`；查询用一次 `if (auto owner = weak.lock())` 取得短暂局部强引用，立即完成快照后释放，不先 `expired()` 再 `lock()`，不缓存、不跨等待持有。独占对象只保存 ID/kind/name 与计数元数据，不为观测改成 `shared_ptr`。Manager 销毁先于成员时，Member 只依赖独立最小记账状态安全完成一次销毁计数；它不反向保活成员，也不要求调用已经失效的 Manager。失效索引沿既有查询/注销清理，不另起线程。成员析构路径必须 `noexcept`、不挂起、不调用业务虚回调、不访问派生对象；manager/Registry、在途任务和 native 物理回收 owner 的必要强引用仍由各自责任保留。
 
 `Close`/`Stop` 不减 `alive`，句柄移动不重复登记；统计只保存计数与非 owning snapshot，不强持有对象，不依赖 Co 上下文，不抛异常。未知 kind 返回空快照，`noexcept` 查询不得懒分配、调用用户 hook 或依赖静态析构次序；已有类型桶与独立记账状态活到已登记成员完成析构。任一快照满足 `created_total - destroyed_total == alive`。
 
-计数累加器自带一把短临界区锁，一次创建在同一临界区内推进 `created_total`/`alive`/`peak_alive`，一次析构同时推进 `destroyed_total`/`alive`，快照也在同一临界区内取四字段——因此任意并发快照都自洽（`created_total - destroyed_total == alive` 且 `peak_alive >= alive`），不要求消费者自己拼装锁协议。临界区只做整数运算，不调用用户代码、不分配，也不发起协程等待；析构记账不依赖静态析构顺序。`CreateObjectInfo` 保留为低层兼容入口，R2/R3 不能用裸身份分配绕过 creator 提交。
+兼容计数累加器自带一把短临界区锁，一次创建在同一临界区内推进 `created_total`/`alive`/`peak_alive`，一次析构同时推进 `destroyed_total`/`alive`，快照也在同一临界区内取四字段——因此任意并发快照都自洽（`created_total - destroyed_total == alive` 且 `peak_alive >= alive`），不要求消费者自己拼装锁协议。临界区只做整数运算，不调用用户代码、不分配，也不发起协程等待；析构记账不依赖静态析构顺序。
 
-观测覆盖与 Co-only 是两个维度：framework 的 `CoApp`、`CoService`、`CoComponent`、`CoActor` 及 infra Client/Server、native `Engine` 都接同一 creator/Member 实际析构通知。Engine 不因 native 域免观测，也不因此继承 `CoRuntimeOnly`；Connection/CoTcpConnection/receipt 等无独立 owner 的值视图不强制工厂化。进程寿命运行时内核沿既有原生创建入口接观测，存活基线单列，不把它们改为 Co-only 或在 main 返回时销毁。
+Connection/CoTcpConnection/receipt 等无独立 owner 的值视图不强制工厂化。进程寿命运行时内核沿既有原生创建入口独立观测，不把它们改为 Co-only 或在 main 返回时销毁。
+
 ### 12.4 接口、文件与测试映射
 
 | 节点 | 允许写入的文件 | 固定入口/结果 | 直接测试映射 |
