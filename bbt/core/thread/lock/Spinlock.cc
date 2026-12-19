@@ -1,7 +1,14 @@
 #include <bbt/core/util/Assert.hpp>
 #include <bbt/core/thread/lock/Spinlock.hpp>
+#ifdef _WIN32
+#if defined(_M_X64) || defined(_M_IX86)
+#include <intrin.h>
+#endif
+#endif
 
 namespace bbt::core::thread {
+
+#ifndef _WIN32
 
 Spinlock::Spinlock()
 {
@@ -39,5 +46,34 @@ bool Spinlock::try_lock()
      */
     return pthread_spin_trylock(&m_spin) == 0;
 }
+
+#else
+
+Spinlock::Spinlock() = default;
+
+Spinlock::~Spinlock() = default;
+
+void Spinlock::lock()
+{
+    while (m_flag.test_and_set(std::memory_order_acquire)) {
+#if defined(_M_X64) || defined(_M_IX86)
+        _mm_pause();
+#else
+        std::this_thread::yield();
+#endif
+    }
+}
+
+void Spinlock::unlock()
+{
+    m_flag.clear(std::memory_order_release);
+}
+
+bool Spinlock::try_lock()
+{
+    return !m_flag.test_and_set(std::memory_order_acquire);
+}
+
+#endif
 
 } // namespace bbt::core::thread

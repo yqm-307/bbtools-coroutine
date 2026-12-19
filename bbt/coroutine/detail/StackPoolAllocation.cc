@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <exception>
 #include <limits>
-#include <unistd.h>
 #include <bbt/coroutine/detail/GlobalConfig.hpp>
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/sync/CoWaiter.hpp>

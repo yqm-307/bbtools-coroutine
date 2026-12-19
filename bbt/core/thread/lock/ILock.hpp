@@ -3,11 +3,9 @@
  * @brief 线程锁的最小接口 IBasicLockable：只有 lock/unlock/try_lock。
  */
 #pragma once
-#include <pthread.h>
 #include <atomic>
-#include <thread>
-#include <time.h>
 #include <stdlib.h>
+#include <thread>
 
 namespace bbt::core::thread {
 

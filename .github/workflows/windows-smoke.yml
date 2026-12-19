@@ -1,0 +1,325 @@
+# Windows x64 冒烟 CI（阶段 1：独立 workflow，不修改 ci.yml 既有 ubuntu-24.04 与 result 静态契约）。
+# 当前验证范围：
+#   1. scripts/ci/prepare_boost.ps1 构建锁定版 Boost 1.90.0（context 组件，MSVC x64 + /EHs /EHc- /GL-）
+#   2. cmake -G Ninja 验证 find_package(Boost 1.90 EXACT REQUIRED COMPONENTS context)
+#   3. MSVC x64 编译并运行 Test_countdown_latch + 阶段 1/2.1 core 语义冒烟
+#      （Define/Attribute 独立包含、Mutex 递归/竞争、Spinlock 多线程互斥、CountDownLatch 负计数/timeout<=0）
+#   4. 最小 Boost.Context fcontext 切换冒烟（make_fcontext / jump_fcontext）
+# 阶段 2/3/4 完成后，将本 workflow 升级为完整 cmake + ctest Windows 核心/timer/sync/cancel/I/O-wait 矩阵。
+# 安全模型与 ci.yml 对齐：顶层 permissions: {}；job contents: read；uses 全 40-hex SHA pin；persist-credentials: false。
+name: Windows Smoke
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: WindowsSmoke-${{ github.event_name == 'pull_request' && github.ref || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows-smoke:
+    name: "Windows 冒烟（Boost & core/fcontext）"
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      # hosted windows-2025 为 4 vCPU，保留余量避免内存/CPU 抖动。
+      JOBS: 3
+    steps:
+      - name: "拉取代码库"
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: "初始化工作目录环境变量"
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
+            throw "RUNNER_TEMP 未设置"
+          }
+          $boostPrefix = Join-Path $env:RUNNER_TEMP "boost-prefix"
+          $srcCache    = Join-Path $env:RUNNER_TEMP "src-cache"
+          $smokeDir    = Join-Path $env:RUNNER_TEMP "win-smoke"
+          "BOOST_PREFIX=$boostPrefix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "BOOST_SOURCE_CACHE=$srcCache" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "WIN_SMOKE_DIR=$smokeDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: "恢复 Boost 源码归档缓存（内容寻址；命中后仍按锁定 SHA256 校验）"
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}\src-cache
+          key: boost-src-1.90.0-5e93d582aff2
+
+      - name: "激活 MSVC x64 Developer 环境（vswhere + VsDevCmd，结构化白名单导出）"
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path -LiteralPath $vswhere)) {
+            throw "未找到 vswhere.exe: $vswhere"
+          }
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or -not $vsPath) {
+            throw "未找到带 x64 C++ 工具链的 Visual Studio 安装"
+          }
+          $devCmd = Join-Path $vsPath "Common7\Tools\VsDevCmd.bat"
+          $token = [Guid]::NewGuid().ToString("N")
+          $envDump = Join-Path $env:RUNNER_TEMP "vsdev-env-$token.json"
+          $dumpPs1 = Join-Path $env:RUNNER_TEMP "vsdev-dump-$token.ps1"
+          $runCmd  = Join-Path $env:RUNNER_TEMP "vsdev-run-$token.cmd"
+          try {
+            @'
+          $ErrorActionPreference = "Stop"
+          $items = Get-ChildItem Env: | ForEach-Object {
+            [pscustomobject]@{ Name = $_.Name; Value = $_.Value }
+          }
+          ConvertTo-Json -InputObject @($items) -Compress | Set-Content -LiteralPath $env:BBT_VSDEV_DUMP -Encoding utf8
+          '@ | Set-Content -LiteralPath $dumpPs1 -Encoding utf8
+            @(
+              "@echo off",
+              "call `"$devCmd`" -arch=x64 -host_arch=x64 >nul || exit /b 1",
+              "pwsh -NoProfile -ExecutionPolicy Bypass -File `"$dumpPs1`" || exit /b 1"
+            ) | Set-Content -LiteralPath $runCmd -Encoding ascii
+            $env:BBT_VSDEV_DUMP = $envDump
+            & cmd.exe /d /c $runCmd
+            if ($LASTEXITCODE -ne 0) {
+              throw "VsDevCmd.bat 或环境导出失败（exit=$LASTEXITCODE）"
+            }
+            $entries = @(Get-Content -LiteralPath $envDump -Raw -Encoding utf8 | ConvertFrom-Json)
+          } finally {
+            Remove-Item Env:BBT_VSDEV_DUMP -ErrorAction SilentlyContinue
+            foreach ($tmp in @($envDump, $dumpPs1, $runCmd)) {
+              if (Test-Path -LiteralPath $tmp) {
+                Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+              }
+            }
+          }
+          $allowRegex = '^(PATH|INCLUDE|LIB|LIBPATH|VC.*|VS.*|WindowsSdk.*|UCRT.*|UniversalCRTSdkDir|DevEnvDir|ExtensionSdkDir|Framework.*|NETFXSDKDir|__VSCMD.*)$'
+          $exported = 0
+          foreach ($entry in $entries) {
+            $name = [string]$entry.Name
+            $value = [string]$entry.Value
+            if ($name -match $allowRegex) {
+              if ($value -match '[\r\n]') {
+                throw "拒绝导出含换行的环境变量: $name"
+              }
+              "$name=$value" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+              $exported++
+            }
+          }
+          if ($exported -eq 0) {
+            throw "未从 VsDevCmd.bat 导出任何工具链环境变量"
+          }
+          Write-Host "已导出 $exported 项 MSVC/SDK 环境变量"
+
+      - name: "采集工具链日志（证据）"
+        run: |
+          Write-Host "runner=$env:RUNNER_NAME"
+          cmake --version | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          where.exe cl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          where.exe ml64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: "复现工具链（Boost 1.90.0 context，MSVC x64）"
+        run: |
+          & .\scripts\ci\prepare_boost.ps1 -Prefix $env:BOOST_PREFIX -Jobs ([int]$env:JOBS)
+
+      - name: "保存 Boost 源码归档缓存（仅 push）"
+        if: ${{ success() && github.event_name == 'push' }}
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}\src-cache
+          key: boost-src-1.90.0-5e93d582aff2
+
+      - name: "验证 CMake 可发现锁定版 Boost::context"
+        run: |
+          $probe = Join-Path $env:WIN_SMOKE_DIR "boost-probe"
+          New-Item -ItemType Directory -Path $probe -Force | Out-Null
+          @'
+          cmake_minimum_required(VERSION 3.16)
+          project(win_boost_probe LANGUAGES CXX)
+          find_package(Boost 1.90 EXACT REQUIRED COMPONENTS context)
+          message(STATUS "Found Boost ${Boost_VERSION}: ${Boost_LIBRARIES}")
+          '@ | Set-Content -Path (Join-Path $probe "CMakeLists.txt") -Encoding utf8
+          cmake -S $probe -B (Join-Path $probe "build") -G Ninja "-DCMAKE_PREFIX_PATH=$env:BOOST_PREFIX" "-DBOOST_ROOT=$env:BOOST_PREFIX"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: "编译并运行 core 基础层冒烟（Test_countdown_latch + 锁/宏语义）"
+        run: |
+          $out = Join-Path $env:WIN_SMOKE_DIR "core"
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          $verHeader = Get-ChildItem -Path (Join-Path $env:BOOST_PREFIX "include") -Filter "version.hpp" -Recurse |
+            Where-Object { $_.FullName -like "*\boost\version.hpp" } | Select-Object -First 1
+          if (-not $verHeader) {
+            throw "未找到 boost/version.hpp"
+          }
+          $boostInclude = Split-Path -Parent (Split-Path -Parent $verHeader.FullName)
+          if (-not (Test-Path -LiteralPath (Join-Path $boostInclude "boost\context\detail\fcontext.hpp"))) {
+            throw "Boost include 目录缺少 fcontext.hpp: $boostInclude"
+          }
+          $foArg = "/Fo" + ($out.Replace('\', '/').TrimEnd('/')) + "/"
+
+          & cl /nologo /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MDd /utf-8 `
+            /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_WIN32_WINNT=0x0A00 /DBOOST_ALL_NO_LIB `
+            /I. "/I$boostInclude" `
+            $foArg "/Fe$out\Test_countdown_latch.exe" `
+            bbt\core\errcode\Errcode.cc `
+            bbt\core\log\DebugPrint.cc `
+            bbt\core\thread\lock\Mutex.cc `
+            bbt\core\thread\lock\Spinlock.cc `
+            bbt\core\thread\lock\CountDownLatch.cc `
+            tests\core\Test_countdown_latch.cc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $out "Test_countdown_latch.exe") --log_level=test_suite
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $semSrc = Join-Path $out "core_win_smoke.cc"
+          @'
+          #include <bbt/core/Attribute.hpp>
+          #include <bbt/core/thread/Lock.hpp>
+          #include <atomic>
+          #include <climits>
+          #include <iostream>
+          #include <thread>
+          #include <vector>
+
+          BBTATTR_FUNC_CTOR_HIDDEN struct DeprecatedProbe {};
+
+          static int CheckCore() {
+              // 1) Mutex 递归加锁 + 跨线程互斥
+              bbt::core::thread::Mutex mtx;
+              mtx.lock();
+              if (!mtx.try_lock()) return 10;
+              std::atomic_bool other_got_lock{false};
+              std::thread t1([&] { other_got_lock = mtx.try_lock(); });
+              t1.join();
+              if (other_got_lock.load()) return 11;
+              mtx.unlock();
+              std::thread t2([&] { other_got_lock = mtx.try_lock(); });
+              t2.join();
+              if (other_got_lock.load()) return 12;
+              mtx.unlock();
+              std::thread t3([&] {
+                  bool ok = mtx.try_lock();
+                  if (ok) mtx.unlock();
+                  other_got_lock = ok;
+              });
+              t3.join();
+              if (!other_got_lock.load()) return 13;
+
+              // 2) Spinlock 多线程互斥计数器
+              bbt::core::thread::Spinlock spin;
+              int counter = 0;
+              std::vector<std::thread> workers;
+              for (int i = 0; i < 4; ++i) {
+                  workers.emplace_back([&] {
+                      for (int j = 0; j < 2000; ++j) {
+                          spin.lock();
+                          ++counter;
+                          spin.unlock();
+                      }
+                  });
+              }
+              for (auto& w : workers) w.join();
+              if (counter != 8000) return 20;
+
+              // 3) CountDownLatch 非正 timeout 与 INT_MIN 边界防回绕
+              bbt::core::thread::CountDownLatch pos_latch{1};
+              if (pos_latch.WaitTimeout(0) != -1) return 30;
+              if (pos_latch.WaitTimeout(-5) != -1) return 31;
+              bbt::core::thread::CountDownLatch min_latch{INT_MIN};
+              min_latch.Down();
+              min_latch.Down();
+              if (min_latch.WaitTimeout(100) != 0) return 32;
+
+              BBTATTR_COMM_UNUSED int unused_ok = 0;
+              std::cout << "core windows smoke OK\n";
+              return 0;
+          }
+
+          int main() { return CheckCore(); }
+          '@ | Set-Content -Path $semSrc -Encoding utf8
+          & cl /nologo /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MDd /utf-8 `
+            /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_WIN32_WINNT=0x0A00 /DBOOST_ALL_NO_LIB `
+            /I. "/I$boostInclude" `
+            $foArg "/Fe$out\core_win_smoke.exe" `
+            bbt\core\thread\lock\Mutex.cc `
+            bbt\core\thread\lock\Spinlock.cc `
+            bbt\core\thread\lock\CountDownLatch.cc `
+            $semSrc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $out "core_win_smoke.exe")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: "编译并运行最小 Boost.Context fcontext 切换冒烟"
+        run: |
+          $out = Join-Path $env:WIN_SMOKE_DIR "fcontext"
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          $verHeader = Get-ChildItem -Path (Join-Path $env:BOOST_PREFIX "include") -Filter "version.hpp" -Recurse |
+            Where-Object { $_.FullName -like "*\boost\version.hpp" } | Select-Object -First 1
+          if (-not $verHeader) {
+            throw "未找到 boost/version.hpp"
+          }
+          $boostInclude = Split-Path -Parent (Split-Path -Parent $verHeader.FullName)
+          $boostLibDir = Join-Path $env:BOOST_PREFIX "lib"
+          $ctxLibs = @(Get-ChildItem -Path $boostLibDir -Filter "libboost_context-vc*-mt-gd-x64-1_90.lib" -ErrorAction SilentlyContinue)
+          if ($ctxLibs.Count -ne 1) {
+            Write-Host "lib 目录内容:"
+            Get-ChildItem -Path $boostLibDir | Select-Object -ExpandProperty Name | Write-Host
+            throw "未找到唯一的 Debug MT 动态 CRT 静态 libboost_context 库（匹配数=$($ctxLibs.Count)）"
+          }
+          $ctxLib = $ctxLibs[0]
+          Write-Host "使用 context lib: $($ctxLib.FullName)"
+          $foArg = "/Fo" + ($out.Replace('\', '/').TrimEnd('/')) + "/"
+          $src = Join-Path $out "fcontext_smoke.cc"
+          @'
+          #include <boost/context/detail/fcontext.hpp>
+          #include <cstdint>
+          #include <iostream>
+          #include <vector>
+
+          namespace bc = boost::context::detail;
+          static int g_steps = 0;
+
+          static void CoroEntry(bc::transfer_t t) {
+              ++g_steps;
+              bc::jump_fcontext(t.fctx, nullptr);
+          }
+
+          int main() {
+              std::vector<char> stack(64 * 1024);
+              void* top = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(stack.data() + stack.size()) & ~uintptr_t(15));
+              bc::fcontext_t ctx = bc::make_fcontext(top, stack.size() - 16, &CoroEntry);
+              if (!ctx) {
+                  std::cerr << "make_fcontext failed\n";
+                  return 1;
+              }
+              bc::transfer_t ret = bc::jump_fcontext(ctx, nullptr);
+              (void)ret;
+              if (g_steps != 1) {
+                  std::cerr << "unexpected g_steps=" << g_steps << "\n";
+                  return 2;
+              }
+              std::cout << "fcontext smoke OK\n";
+              return 0;
+          }
+          '@ | Set-Content -Path $src -Encoding utf8
+          & cl /nologo /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MDd /utf-8 `
+            /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_WIN32_WINNT=0x0A00 /DBOOST_ALL_NO_LIB `
+            "/I$boostInclude" `
+            $foArg "/Fe$out\fcontext_smoke.exe" `
+            $src `
+            /link $ctxLib.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $out "fcontext_smoke.exe")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

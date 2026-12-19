@@ -65,7 +65,17 @@ if (BBT_COROUTINE_STACK_DIAGNOSTICS)
 endif()
 ################################################################
 
-set(Wall_Flag "-Wdelete-non-virtual-dtor -Wdeprecated-copy \
+if (MSVC)
+    # Windows x64 + Boost.Context (fcontext) 约定：
+    # - /Zc:__cplusplus 使 __cplusplus 正确报告 C++17（供 bbt/core/Define.hpp 等外部检查）
+    # - /EHs /EHc- 显式清除 CMake 默认 /EHsc 的 c 标志，匹配 Boost.Context 对 extern "C"
+    #   上下文切换边界的异常模型要求
+    # - 禁用 /GL（全程序优化会破坏 fcontext 汇编边界）
+    # - /W3 为基础警告集，暂不直接照搬 GCC 专属警告选项
+    add_compile_options(/W3 /Zc:__cplusplus /EHs /EHc- /GL-)
+    add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+else()
+    set(Wall_Flag "-Wdelete-non-virtual-dtor -Wdeprecated-copy \
 -Waddress -Warray-bounds=1 -Wbool-compare -Wbool-operation \
 -Wduplicated-branches -Wduplicated-cond \
 -Wchar-subscripts -Wformat -Wint-in-bool-context \
@@ -76,16 +86,16 @@ set(Wall_Flag "-Wdelete-non-virtual-dtor -Wdeprecated-copy \
 -Wmaybe-uninitialized -Wmemset-elt-size -Wreturn-type \
 -Wreorder")
 
+    if (BUILD_TYPE_UPPER STREQUAL "DEBUG")
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${Wall_Flag}")
+    else()
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fPIC ${Wall_Flag}")
+    endif()
 
-if (BUILD_TYPE_UPPER STREQUAL "DEBUG")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${Wall_Flag}")
-else()
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fPIC ${Wall_Flag}")
+    # return-type 检查普通 C++ 返回；unused-result 拒绝丢弃 bbt_co_bind 的 [[nodiscard]] 操作。
+    # 依赖本库的仓库（infra、framework 等）需在自己的 CMake 中同样开启。
+    add_compile_options(-Werror=return-type -Werror=unused-result)
 endif()
-
-# return-type 检查普通 C++ 返回；unused-result 拒绝丢弃 bbt_co_bind 的 [[nodiscard]] 操作。
-# 依赖本库的仓库（infra、framework 等）需在自己的 CMake 中同样开启。
-add_compile_options(-Werror=return-type -Werror=unused-result)
 
 if (PROFILE)
     add_definitions(-DBBT_COROUTINE_PROFILE)
@@ -146,14 +156,29 @@ list(REMOVE_ITEM SRCS
     ${PROJECT_SOURCE_DIR}/bbt/coroutine/detail/debug/StackBudgetDiagnostics.cc
     ${PROJECT_SOURCE_DIR}/bbt/coroutine/stats/RuntimeStats.cc)
 
-add_library(bbt_coroutine SHARED ${SRCS})
+# Windows 首期默认构建 STATIC 静态库（避免无导出宏 DLL 带来跨模块符号与 TLS 问题）；
+# Linux 保持 SHARED 不变。
+if (WIN32)
+    option(BBT_COROUTINE_BUILD_SHARED "在 Windows 上构建 bbt_coroutine 共享库（当前未实现 DLL 导出宏，开启将报错）" OFF)
+    if (BBT_COROUTINE_BUILD_SHARED)
+        message(FATAL_ERROR
+            "BBT_COROUTINE_BUILD_SHARED=ON 暂不支持：Windows 尚未实现显式 DLL 符号导出宏")
+    endif()
+    add_library(bbt_coroutine STATIC ${SRCS})
+else()
+    add_library(bbt_coroutine SHARED ${SRCS})
+endif()
 target_sources(bbt_coroutine PRIVATE bbt/coroutine/stats/RuntimeStats.cc)
 target_link_libraries(bbt_coroutine
     Boost::context
     Threads::Threads
-    ${CMAKE_DL_LIBS}    # Hook.hpp 在头文件内 dlsym(RTLD_NEXT,...)，dl 使用方是本库
     # tcmalloc
 )
+if (WIN32)
+    target_link_libraries(bbt_coroutine ws2_32)
+else()
+    target_link_libraries(bbt_coroutine ${CMAKE_DL_LIBS}) # Hook.hpp 在头文件内 dlsym(RTLD_NEXT,...)
+endif()
 
 target_compile_features(bbt_coroutine
     PUBLIC cxx_std_17

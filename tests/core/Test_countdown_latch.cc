@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <thread>
 #include <vector>
 
@@ -140,6 +141,21 @@ BOOST_AUTO_TEST_CASE(t_partial_down_not_wake)
     latch.Down();
     t.join();
     BOOST_TEST(done.load() == true);
+}
+
+/**
+ * 边界：非正 timeout 与 INT_MIN 重复 Down 不回绕为正数
+ */
+BOOST_AUTO_TEST_CASE(t_non_positive_timeout_and_underflow_guard)
+{
+    bbt::core::thread::CountDownLatch pos_latch{1};
+    BOOST_TEST(pos_latch.WaitTimeout(0) == -1);
+    BOOST_TEST(pos_latch.WaitTimeout(-5) == -1);
+
+    bbt::core::thread::CountDownLatch min_latch{INT_MIN};
+    min_latch.Down();
+    min_latch.Down();
+    BOOST_TEST(min_latch.WaitTimeout(100) == 0);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
