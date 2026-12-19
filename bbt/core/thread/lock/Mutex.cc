@@ -2,6 +2,8 @@
 
 namespace bbt::core::thread {
 
+#ifndef _WIN32
+
 Mutex::Mutex()
     : m_mutex(PTHREAD_MUTEX_INITIALIZER)
 {
@@ -53,5 +55,28 @@ pthread_mutex_t& Mutex::getlock()
      */
     return m_mutex;
 }
+
+#else
+
+Mutex::Mutex() = default;
+
+Mutex::~Mutex() = default;
+
+void Mutex::lock()
+{
+    m_mutex.lock();
+}
+
+void Mutex::unlock()
+{
+    m_mutex.unlock();
+}
+
+bool Mutex::try_lock()
+{
+    return m_mutex.try_lock();
+}
+
+#endif
 
 } // namespace bbt::core::thread

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "dc44dbe5e4cdd6ca4d763d5b29479cc94d5dbe81",
+  "base": "47487cfb2bab6557a3afaa82966a2f5eb2a31228",
+  "result": "pass",
+  "reviewer": "acpx reviewer (read-only)",
+  "summary": "复核 prepare_boost.ps1 在 VS 18 / MSVC 14.52 上的 toolset 修复：显式 bootstrap.bat msvc 并从 cl.exe 路径解析 MSVC v14x 版本（14.3+ 映射为 14.3）写入 user-config.jam 与 toolset=msvc-<ver>。PowerShell AST 解析零错误，对照 Boost 1.90.0 msvc.jam 源码确认避免回退为 6.0，verdict=pass。完整 Windows 构建待 CI 实跑。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "核验 47487cf..dc44dbe 改动：PowerShell AST 语法零错误（含 UTF-8 BOM）、正则正确将 MSVC 14.52 映射至 14.3、bootstrap.bat msvc 与 user-config.jam 语法与 Boost 1.90.0 源码兼容。",
+      "evidence": {
+        "reviewer": "acpx reviewer (read-only)",
+        "scope": "47487cfb2bab6557a3afaa82966a2f5eb2a31228..dc44dbe5e4cdd6ca4d763d5b29479cc94d5dbe81 (scripts/ci/prepare_boost.ps1)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}

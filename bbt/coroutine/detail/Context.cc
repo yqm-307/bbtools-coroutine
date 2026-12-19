@@ -244,7 +244,7 @@ int Context::_Yield()
      * jump 回 TLS 记录的来源上下文。jump 返回说明来源线程又 Resume 了本协程，
      * transfer.fctx 是本次的来源，写回 TLS 供下一次 _Yield 切回。
      */
-    boost::context::detail::transfer_t transfer{fctx : nullptr, data : nullptr};
+    boost::context::detail::transfer_t transfer{nullptr, nullptr};
 
 #ifdef BBT_COROUTINE_STACK_DIAGNOSTICS
 
@@ -275,7 +275,7 @@ int Context::_Resume()
      * 切入本协程；jump 返回即协程又让出了。transfer.data 是上面传进去的 this，
      * 协程侧把它当 void** 回写自己的返回 fctx（m_context 在偏移 0）。
      */
-    boost::context::detail::transfer_t transfer{fctx : nullptr, data : nullptr};
+    boost::context::detail::transfer_t transfer{nullptr, nullptr};
 
 #ifdef BBT_COROUTINE_STACK_DIAGNOSTICS
 
