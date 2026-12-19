@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "74e82be4e83d0e3fb16378e90c6cc8faf6218e8f",
+  "base": "fdd4a3737d47129a9cc485ac577966372af96000",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "阶段 4 上层 FD 64 位扩宽与 Windows CMake+ctest 测试矩阵两轮独立只读复审通过（verdict: pass）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer 核验 B1/B2/B3 与 I1/I2 全部闭合，Linux 164 项注册集不变，本地 16/16 + 12/12 受影响 ctest 及 scripts/checks/tests 38/38 通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": "a04626f..74e82be: upper FD chain widening, ExtCoEventCallback/CombinedWaitOptions/CoroutineWaitInfo, bbtco_wait_for direct-init, POSIX test cleanup & Windows FlsAlloc test, tests/CMakeLists.txt & CMakeLists.txt CRT inheritance, windows-smoke.yml Ninja+ctest"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      "I3 (non-blocking): late_fls_destructor_first_stats_use_is_safe checks counter visibility and scheduler completeness; shard-retirement assertion can be strengthened in follow-up if needed."
+    ]
+  }
+}
