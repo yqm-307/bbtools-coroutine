@@ -72,7 +72,7 @@ if (MSVC)
     #   上下文切换边界的异常模型要求
     # - 禁用 /GL（全程序优化会破坏 fcontext 汇编边界）
     # - /W3 为基础警告集，暂不直接照搬 GCC 专属警告选项
-    add_compile_options(/W3 /Zc:__cplusplus /EHs /EHc- /GL-)
+    add_compile_options(/W3 /Zc:__cplusplus /EHs /EHc- /GL- /utf-8)
     add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
 else()
     set(Wall_Flag "-Wdelete-non-virtual-dtor -Wdeprecated-copy \
@@ -217,7 +217,12 @@ endfunction()
 
 if (NEED_TEST)
     enable_testing()
-    add_subdirectory_with_build_type(tests "Debug")
+    if (WIN32)
+        # Windows 下与主静态库继承同一构建类型，避免 /MD 与 /MDd 混链（LNK2038）。
+        add_subdirectory(tests)
+    else()
+        add_subdirectory_with_build_type(tests "Debug")
+    endif()
 endif()
 
 if (NEED_BENCHMARK)

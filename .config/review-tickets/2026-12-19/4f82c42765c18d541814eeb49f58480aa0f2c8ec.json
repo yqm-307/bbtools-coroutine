@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "4f82c42765c18d541814eeb49f58480aa0f2c8ec",
+  "base": "f0381814fe1d3e0ff045ccd8730f8db3ebb10cb2",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "补齐 Test_runtime_objects.cc（4 处）与 Test_chan.cc（6 处）lambda 显式值捕获，修复 MSVC C3493（verdict: pass）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer 核验 10 项新增捕获均为作用域内 constexpr int 按值捕获，无遗漏或副作用；本地 Linux 构建与 2/2 回归通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": "tests/coroutine/Test_runtime_objects.cc, tests/coroutine/Test_chan.cc (+29/-22)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}

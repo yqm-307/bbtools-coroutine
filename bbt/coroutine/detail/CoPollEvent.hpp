@@ -54,7 +54,7 @@ public:
     bool IsFinal() const;
     CoPollEventStatus GetStatus() const;
     CoPollEventId GetId() const;
-    int GetFd() const;
+    bbt::pollevent::evutil_socket_t GetFd() const;
     int64_t GetTimeout() const;
 
     /**
@@ -84,7 +84,7 @@ public:
      * 处于 closing，则把 POLL_EVENT_CLOSED 锁存为首胜结果并返回 0——建立成功但结果已定。
      * 非 INITED、timeout<0 或重复调用返回 -1。
      */
-    int InitFdEvent(int fd, short events, int timeout);
+    int InitFdEvent(bbt::pollevent::evutil_socket_t fd, short events, int timeout);
 
     /**
      * 绑自定义 key，唤醒由 NotifyCustomEvent/NotifyCancelEvent 触发；重复绑定或非 INITED 返回 -1。
@@ -124,13 +124,13 @@ public:
      * m_wait_epoch，恢复后与当前值比对即可识别 close+reuse。
      * fd 无记录时返回 0（等价于初始代际）。
      */
-    static uint64_t FdEpoch(int fd);
+    static uint64_t FdEpoch(bbt::pollevent::evutil_socket_t fd);
 
     /**
      * 测试探针：fd 上当前登记的活跃 waiter 数（锁内统计未过期项）；
      * 无槽位返回 0。仅用于测试同步，不参与协议判定。
      */
-    static size_t FdWaiterCount(int fd);
+    static size_t FdWaiterCount(bbt::pollevent::evutil_socket_t fd);
 
     /**
      * @brief close 线性化协议：close 前调用，锁内 claim+代际推进+摘 waiter
@@ -153,13 +153,13 @@ public:
      * waiter。Hook_Close 仅在此无副作用的准备失败后有界再准备一次；不重试 syscall。
      * 期间到达的同号 fd waiter 会观察到 closing/新 epoch，不被本批误摘。
      */
-    static bool BeginFdClose(int fd);
+    static bool BeginFdClose(bbt::pollevent::evutil_socket_t fd);
 
     /**
      * @brief BeginFdClose 的收尾：底层 close 已返回后调用，解除 closing 标记。
      * 必须在同一线程、紧接底层 close 之后调用，无论成功或失败。
      */
-    static void EndFdClose(int fd);
+    static void EndFdClose(bbt::pollevent::evutil_socket_t fd);
 
     /**
      * @brief 非 claim 方的有界等待（close 所有权协议）
@@ -172,13 +172,13 @@ public:
      * 为微秒级；本函数只服务于「同一 fd 号并发重复 close」的罕见竞态路径，
      * 不值得为登记表引入 cv 依赖与唤醒开销。
      */
-    static bool WaitFdCloseReady(int fd, int timeout_ms);
+    static bool WaitFdCloseReady(bbt::pollevent::evutil_socket_t fd, int timeout_ms);
 
     /**
      * 测试探针：fd 槽位当前是否处于 closing（claim 方底层 close 未返回）。
      * 仅用于测试同步，不参与协议判定。
      */
-    static bool FdIsClosing(int fd);
+    static bool FdIsClosing(bbt::pollevent::evutil_socket_t fd);
 
 protected:
     int _RegistFdEvent();
@@ -196,7 +196,7 @@ private:
 
     CoroutineId m_co_id{0};
     std::shared_ptr<bbt::pollevent::Event> m_event{nullptr};
-    int m_fd{-1};
+    bbt::pollevent::evutil_socket_t m_fd{-1};
     short m_listen_events{0};
     int m_timeout{-1};
     bool m_has_custom_event{false};
@@ -229,7 +229,7 @@ private:
         std::vector<std::weak_ptr<CoPollEvent>> waiters;
     };
 
-    using FdSlots = std::unordered_map<int, FdSlot>;
+    using FdSlots = std::unordered_map<bbt::pollevent::evutil_socket_t, FdSlot>;
 
     /**
      * fd→epoch/waiter 注册表与它的互斥量：worker / poller 在进程寿命内持续

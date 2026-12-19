@@ -7,9 +7,19 @@
 #include <limits>
 #include <stdexcept>
 /**
- * getpagesize()：显式大小按系统页对齐
+ * 系统页大小：显式大小按系统页对齐
  */
+#ifndef _WIN32
 #include <unistd.h>
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include <bbt/core/thread/Lock.hpp>
 #include <bbt/coroutine/coroutine.hpp>
@@ -88,7 +98,13 @@ BOOST_AUTO_TEST_CASE(t_explicit_stack_size_registration)
 {
     EnsureRuntime();
 
+#ifndef _WIN32
     const size_t page = static_cast<size_t>(getpagesize());
+#else
+    SYSTEM_INFO sys_info{};
+    ::GetSystemInfo(&sys_info);
+    const size_t page = static_cast<size_t>(sys_info.dwPageSize);
+#endif
     const size_t request = 64 * 1024 + 1;
     const size_t expected = request + ((page - request % page) % page);
 

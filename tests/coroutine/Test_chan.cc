@@ -87,7 +87,7 @@ static void WaitLatch(bbt::core::thread::CountDownLatch& latch, int timeout_ms)
     BOOST_ERROR("latch wait timed out");
 }
 
-BOOST_AUTO_TEST_SUITE()
+BOOST_AUTO_TEST_SUITE(ChanTest)
 
 BOOST_AUTO_TEST_CASE(t_begin)
 {
@@ -267,7 +267,7 @@ BOOST_AUTO_TEST_CASE(t_block_write)
             l.Down();
         };
 
-        sleep(1);
+        bbtco_sleep(1000);
         chan << 1;
     };
 
@@ -371,7 +371,7 @@ BOOST_AUTO_TEST_CASE(t_nocache_chan_1vn)
                 l.Down();
             };
 
-        sleep(1);
+        bbtco_sleep(1000);
         int val;
         while (chan >> val) {
             ncount++;
@@ -991,7 +991,7 @@ BOOST_AUTO_TEST_CASE(t_new_multi_writer)
         const int nwriters = 3;
         const int n_per = 5;
         for (int w = 0; w < nwriters; ++w) {
-            bbtco [c, w]() {
+            bbtco [c, w, n_per]() {
                 for (int i = 0; i < n_per; ++i)
                     BOOST_ASSERT(c->Write(w * 1000 + i) == 0);
             };
@@ -1880,11 +1880,11 @@ BOOST_AUTO_TEST_CASE(t_multi_reader_integrity)
     bbt::core::thread::CountDownLatch l{3};
     std::set<int> r1_set, r2_set;
     std::atomic_int total_read{0};
-    bbtco [&l, &r1_set, &r2_set, &total_read]() {
+    bbtco [&l, &r1_set, &r2_set, &total_read, N]() {
         auto c = sync::Chan<int, 100>::Create();
         for (int i = 0; i < N; ++i)
             BOOST_ASSERT(c->Write(i) == 0);
-        bbtco [c, &r1_set, &total_read, &l]() {
+        bbtco [c, &r1_set, &total_read, &l, N]() {
             while (total_read.load() < N) {
                 int val;
                 if (c->Read(val) == 0) {
@@ -1896,7 +1896,7 @@ BOOST_AUTO_TEST_CASE(t_multi_reader_integrity)
             }
             l.Down();
         };
-        bbtco [c, &r2_set, &total_read, &l]() {
+        bbtco [c, &r2_set, &total_read, &l, N]() {
             while (total_read.load() < N) {
                 int val;
                 if (c->Read(val) == 0) {
@@ -2224,7 +2224,7 @@ BOOST_AUTO_TEST_CASE(t_chan_capacity_pressure_no_lost_wakeup)
         std::atomic_int writer_ok{0};
 
         for (int w = 0; w < kWriters; ++w) {
-            bbtco [c, &writers, &writer_ok, w]() {
+            bbtco [c, &writers, &writer_ok, w, kPerWriter]() {
                 for (int i = 0; i < kPerWriter; ++i) {
                     /**
                      * 非 0 = 关闭/等待失败：不 Down，本轮判 FAIL
@@ -2237,7 +2237,7 @@ BOOST_AUTO_TEST_CASE(t_chan_capacity_pressure_no_lost_wakeup)
             };
         }
 
-        bbtco [c, &reader]() {
+        bbtco [c, &reader, kTotal]() {
             int v = 0;
             for (int i = 0; i < kTotal; ++i) {
                 /**
@@ -3434,7 +3434,7 @@ BOOST_AUTO_TEST_CASE(t_ubo_multi_producer_values_arrive_once_in_order)
     bbt::core::thread::CountDownLatch body_latch{1};
 
     for (int w = 0; w < kWriters; ++w) {
-        bbtco [state, c, &writers_latch, w]() {
+        bbtco [state, c, &writers_latch, w, kPerWriter]() {
             for (int i = 0; i < kPerWriter; ++i) {
                 if (c->Write(w * 100 + i) != 0) {
                     state->writer_failures.fetch_add(1);
@@ -3445,7 +3445,7 @@ BOOST_AUTO_TEST_CASE(t_ubo_multi_producer_values_arrive_once_in_order)
         };
     }
 
-    bbtco [state, c, &body_latch]() {
+    bbtco [state, c, &body_latch, kTotal]() {
         for (int i = 0; i < kTotal; ++i) {
             int val = 0;
             int ret = c->Read(val);
@@ -3897,7 +3897,7 @@ BOOST_AUTO_TEST_CASE(t_buffered_tryops_multi_producer_consumer_fifo)
     bbt::core::thread::CountDownLatch readers{kReaders};
 
     for (int w = 0; w < kWriters; ++w) {
-        bbtco [state, c, &writers, w]() {
+        bbtco [state, c, &writers, w, kPerWriter]() {
             for (int i = 0; i < kPerWriter; ++i) {
                 bool written = false;
                 for (;;) {
@@ -3920,7 +3920,7 @@ BOOST_AUTO_TEST_CASE(t_buffered_tryops_multi_producer_consumer_fifo)
     }
 
     for (int r = 0; r < kReaders; ++r) {
-        bbtco [state, c, &readers]() {
+        bbtco [state, c, &readers, kTotal]() {
             for (;;) {
                 bool got = false;
                 bool terminal = false;

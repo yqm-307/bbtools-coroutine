@@ -4,6 +4,7 @@
  */
 #pragma once
 #include <chrono>
+#include <bbt/pollevent/detail/Define.hpp>
 
 namespace bbt::co {
 
@@ -126,9 +127,9 @@ struct CombinedWaitOptions {
     bool want_writeable{false};
 
     /**
-     * 等待的描述符
+     * 等待的描述符（Linux 为 int，Windows 为 intptr_t 以容纳 64 位 SOCKET）
      */
-    int fd{-1};
+    bbt::pollevent::evutil_socket_t fd{-1};
     Deadline deadline = Deadline::max();
 };
 

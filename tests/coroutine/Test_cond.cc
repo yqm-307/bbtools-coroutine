@@ -184,7 +184,7 @@ BOOST_AUTO_TEST_CASE(t_cond_wait)
             };
         }
 
-        sleep(1);
+        bbtco_sleep(1000);
         cond->NotifyAll();
     };
 

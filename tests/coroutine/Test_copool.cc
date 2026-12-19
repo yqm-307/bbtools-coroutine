@@ -42,7 +42,7 @@ template <typename Pred> bool WaitUntil(Pred pred, int budget_ms = 2000)
 
 using namespace bbt::co;
 
-BOOST_AUTO_TEST_SUITE()
+BOOST_AUTO_TEST_SUITE(CoPoolTest)
 
 BOOST_AUTO_TEST_CASE(t_begin)
 {

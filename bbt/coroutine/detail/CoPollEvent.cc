@@ -298,14 +298,14 @@ void CoPollEvent::_UntrackWaiter()
         _Slots().erase(it);
 }
 
-uint64_t CoPollEvent::FdEpoch(int fd)
+uint64_t CoPollEvent::FdEpoch(bbt::pollevent::evutil_socket_t fd)
 {
     std::lock_guard<std::mutex> lock(_WaitersMtx());
     auto it = _Slots().find(fd);
     return it == _Slots().end() ? 0 : it->second.epoch;
 }
 
-size_t CoPollEvent::FdWaiterCount(int fd)
+size_t CoPollEvent::FdWaiterCount(bbt::pollevent::evutil_socket_t fd)
 {
     std::lock_guard<std::mutex> lock(_WaitersMtx());
     auto it = _Slots().find(fd);
@@ -318,7 +318,7 @@ size_t CoPollEvent::FdWaiterCount(int fd)
     return n;
 }
 
-bool CoPollEvent::BeginFdClose(int fd)
+bool CoPollEvent::BeginFdClose(bbt::pollevent::evutil_socket_t fd)
 {
     std::vector<SPtr> snapshot;
     {
@@ -357,7 +357,7 @@ bool CoPollEvent::BeginFdClose(int fd)
     return true;
 }
 
-void CoPollEvent::EndFdClose(int fd)
+void CoPollEvent::EndFdClose(bbt::pollevent::evutil_socket_t fd)
 {
 
     /**
@@ -379,7 +379,7 @@ void CoPollEvent::EndFdClose(int fd)
         _Slots().erase(it);
 }
 
-bool CoPollEvent::WaitFdCloseReady(int fd, int timeout_ms)
+bool CoPollEvent::WaitFdCloseReady(bbt::pollevent::evutil_socket_t fd, int timeout_ms)
 {
 
     /**
@@ -400,14 +400,14 @@ bool CoPollEvent::WaitFdCloseReady(int fd, int timeout_ms)
     return it == _Slots().end() || !it->second.closing;
 }
 
-bool CoPollEvent::FdIsClosing(int fd)
+bool CoPollEvent::FdIsClosing(bbt::pollevent::evutil_socket_t fd)
 {
     std::lock_guard<std::mutex> lock(_WaitersMtx());
     auto it = _Slots().find(fd);
     return it != _Slots().end() && it->second.closing;
 }
 
-int CoPollEvent::InitFdEvent(int fd, short events, int timeout)
+int CoPollEvent::InitFdEvent(bbt::pollevent::evutil_socket_t fd, short events, int timeout)
 {
     if (GetCoPollEventPhase(m_state.load(std::memory_order_acquire)) != CoPollEventPhase::INITED || timeout < 0
         || m_event != nullptr)
@@ -469,7 +469,7 @@ int CoPollEvent::InitFdEvent(int fd, short events, int timeout)
     for (int attempt = 0;; ++attempt) {
         try {
             m_event = g_bbt_poller->CreateEvent(
-                fd, events, [weakthis](int fd, short events, bbt::pollevent::EventId eventid) {
+                fd, events, [weakthis](bbt::pollevent::evutil_socket_t, short events, bbt::pollevent::EventId) {
                     if (weakthis.expired())
                         return;
                     auto pthis = weakthis.lock();
@@ -482,9 +482,9 @@ int CoPollEvent::InitFdEvent(int fd, short events, int timeout)
             if (attempt >= 3) {
                 std::fprintf(
                     stderr,
-                    "[bbtco] InitFdEvent give up co=%llu fd=%d: %.100s\n",
+                    "[bbtco] InitFdEvent give up co=%llu fd=%lld: %.100s\n",
                     static_cast<unsigned long long>(m_co_id),
-                    fd,
+                    static_cast<long long>(fd),
                     e.what());
                 return RecordRegisterFailure();
             }
@@ -858,7 +858,7 @@ CoPollEventId CoPollEvent::GetId() const
     return m_event_id;
 }
 
-int CoPollEvent::GetFd() const
+bbt::pollevent::evutil_socket_t CoPollEvent::GetFd() const
 {
     return m_fd;
 }

@@ -18,6 +18,7 @@
 #include <bbt/core/Attribute.hpp>
 #include <bbt/core/util/Assert.hpp>
 #include <bbt/core/errcode/Errcode.hpp>
+#include <bbt/pollevent/detail/Define.hpp>
 #include <bbt/coroutine/utils/lockfree/blockingconcurrentqueue.h>
 
 /**
@@ -72,7 +73,7 @@ enum SchedulerStartOpt {
  *
  * @return 对于persist事件，返回false会自动注销掉当前事件
  */
-typedef std::function<void(int fd, short trigger_event)> ExtCoEventCallback;
+typedef std::function<void(bbt::pollevent::evutil_socket_t fd, short trigger_event)> ExtCoEventCallback;
 
 /**
  * @brief 异常处理回调：Context 捕获用户任务异常后调用，参数是提取出的 what 文本（构造为 Errcode）。
@@ -425,7 +426,7 @@ struct CoroutineWaitInfo {
     /**
      * fd 等待的对象；非 fd 等待为 -1
      */
-    int m_fd{-1};
+    bbt::pollevent::evutil_socket_t m_fd{-1};
 
     /**
      * 事件定时器总时长；0=无

@@ -10,7 +10,7 @@ namespace bbt::co {
  * YieldUntilFdEx 只在登记/挂起失败（-1、CHECK_FAILED）或等待被取消（1）时返回非 0，
  * 超时是正常唤醒、返回 0；非 0 在这里统一转成异常，因为宏没有返回码出口。
  */
-_WaitForHelper::_WaitForHelper(int fd, short event, int ms)
+_WaitForHelper::_WaitForHelper(bbt::pollevent::evutil_socket_t fd, short event, int ms)
 {
     AssertWithInfo(g_bbt_tls_coroutine_co != nullptr, "must be in coroutine context");
 

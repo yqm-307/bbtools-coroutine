@@ -536,7 +536,7 @@ BOOST_AUTO_TEST_CASE(concurrent_create_snapshot_and_destroy_preserve_totals_and_
     auto barrier = std::make_shared<Barrier>();
     std::vector<std::thread> workers;
     for (int thread = 0; thread < threads; ++thread) {
-        workers.emplace_back([manager, barrier, kind]() {
+        workers.emplace_back([manager, barrier, kind, batch]() {
             std::vector<std::shared_ptr<Object>> objects;
             try {
                 for (int i = 0; i < batch; ++i) {
@@ -665,22 +665,29 @@ BOOST_AUTO_TEST_CASE(concurrent_writers_and_readers_always_see_consistent_snapsh
     std::vector<std::thread> workers;
     if (ready && observed) {
         for (int writer = 0; writer < writers; ++writer) {
-            workers.emplace_back(
-                [manager, kind, &writers_active, &writer_phase_snapshots, &churn_created, &stop_writers]() {
-                    for (int i = 0; i < writer_iterations; ++i) {
-                        if (stop_writers.load(std::memory_order_acquire))
-                            break;
-                        writers_active.fetch_add(1, std::memory_order_release);
-                        auto object = manager->Create(kind, "churn", []() { return std::make_shared<Object>(); });
-                        churn_created.fetch_add(1, std::memory_order_relaxed);
-                        object.reset();
-                        writers_active.fetch_sub(1, std::memory_order_release);
-                        if (writer_phase_snapshots.load(std::memory_order_acquire) >= required_writer_phase_snapshots
-                            && churn_created.load(std::memory_order_acquire) >= required_churn_creates) {
-                            break;
-                        }
+            workers.emplace_back([manager,
+                                  kind,
+                                  writer_iterations,
+                                  required_writer_phase_snapshots,
+                                  required_churn_creates,
+                                  &writers_active,
+                                  &writer_phase_snapshots,
+                                  &churn_created,
+                                  &stop_writers]() {
+                for (int i = 0; i < writer_iterations; ++i) {
+                    if (stop_writers.load(std::memory_order_acquire))
+                        break;
+                    writers_active.fetch_add(1, std::memory_order_release);
+                    auto object = manager->Create(kind, "churn", []() { return std::make_shared<Object>(); });
+                    churn_created.fetch_add(1, std::memory_order_relaxed);
+                    object.reset();
+                    writers_active.fetch_sub(1, std::memory_order_release);
+                    if (writer_phase_snapshots.load(std::memory_order_acquire) >= required_writer_phase_snapshots
+                        && churn_created.load(std::memory_order_acquire) >= required_churn_creates) {
+                        break;
                     }
-                });
+                }
+            });
         }
         const auto deadline = std::chrono::steady_clock::now() + timeout;
         while ((writer_phase_snapshots.load(std::memory_order_acquire) < required_writer_phase_snapshots
