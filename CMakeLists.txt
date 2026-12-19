@@ -217,7 +217,12 @@ endfunction()
 
 if (NEED_TEST)
     enable_testing()
-    add_subdirectory_with_build_type(tests "Debug")
+    if (WIN32)
+        # Windows 下与主静态库继承同一构建类型，避免 /MD 与 /MDd 混链（LNK2038）。
+        add_subdirectory(tests)
+    else()
+        add_subdirectory_with_build_type(tests "Debug")
+    endif()
 endif()
 
 if (NEED_BENCHMARK)

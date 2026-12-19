@@ -147,7 +147,7 @@
  *
  * 语义：
  *  - 一次性：触发一次、回调执行完就释放事件；不支持 PERSIST（传入即断言失败）。
- *  - 回调签名固定 `void(int fd, short trigger_event)`，在新协程中运行，可以挂起。
+ *  - 回调签名固定 `void(bbt::pollevent::evutil_socket_t fd, short trigger_event)`（Linux 为 `int`，Windows 为 `intptr_t`），在新协程中运行，可以挂起。
  *  - 返回 int：事件类型非法时返回 -1；否则为 Event::StartListen 的返回值（-1 表示登记失败）。
  *    登记失败时回调不会被调用。
  *  - 生命期：事件对象与回调由内部持有到触发后释放；fd 的所有权和关闭仍归调用者，
@@ -198,10 +198,8 @@
  * @param ms 超时时间，单位毫秒
  */
 #define bbtco_wait_for(fd, event, ms)                                                                                  \
-    bbt::co::_WaitForHelper __bbtco_joint_suffix(_WaitForHelper_, __COUNTER__)                                         \
-    {                                                                                                                  \
-        fd, event, ms                                                                                                  \
-    }
+    bbt::co::_WaitForHelper __bbtco_joint_suffix(_WaitForHelper_, __COUNTER__)(                                        \
+        static_cast<bbt::pollevent::evutil_socket_t>(fd), event, ms)
 
 /**
  * @}

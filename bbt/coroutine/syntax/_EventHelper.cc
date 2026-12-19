@@ -58,7 +58,7 @@ int _EventHelper::operator-(const ExtCoEventCallback& event_handle)
                 /**
                                                      * 跑完即断开对 Event 的持有，一次性事件到此为止
                                                      */
-                event_handle(static_cast<int>(fd), type);
+                event_handle(fd, type);
                 pthis->m_pollevent = nullptr;
             };
 

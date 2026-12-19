@@ -675,7 +675,7 @@ int Coroutine::GetWaitInfo(CoroutineWaitInfo& out) const noexcept
 
     out.m_wait_event = m_await_event->GetEvent();
     out.m_fd = (out.m_wait_event & (PollEventType::POLL_EVENT_READABLE | PollEventType::POLL_EVENT_WRITEABLE))
-                   ? static_cast<int>(m_await_event->GetFd())
+                   ? m_await_event->GetFd()
                    : -1;
     out.m_timeout_ms = m_await_event->GetTimeout() > 0 ? m_await_event->GetTimeout() : 0;
     out.m_waited_us = bbt::core::clock::gettime_mono<bbt::core::clock::microseconds>() - m_parked_us;

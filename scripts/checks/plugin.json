@@ -9,7 +9,7 @@
     "bbt/coroutine/sync/Chan.hpp": "390924e74c027ee7729ca11235e17404c7d4e1bd74f709a9db480e214dc03633",
     "bbt/coroutine/syntax/__TAsync.hpp": "8912fd3a875176d3717cfdc97a60e2615ce4a39a133ff4330a7ea4ad77492d4a",
     "bbt/coroutine/syntax/Async.hpp": "172ecd339f9737ad433fe472bed0c90ea8fc66f0cc33569a63db8dd51085165f",
-    "bbt/coroutine/syntax/SyntaxMacro.hpp": "5182a41528847d1138b604c327fd142cc645e4a1fb59fc8c59c5421e74977d6a",
+    "bbt/coroutine/syntax/SyntaxMacro.hpp": "15b302f543dafd221c1d4c42f54e94fae412938a370b49ab1a8690d56ff04f4b",
     "bbt/coroutine/syntax/RuntimeMacros.hpp": "6fc11d8787c8c69a517a06d2598168c241874b339ebf09df41976fa015a00093",
     "bbt/coroutine/object/CoRuntimeOnly.hpp": "0d3f193b62ba7f24064348812f94e78af4179a171076c88bd5d9f96b2753d0a7",
     "bbt/coroutine/detail/Scheduler.hpp": "f267474530760b461a7c67ed5403823037509659fa15ce3c1bfdc8585c5d21f4",

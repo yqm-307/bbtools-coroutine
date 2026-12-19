@@ -267,7 +267,7 @@ BOOST_AUTO_TEST_CASE(t_block_write)
             l.Down();
         };
 
-        sleep(1);
+        bbtco_sleep(1000);
         chan << 1;
     };
 
@@ -371,7 +371,7 @@ BOOST_AUTO_TEST_CASE(t_nocache_chan_1vn)
                 l.Down();
             };
 
-        sleep(1);
+        bbtco_sleep(1000);
         int val;
         while (chan >> val) {
             ncount++;

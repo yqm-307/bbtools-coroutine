@@ -7,6 +7,17 @@
 #include <future>
 #include <memory>
 #include <thread>
+#ifndef _WIN32
+#include <unistd.h>
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/detail/LocalThread.hpp>
@@ -136,7 +147,13 @@ BOOST_AUTO_TEST_CASE(current_coroutine_before_and_after_yield)
         });
         BOOST_REQUIRE(future.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
         const auto samples = future.get();
+#ifndef _WIN32
         const size_t page = static_cast<size_t>(getpagesize());
+#else
+        SYSTEM_INFO sys_info{};
+        ::GetSystemInfo(&sys_info);
+        const size_t page = static_cast<size_t>(sys_info.dwPageSize);
+#endif
         const size_t expected_stack = requests[task] + (page - requests[task] % page) % page;
         for (const auto& sample : samples) {
             BOOST_CHECK_NE(sample.actual_id, 0u);

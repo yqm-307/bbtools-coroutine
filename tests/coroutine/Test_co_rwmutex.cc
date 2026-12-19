@@ -4,6 +4,7 @@
 #include <mutex>
 
 #include <atomic>
+#include <chrono>
 #include <bbt/coroutine/coroutine.hpp>
 #include <memory>
 #include <thread>
@@ -110,7 +111,7 @@ BOOST_AUTO_TEST_CASE(t_rlock_block)
         l.Down();
     };
 
-    sleep(1);
+    std::this_thread::sleep_for(std::chrono::seconds(1));
     l.Wait();
 }
 

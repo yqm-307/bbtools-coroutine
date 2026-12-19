@@ -12,6 +12,17 @@
  * 断言全在控制线程（主线程）做，协程内只记录观测值并 Down 计数；不在保护/小值
  * 场景执行测试框架本身（极小栈只做内存布局验证，见 Test_coroutine_stack）。
  */
+#ifndef _WIN32
+#include <unistd.h>
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -87,7 +98,13 @@ void Check(bool ok, const char* what)
 
 size_t AlignUp(size_t request)
 {
+#ifndef _WIN32
     const size_t page = static_cast<size_t>(getpagesize());
+#else
+    SYSTEM_INFO sys_info{};
+    ::GetSystemInfo(&sys_info);
+    const size_t page = static_cast<size_t>(sys_info.dwPageSize);
+#endif
     return request + ((page - request % page) % page);
 }
 
