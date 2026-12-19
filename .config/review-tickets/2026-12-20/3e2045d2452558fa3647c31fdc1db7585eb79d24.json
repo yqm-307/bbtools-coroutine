@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-20",
+  "commit": "3e2045d2452558fa3647c31fdc1db7585eb79d24",
+  "base": "a09b2d3e4bdecf6237f64a087bd6a02ff3d9a2e1",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "修复 Test_reliability.cc t_DL_01_hold_lock_await 栈上 CountDownLatch UAF 覆写 DL-02 workers_done（verdict: pass，0 P0/P1/P2，2 条非阻塞 P3 注释/边界建议）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer 核验 Dl01State + std::make_shared + WaitLatchWithDeadline(state->latch, 30000) 彻底消除正常与超时路径下的栈 UAF，符合 docs/conventions.md:51 异步共享寿命约定；Linux coroutine.reliability 通过（11.21s），staged clang-format 通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": "tests/coroutine/Test_reliability.cc (+21/-17)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      "P3（非阻塞）：WaitLatchWithDeadline 边界窗口及 t_DL_01 顶部旧注释（5s 无进展）为既有行为，未在本轮扩大修改。"
+    ]
+  }
+}
