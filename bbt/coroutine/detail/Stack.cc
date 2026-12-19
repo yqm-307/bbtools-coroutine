@@ -1,9 +1,20 @@
+#ifndef _WIN32
+#include <malloc.h>
+#include <sys/mman.h>
 #include <unistd.h>
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
 #include <limits>
-#include <malloc.h>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -24,10 +35,18 @@ namespace {
  */
 size_t PageSize()
 {
+#ifndef _WIN32
     const long page_size = ::sysconf(_SC_PAGESIZE);
     if (page_size <= 0)
         throw std::system_error(errno != 0 ? errno : EINVAL, std::generic_category(), "sysconf(_SC_PAGESIZE)");
     return static_cast<size_t>(page_size);
+#else
+    SYSTEM_INFO si{};
+    ::GetSystemInfo(&si);
+    if (si.dwPageSize == 0)
+        throw std::system_error(ERROR_INVALID_DATA, std::system_category(), "GetSystemInfo invalid dwPageSize");
+    return static_cast<size_t>(si.dwPageSize);
+#endif
 }
 
 /**
@@ -110,16 +129,25 @@ Stack::Stack(size_t stack_size, bool stack_protect)
     if (m_stack_protect_flag && _ApplyStackProtect(m_mem_chunk) != 0) {
 
         /**
-         * 不允许日志后继续创建一个声称有保护的栈：保存 errno、释放尚未保护
+         * 不允许日志后继续创建一个声称有保护的栈：保存系统错误码、释放尚未保护
          * 成功的块、清空临时所有权，再抛出。
          */
-        const int saved_errno = errno != 0 ? errno : EINVAL;
+#ifndef _WIN32
+        const int saved_err = errno != 0 ? errno : EINVAL;
+        const std::error_code ec(saved_err, std::generic_category());
+        const char* msg = "mprotect coroutine stack guard page";
+#else
+        const DWORD saved_err = ::GetLastError();
+        const std::error_code ec(
+            static_cast<int>(saved_err != 0 ? saved_err : ERROR_ACCESS_DENIED), std::system_category());
+        const char* msg = "VirtualProtect coroutine stack guard page";
+#endif
         Free(m_mem_chunk, m_mem_chunk_size);
         m_mem_chunk = nullptr;
         m_mem_chunk_size = 0;
         m_useable_size = 0;
         m_stack_protect_flag = false;
-        throw std::system_error(saved_errno, std::generic_category(), "mprotect coroutine stack guard page");
+        throw std::system_error(ec, msg);
     }
 
 #ifdef BBT_COROUTINE_VALGRIND
@@ -141,13 +169,23 @@ int Stack::_ApplyStackProtect(char* mem_chunk)
 {
 #ifdef BBT_COROUTINE_STACK_TESTING
     if (s_test_fail_apply_protect.exchange(false, std::memory_order_acq_rel)) {
+#ifndef _WIN32
         errno = EACCES;
+#else
+        ::SetLastError(ERROR_ACCESS_DENIED);
+#endif
         return -1;
     }
 #endif
     const size_t page_size = PageSize();
+#ifndef _WIN32
     if (::mprotect(mem_chunk, page_size, PROT_NONE) < 0)
         return -1;
+#else
+    DWORD old_protect = 0;
+    if (!::VirtualProtect(mem_chunk, page_size, PAGE_NOACCESS, &old_protect))
+        return -1;
+#endif
     return 0;
 }
 
@@ -155,13 +193,23 @@ int Stack::_ReleaseStackProtect()
 {
 #ifdef BBT_COROUTINE_STACK_TESTING
     if (s_test_fail_release_protect.exchange(false, std::memory_order_acq_rel)) {
+#ifndef _WIN32
         errno = EACCES;
+#else
+        ::SetLastError(ERROR_ACCESS_DENIED);
+#endif
         return -1;
     }
 #endif
     const size_t page_size = PageSize();
+#ifndef _WIN32
     if (::mprotect(m_mem_chunk, page_size, PROT_READ | PROT_WRITE) < 0)
         return -1;
+#else
+    DWORD old_protect = 0;
+    if (!::VirtualProtect(m_mem_chunk, page_size, PAGE_READWRITE, &old_protect))
+        return -1;
+#endif
     return 0;
 }
 
@@ -186,21 +234,24 @@ void Stack::_Release()
     if (m_stack_protect_flag && _ReleaseStackProtect() != 0) {
 
         /**
-         * 解除保护失败属于不可安全 free 的系统故障：继续 free 可能仍在
-         * PROT_NONE 的 malloc 块上做写操作。不从析构抛异常（析构默认
-         * noexcept，抛出即 terminate），也不冒险继续 free，直接 fail-stop；
+         * 解除保护失败属于不可安全释放的系统故障：不从析构抛异常（析构默认
+         * noexcept，抛出即 terminate），也不冒险继续释放，直接 fail-stop；
          * 仅用隔离子进程验证，不把它当成可恢复失败。
          */
+#ifndef _WIN32
         bbt::core::log::WarnPrint("%s, errno : %d %s", __FUNCTION__, errno, std::strerror(errno));
+#else
+        bbt::core::log::WarnPrint("%s, win32 error : %lu", __FUNCTION__, static_cast<unsigned long>(::GetLastError()));
+#endif
         std::terminate();
     }
 
     /**
      * 释放必须是实际执行语句，不能塞进 assert——NDEBUG 下 assert 整个被
      * 编译掉，Release 构建会泄漏每块栈内存。先释放并置空回收到空态，保证
-     * Clear/析构幂等且不二次 free。
-     * ret 只作保留（Free 当前恒返回 0），用本仓 BBTATTR_COMM_UNUSED 标记
-     * （同 Scheduler.cc 既有用法），不吃 -Wunused-variable。
+     * Clear/析构幂等且不二次释放。
+     * POSIX 下 Free 恒返回 0；Windows 下 VirtualFree 失败会在 Free 内 fail-stop（std::terminate）。
+     * ret 用 BBTATTR_COMM_UNUSED 标记（同 Scheduler.cc 既有用法），不吃 -Wunused-variable。
      */
     BBTATTR_COMM_UNUSED const int ret = Free(m_mem_chunk, m_mem_chunk_size);
     m_mem_chunk = nullptr;
@@ -247,19 +298,34 @@ void* Stack::Alloc(size_t len)
 {
 
     /**
-     * mprotect 需要对齐的内存页，memalign 返回页对齐地址（start % P == 0）
+     * POSIX 下 mprotect 需要页对齐内存，memalign 返回页对齐地址（start % P == 0）。
+     * Windows 下必须用 VirtualAlloc 独立虚拟页区（避免 _aligned_malloc 与堆元数据共享物理页），
+     * 释放时配对 VirtualFree(start, 0, MEM_RELEASE)。
      */
 #ifdef BBT_COROUTINE_STACK_TESTING
     if (s_test_fail_alloc.exchange(false, std::memory_order_acq_rel))
         return nullptr;
 #endif
+#ifndef _WIN32
     return ::memalign(PageSize(), len);
+#else
+    return ::VirtualAlloc(nullptr, len, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#endif
 }
 
 int Stack::Free(char* start, size_t)
 {
+#ifndef _WIN32
     std::free(start);
     return 0;
+#else
+    if (!::VirtualFree(start, 0, MEM_RELEASE)) {
+        bbt::core::log::WarnPrint(
+            "%s, VirtualFree failed win32 error : %lu", __FUNCTION__, static_cast<unsigned long>(::GetLastError()));
+        std::terminate();
+    }
+    return 0;
+#endif
 }
 
 void Stack::Swap(Stack&& other)

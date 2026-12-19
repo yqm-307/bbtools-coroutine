@@ -231,13 +231,13 @@
 - [x] 1.2 在 `bbt/coroutine/detail/Context.cc` 将 GNU 指定初始化器（`{fctx : nullptr, data : nullptr}`）改为标准 C++17 初始化，并核查清理 `bbt/coroutine/sync/CoWaiter.cc`、`bbt/coroutine/runtime/RuntimeMain.cc` 与 `bbt/coroutine/detail/StackPoolAllocation.cc` 中多余的 POSIX 头文件。
 - [x] 1.3 更新 `CMakeLists.txt` 区分 MSVC 与 GNU/Clang 编译选项（MSVC 启用 `/Zc:__cplusplus`、`/EHs`、关闭 `/GL`、Windows 默认 `STATIC` 并链接 `ws2_32`、不链 `${CMAKE_DL_LIBS}`），Linux 配置/构建与 10/10 冒烟已通过。
 - [x] 1.4 新增 `scripts/ci/prepare_boost.ps1`（锁定 Boost `1.90.0` 与 SHA256 `5e93d582aff26868d581a52ae78c7d8edf3f3064742c6e77901a1f18a437eea9`，仅编 `context` 组件，启用 `address-model=64` 与 `/EHs /GL-`，默认 `variant=release,debug`）。
-- [ ] 1.5 新增 `.github/workflows/windows-smoke.yml` 作为独立 Windows x64 冒烟 CI（`windows-2025` + MSVC x64 + `prepare_boost.ps1` 归档缓存 + `cmake` Boost 探测 + 实编实跑 `core/lock` `Test_countdown_latch` + 最小 `Boost.Context` `fcontext` 切换冒烟），待推上远端分支实跑确认绿灯。
+- [x] 1.5 新增 `.github/workflows/windows-smoke.yml` 作为独立 Windows x64 冒烟 CI（`windows-2025` + MSVC x64 + `prepare_boost.ps1` 归档缓存 + `cmake` Boost 探测 + 实编实跑 `core/lock` `Test_countdown_latch` + 最小 `Boost.Context` `fcontext` 切换冒烟），PR #489 实跑绿灯并已合入 `main`（`90a597f`）。
 
 ### 2. Core 锁原语、栈内存保护与 TLS 退出回调
 
-- [x] 2.1 为 `bbt/core/thread/lock/{ILock.hpp,Mutex.*,Spinlock.*,CountDownLatch.*}` 实现跨平台/Windows 后端（`Mutex` 用 `std::recursive_mutex` 保持递归语义，`Spinlock` 用 `std::atomic_flag` + `_mm_pause()`，`CountDownLatch` 统一为 `std::mutex` + `std::condition_variable`）；Linux `core.countdown_latch` 已通过，Windows 待 1.5 冒烟 CI 实跑确认。
-- [ ] 2.2 为 `bbt/coroutine/detail/Stack.cc` 增加 Windows 分支（`GetSystemInfo` 查询页大小、`VirtualAlloc` 分配页对齐内存、`VirtualProtect` 设置/恢复 `PAGE_NOACCESS` 保护页、`VirtualFree(MEM_RELEASE)` 释放），在 Windows 与 Linux 跑通 `coroutine.coroutine_stack` 与 `coroutine.stack_ownership`。
-- [ ] 2.3 为 `bbt/coroutine/stats/RuntimeStats.cc` 实现 Windows 后端（`FlsAlloc` / `FlsGetValue` / `FlsSetValue` 注册线程退出折叠回调，并移除/保护 `__attribute__((tls_model("initial-exec")))`），在 Windows 与 Linux 跑通 `coroutine.runtime_base_stats`。
+- [x] 2.1 为 `bbt/core/thread/lock/{ILock.hpp,Mutex.*,Spinlock.*,CountDownLatch.*}` 实现跨平台/Windows 后端（`Mutex` 用 `std::recursive_mutex` 保持递归语义，`Spinlock` 用 `std::atomic_flag` + `_mm_pause()`，`CountDownLatch` 统一为 `std::mutex` + `std::condition_variable`）；Linux 与 Windows 冒烟 CI 均已通过（PR #489）。
+- [ ] 2.2 移除 `bbt/coroutine/detail/Stack.hpp` 中的 `<sys/mman.h>`，为 `bbt/coroutine/detail/Stack.cc` 增加 Windows 分支（`GetSystemInfo` 查询页大小、`VirtualAlloc` 分配页对齐内存、`VirtualProtect` 设置/恢复 `PAGE_NOACCESS` 保护页、`VirtualFree(MEM_RELEASE)` 失败即 `std::terminate()`，错误码走 `std::system_category()`），并在 `windows-smoke.yml` 新增直接编译真实 `Stack.cc` 的 SEH `EXCEPTION_ACCESS_VIOLATION` 与注入负例冒烟（Linux 已通过，待 Windows PR CI 实跑确认）。
+- [ ] 2.3 为 `bbt/coroutine/stats/RuntimeStats.cc` 实现 Windows `FlsAlloc` / `FlsGetValue` / `FlsSetValue` 线程退出折叠后端（`WINAPI` 回调复用 `FoldShardOnExit`）；Linux `coroutine.runtime_base_stats` 已通过，Windows 整 TU 编译与行为验收待阶段 3 清理 `bbt/pollevent/detail/Define.hpp` 中的 `<sys/time.h>` 后补齐。
 
 ### 3. 解耦 `bbtco_sleep` 与跨平台 Pollevent / I/O-wait 后端
 

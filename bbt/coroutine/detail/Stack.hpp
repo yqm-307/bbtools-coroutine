@@ -3,17 +3,17 @@
 #include <cstddef>
 #include <memory>
 #include <stdexcept>
-#include <sys/mman.h>
 #include <bbt/coroutine/detail/Define.hpp>
 #include <boost/noncopyable.hpp>
 
 namespace bbt::co::detail {
 
 /**
- * 固定栈：创建后大小不变（不支持扩栈/换栈），低地址一页 PROT_NONE 保护，越界直接 SIGSEGV；
+ * 固定栈：创建后大小不变（不支持扩栈/换栈），低地址一页设为不可读写保护（POSIX PROT_NONE /
+ * Windows PAGE_NOACCESS），越界直接触发段错误/访问违例；
  * StackTop() 是高地址（初始 SP），StackBottom() 在保护页之后。
  * 页对齐可用字节数 U（不含保护页）是对外唯一尺寸口径，也是 StackPool 分桶键的一半（另一半 IsProtected()）。
- * 对象独占这块 memalign 内存：移动构造整体转交（源对象回空态），析构与 Clear() 走同一释放路径、可重复调用。
+ * 对象独占这块按页对齐的内存：移动构造整体转交（源对象回空态），析构与 Clear() 走同一释放路径、可重复调用。
  */
 class Stack : boost::noncopyable {
 public:
@@ -25,7 +25,7 @@ public:
      * @throw std::invalid_argument 请求为 0（显式 0 非法，不是默认哨兵）
      * @throw std::length_error 页取整、追加保护页或指针差可表示范围越界
      * @throw std::bad_alloc 内存申请失败
-     * @throw std::system_error 建立保护页失败（携带 errno）
+     * @throw std::system_error 建立保护页失败（POSIX 携带 errno，Windows 携带 Win32 错误码）
      */
     explicit Stack(size_t stack_size, bool stack_protect = true);
     Stack(Stack&& other);
@@ -77,11 +77,12 @@ public:
 
     /**
      * 窄测试 seam：只在 BBT_COROUTINE_STACK_TESTING 构建存在。
-     * 分别让「下一次」memalign / 建立保护(PROT_NONE) / 解除保护(PROT_READ|WRITE)
-     * 穿过真实结果检查分支失败，一次性消费。生产构建不含声明、定义与分支，
-     * 用 nm 对未 strip 的实际库做正反对照（用例见 tests/coroutine/Test_coroutine_stack.cc）。
+     * 分别让「下一次」底层分配（memalign/VirtualAlloc）/ 建立保护（PROT_NONE/PAGE_NOACCESS）/
+     * 解除保护（PROT_READ|WRITE/PAGE_READWRITE）穿过真实结果检查分支失败，一次性消费。
+     * 生产构建不含声明、定义与分支，用 nm 对未 strip 的实际库做正反对照
+     * （用例见 tests/coroutine/Test_coroutine_stack.cc）。
      *
-     * memalign 空返回
+     * 底层分配返回空
      */
     static void _TestFailNextAlloc() noexcept;
 
