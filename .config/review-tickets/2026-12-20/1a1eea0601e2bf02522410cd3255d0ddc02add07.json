@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-20",
+  "commit": "1a1eea0601e2bf02522410cd3255d0ddc02add07",
+  "base": "eb07c00fe054d924095a9018cacd07150d52db3c",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "阶段 5 Windows 文档对齐（docs/guides/windows-support.md、README.md、AGENTS.md、docs/plans/windows-platform-support.md）：两轮审查闭环 P1-1/P2-1/P2-2/P2-3 后 verdict: pass。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer 首轮定位 P1-1（ctest --test-dir 需 CMake/CTest >= 3.20）与 P2-1/2/3（补齐全部 30 个 Linux 守卫 Test_* 与 GCC 15.2.x 限定、区分 MSVC 工具集 14.52.37025 与 cl 19.52.37032.0、去除指南重复 PR/Run 流水账）；修订后增量复审 4/4 闭环通过，check_docs.py 与 git diff --check 通过（README.md 161 行）。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": "AGENTS.md, README.md, docs/guides/windows-support.md, docs/plans/windows-platform-support.md (+99/-17)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      "按约定保留 Issue #488 为 OPEN，待用户回来确认后关闭。"
+    ]
+  }
+}
