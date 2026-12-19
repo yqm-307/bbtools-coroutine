@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "9a90f4f33659f8fa244a65fba3310dfb6c1de593",
+  "base": "a3b2b8dab5efe3419a275982f3db103431f13d96",
+  "result": "pass",
+  "reviewer": "acpx reviewer (read-only)",
+  "summary": "经三轮独立只读审查与复核（首轮全量审查 -> 修复 B1/I1-I7/S1-S5 -> 复核仅余 I5 -> 修复临时 .cmd+.ps1 JSON 导出与 here-string 缩进），全部阻断与重要问题已关闭；actionlint 退出码 0，Windows PowerShell 5.1 解析全部 7 个 run 块零错误，无新阻断或重要问题。Linux 构建与 10/10 测试通过；Windows MSVC 实机待 PR CI 实跑。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "覆盖 a3b2b8d..9a90f4f 全部 18 个改动文件：core 锁原语与宏兼容、Context.cc GNU 扩展修复、CMake MSVC/Windows 分支、prepare_boost.ps1 安全性与原子发布、windows-smoke.yml 权限/SHA pin/VsDevCmd JSON 导出/fcontext 冒烟与 PS 语法。B1/I1-I7/S1-S5 全部关闭，最终 verdict=pass。",
+      "evidence": {
+        "reviewer": "acpx reviewer (read-only)",
+        "scope": "a3b2b8dab5efe3419a275982f3db103431f13d96..9a90f4f33659f8fa244a65fba3310dfb6c1de593 (18 files: bbt/core, Context.cc, unused POSIX headers, CMakeLists.txt, Test_countdown_latch.cc, prepare_boost.ps1, windows-smoke.yml, docs/plans/windows-platform-support.md)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      {
+        "rule_id": "S6-mutex-init",
+        "priority": "P2",
+        "path": "bbt/core/thread/lock/Mutex.cc",
+        "line": 7,
+        "summary": "既有 Linux Mutex 存在 PTHREAD_MUTEX_INITIALIZER 后再 pthread_mutex_init、未销毁 mutex attr、未检查 init 返回值；非本次 Windows 分支引入，留作后续单独收口。"
+      },
+      {
+        "rule_id": "S6-latch-doc",
+        "priority": "P3",
+        "path": "bbt/core/thread/lock/CountDownLatch.hpp",
+        "line": 48,
+        "summary": "Reset() 声明注释可补充与实现一致的「无并发 Wait/WaitTimeout/Down」前置条件说明。"
+      }
+    ]
+  }
+}
