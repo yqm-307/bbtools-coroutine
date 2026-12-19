@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "4cf6340d47098759aabf1d8dfacbea1cdf38cf1f",
+  "base": "81e3d185e5c281fe627d67cba5933ff77c57977f",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "修复 Test_chan.cc 与 Test_copool.cc 空 BOOST_AUTO_TEST_SUITE()、Test_chan.cc 4 处 const int 显式值捕获缺失，以及 windows-smoke.yml -- -k 0 全量错误收集（verdict: pass）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer 核验套件宏配对与 CTest 无套件名筛选、lambda 捕获链完整、Ninja -- -k 0 保持 fail-closed 且无注入风险；本地 Linux 测试 2/2 通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": "Test_chan.cc, Test_copool.cc, .github/workflows/windows-smoke.yml (+7/-7)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}
