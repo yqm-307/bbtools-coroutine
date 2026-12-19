@@ -223,19 +223,39 @@ try {
 
     $BootstrapLog = Join-Path $Work "bootstrap.log"
     $B2Log        = Join-Path $Work "b2.log"
+    $UserConfig   = Join-Path $Work "user-config.jam"
+    $ClCmd = Get-Command cl.exe -ErrorAction SilentlyContinue
+    if (-not $ClCmd) {
+        Fail "PATH 中未找到 cl.exe，请先在 MSVC x64 Developer 环境下运行本脚本" 4
+    }
+    $ClPathJam = $ClCmd.Source.Replace('\', '/')
+    # Boost 1.90.0 msvc.jam 最高仅识别到 14.3/14.4（留空会在 14.52 上回退为 6.0）：
+    # 对 v14.3+（含 VS 18 / MSVC 14.52）显式声明兼容的 toolset 版本 14.3。
+    $MsvcToolsetVer = if ($ClPathJam -match '/MSVC/14\.1\d*\.') {
+        "14.1"
+    } elseif ($ClPathJam -match '/MSVC/14\.2\d*\.') {
+        "14.2"
+    } elseif ($ClPathJam -match '/MSVC/14\.[3-9]\d*\.') {
+        "14.3"
+    } else {
+        Fail "无法从 cl.exe 路径识别受支持的 MSVC v14x 版本: $ClPathJam" 4
+    }
+    "using msvc : $MsvcToolsetVer : `"$ClPathJam`" ;" | Set-Content -LiteralPath $UserConfig -Encoding ascii
+
     Push-Location $BoostSrc
     try {
-        Write-Log "bootstrap.bat"
-        & .\bootstrap.bat *> $BootstrapLog
+        Write-Log "bootstrap.bat msvc（使用已激活的 $ClPathJam，toolset=msvc-$MsvcToolsetVer）"
+        & .\bootstrap.bat msvc *> $BootstrapLog
         if ($LASTEXITCODE -ne 0) {
             Show-LogTail -LogPath $BootstrapLog
-            Fail "bootstrap.bat 失败（exit=$LASTEXITCODE）" 4
+            Fail "bootstrap.bat msvc 失败（exit=$LASTEXITCODE）" 4
         }
 
-        Write-Log "b2 install（-j$Jobs, toolset=msvc, address-model=64, variant=$Variant, link=static,shared）"
+        Write-Log "b2 install（-j$Jobs, toolset=msvc-$MsvcToolsetVer, address-model=64, variant=$Variant, link=static,shared）"
         & .\b2.exe `
             "-j$Jobs" `
-            "toolset=msvc" `
+            "--user-config=$UserConfig" `
+            "toolset=msvc-$MsvcToolsetVer" `
             "address-model=64" `
             "variant=$Variant" `
             "link=static,shared" `
