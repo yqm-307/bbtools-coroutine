@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "be2b8f02cf1d6fbb57f318080403fadd2e11ef70",
+  "base": "c58b06ff178146c7d5a8e8e6efc02f8a4ff3d3f3",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "Windows smoke 分步追踪与 30s 硬超时改动静态审查通过（verdict: pass，1 条 P3 非阻断建议）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer 核验退出码传播、重定向、无注入与资源无泄漏均通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": ".github/workflows/windows-smoke.yml (+33/-4)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      "P3 (non-blocking): Kill() is asynchronous; consider bounded WaitForExit and Dispose() in finally."
+    ]
+  }
+}
