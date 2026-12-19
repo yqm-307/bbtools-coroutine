@@ -4,17 +4,17 @@
 [![内存检测](https://github.com/yqm-307/bbtools-coroutine/actions/workflows/memcheck.yml/badge.svg)](https://github.com/yqm-307/bbtools-coroutine/actions/workflows/memcheck.yml)
 [![Docs](https://github.com/yqm-307/bbtools-coroutine/actions/workflows/docs.yml/badge.svg)](https://yqm-307.github.io/bbtools-coroutine/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)](CMakeLists.txt)
-[![Platform](https://img.shields.io/badge/Platform-Linux-lightgrey.svg)](CMakeLists.txt)
+[![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows%20x64-lightgrey.svg)](docs/guides/windows-support.md)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-面向 Linux 的 C++17 有栈协程运行时库。基于 Boost.Context（`fcontext`）与多线程工作窃取调度器，让应用以同步顺序代码编写并发任务、通道通信、定时等待与阻塞 I/O，不捆绑上层网络协议或业务框架。
+面向 Linux（主平台）与 Windows x64（MSVC）的 C++17 有栈协程运行时库。基于 Boost.Context（`fcontext`）与多线程工作窃取调度器，让应用以同步顺序代码编写并发任务、通道通信、定时等待与阻塞 I/O，不捆绑上层网络协议或业务框架。
 
 ## 核心能力
 
 - **有栈协程与多线程调度**：基于 Boost.Context（`fcontext`）切换上下文，工作线程维护本地就绪队列并配合全局队列完成负载均衡与任务窃取，支持协程内 `bbtco_yield` 与 `bbtco_sleep`。
 - **结构化入口与显式挂起标注**：提供 `BBTCO_MAIN*` 应用入口、`bbtco` 任务派发，以及 `bbt_co_async` / `bbt_co_bind` / `bbt_co_await` / `bbt_co_fire` 显式标注并组合可能挂起的操作。
 - **并发原语与协程池**：提供有缓冲/无缓冲通道 `Chan` 与多路选择 `CoSelect`，以及协程感知的 `CoMutex`、`CoRWMutex`、`CoCond`、`CoSignal` 和固定并发路由池 `CoPool`。
-- **事件等待与系统调用 Hook**：通过 `CoPoller` / `bbt::pollevent::EventLoop` 驱动 fd 与定时器事件，并在受管协程中将受支持的阻塞系统调用（socket、定时等待、`poll`/`select`、DNS）转为协程挂起让出线程。
+- **事件等待与系统调用 Hook**：通过 `CoPoller` / `bbt::pollevent::EventLoop` 驱动 socket 与定时器事件（Windows 支持显式 TCP/UDP socket 等待，见 [Windows 平台支持指南](docs/guides/windows-support.md)）；Linux 上额外在受管协程中将受支持的阻塞系统调用（socket、定时等待、`poll`/`select`、DNS）转为协程挂起让出线程。
 - **零外部 core 依赖**：内置所需的 `bbt/core` 子集与 `bbt/pollevent`，无需另行安装 `bbtools-core`。
 
 ## 工程保障与适用边界
@@ -27,7 +27,7 @@
 
 ### 设计边界（Non-Goals）
 
-- **平台与职责边界**：仅面向 Linux，不提供跨平台抽象或上层网络/RPC 框架。
+- **平台与职责边界**：Linux 为主平台；Windows x64（MSVC，默认 `STATIC`）支持核心调度、并发原语、定时器与显式 socket I/O-wait，但**不提供**透明全局 Winsock Hook 或非 socket 通用句柄等待（详见 [Windows 平台支持指南](docs/guides/windows-support.md)）。不承载上层网络/RPC 框架。
 - **进程寿命调度器**：运行时、`StackPool` 与 `CoPoller` 为进程寿命对象，不提供业务 `Stop()`；`bbtco` 启动的任务为 detached，应用须在 `bbtco_main` 返回前自行收齐必要结果与资源。
 - **Hook 覆盖边界**：仅在受管协程中将受支持的阻塞系统调用转为协程挂起，不自动保证第三方客户端库的线程安全，也不允许在协程内阻塞等待原生线程锁或 `std::future::get()`。
 
@@ -131,7 +131,7 @@ flock /tmp/bbt-build.lock cmake --build build/examples --target chan --parallel 
 
 ## 环境要求、安装与集成
 
-- **环境要求**：Linux、C++17 编译器、CMake ≥ 3.16、Ninja、Boost ≥ 1.90（需包含 `context` 组件）。
+- **环境要求**：Linux（主平台）或 Windows x64（MSVC）、C++17 编译器、CMake ≥ 3.16（Windows 指南中的完整 `ctest --test-dir` 命令要求 ≥ 3.20）、Ninja、Boost ≥ 1.90（需包含 `context` 组件）。Windows 构建与限制见 [Windows 平台支持指南](docs/guides/windows-support.md)。
 - **安装到用户目录**（默认前缀 `~/.local`，可通过 `BBT_INSTALL_PREFIX` 覆盖）：
 
 ```bash
@@ -152,6 +152,7 @@ flock /tmp/bbt-build.lock ./scripts/install/install.sh
 | [调用手册与 API 参考](docs/guides/api-reference.md) | 完整入门、执行模型、接口签名、返回码与所有权约束 |
 | [可运行示例](examples/README.md) | `Chan`、`CoSelect`、`CoMutex`、`CoPool`、TCP Echo、Redis 等示例 |
 | [运行时术语表](docs/guides/glossary.md) | 执行域、调度器、挂起点等核心概念定义 |
+| [Windows 平台支持指南](docs/guides/windows-support.md) | Windows x64（MSVC）工具链、构建命令、已验证矩阵与已知限制 |
 | [栈预算工具](docs/guides/stack-budget.md) | 协程入口栈大小估算与静态检查说明 |
 
 ## 贡献与许可
