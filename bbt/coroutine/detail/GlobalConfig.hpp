@@ -108,7 +108,7 @@ public:
     /**
      * 每个协程栈的请求字节数；按页对齐后才是可用容量
      */
-#ifdef BBT_TSAN_ENABLED
+#if defined(BBT_TSAN_ENABLED) || defined(_WIN32)
     size_t m_cfg_stack_size{64 * 1024};
 #else
     size_t m_cfg_stack_size{1024 * 12};
