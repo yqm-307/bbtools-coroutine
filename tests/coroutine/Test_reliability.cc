@@ -107,11 +107,21 @@ BOOST_AUTO_TEST_CASE(t_DL_01_hold_lock_await)
      * 400 total ops — with mutex contention ~3s expected
      */
     const int niter = 20;
-    std::atomic_int ops{0};
-    bbt::core::thread::CountDownLatch latch{nco};
+
+    struct Dl01State {
+        std::atomic_int ops{0};
+        bbt::core::thread::CountDownLatch latch;
+
+        explicit Dl01State(int count)
+            : latch(count)
+        {
+        }
+    };
+
+    auto state = std::make_shared<Dl01State>(nco);
 
     for (int i = 0; i < nco; ++i) {
-        bbtco [mutex, &ops, &latch, niter]() {
+        bbtco [mutex, state, niter]() {
             for (int j = 0; j < niter; ++j) {
                 mutex->Lock();
 
@@ -119,7 +129,7 @@ BOOST_AUTO_TEST_CASE(t_DL_01_hold_lock_await)
                  * 持锁 sleep — 不应对调度器造成死锁
                  */
                 bbtco_sleep(1);
-                ops++;
+                state->ops++;
                 mutex->UnLock();
 
                 /**
@@ -127,25 +137,19 @@ BOOST_AUTO_TEST_CASE(t_DL_01_hold_lock_await)
                  */
                 bbtco_sleep(1);
             }
-            latch.Down();
+            state->latch.Down();
         };
     }
 
     /**
-     * 等待完成或超时。CI self-hosted runner（4 核低配、多 job 并行）实测
-     * 吞吐约为本地的 1/5，10s 预算曾导致 398/400 假失败；提高到 30s 保留
-     * 死锁检测意义的同时容纳 CI 慢环境。
+     * 等待全部协程完成并退出 trailing bbtco_sleep(1)（避免后续用例复用栈帧时被未收尾的
+     * latch.Down() 覆写）。CI self-hosted runner（4 核低配、多 job 并行）实测吞吐约为本地的
+     * 1/5，提高到 30s 保留死锁检测意义的同时容纳 CI 慢环境；state 由 shared_ptr 托管，超时也不 UAF。
      */
-    auto deadline = bbt::core::clock::nowAfter(bbt::core::clock::milliseconds(30000));
-    while (!bbt::core::clock::is_expired<bbt::core::clock::milliseconds>(deadline)) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        int current = ops.load();
-        if (current >= nco * niter)
-            break;
-    }
+    WaitLatchWithDeadline(state->latch, 30000);
 
-    BOOST_TEST(ops.load() == nco * niter);
-    BOOST_TEST_MESSAGE("[DL-01] ops=" << ops.load() << " / expected=" << nco * niter);
+    BOOST_TEST(state->ops.load() == nco * niter);
+    BOOST_TEST_MESSAGE("[DL-01] ops=" << state->ops.load() << " / expected=" << nco * niter);
 }
 
 /**
