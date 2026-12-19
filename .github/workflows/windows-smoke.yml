@@ -609,19 +609,25 @@ jobs:
                   static_cast<evutil_socket_t>(server.get()),
                   EventOpt::READABLE,
                   [&](evutil_socket_t, short, EventId) { ++cancelled_hits; });
+              trace("3c.1: created");
               if (cancel_ev->StartListen(0) != 0) return 24;
+              trace("3c.2: started");
               // 紧邻 CancelListen(true) 移交所有权，避免创建/登记失败提前泄漏句柄。
               const SOCKET owned_by_cancel = server.release();
               cancel_ev->CancelListen(true);
+              trace("3c.3: cancel1 done");
               if (cancel_ev->GetSocket() != -1) return 25;
               cancel_ev->CancelListen(true);
+              trace("3c.4: cancel2 done");
               DrainLoop(*loop, kDrainDuration);
+              trace("3c.5: drain done");
               if (cancelled_hits != 0) return 26;
               int so_err = 0;
               int so_len = sizeof(so_err);
               if (::getsockopt(owned_by_cancel, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&so_err), &so_len) == 0)
                   return 27;
               if (::WSAGetLastError() != WSAENOTSOCK) return 28;
+              trace("3c.6: getsockopt done");
 
               // 4) UDP loopback socket wait + timeout guard + cancel + user handle liveness
               trace("4: udp start");
@@ -720,15 +726,20 @@ jobs:
           $stderrLog = Join-Path $out "pollevent_stderr.log"
           Write-Host "编译链接完成，启动 $exe（超时 30s）"
           $proc = Start-Process -FilePath $exe -PassThru -NoNewWindow -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
-          if (-not $proc.WaitForExit(30000)) {
-            $proc.Kill()
-            if (Test-Path $stdoutLog) { Write-Host "--- stdout ---"; Get-Content $stdoutLog }
-            if (Test-Path $stderrLog) { Write-Host "--- stderr ---"; Get-Content $stderrLog }
-            throw "pollevent_win_smoke.exe 运行超过 30s，已强制终止"
+          try {
+            if (-not $proc.WaitForExit(30000)) {
+              $proc.Kill()
+              [void]$proc.WaitForExit(5000)
+              if (Test-Path $stdoutLog) { Write-Host "--- stdout ---"; Get-Content $stdoutLog }
+              if (Test-Path $stderrLog) { Write-Host "--- stderr ---"; Get-Content $stderrLog }
+              throw "pollevent_win_smoke.exe 运行超过 30s，已强制终止"
+            }
+            if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
+            if (Test-Path $stderrLog) { Get-Content $stderrLog }
+            if ($proc.ExitCode -ne 0) { exit $proc.ExitCode }
+          } finally {
+            $proc.Dispose()
           }
-          if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
-          if (Test-Path $stderrLog) { Get-Content $stderrLog }
-          if ($proc.ExitCode -ne 0) { exit $proc.ExitCode }
 
       - name: "编译并运行最小 Boost.Context fcontext 切换冒烟"
         run: |
