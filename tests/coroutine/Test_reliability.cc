@@ -111,7 +111,7 @@ BOOST_AUTO_TEST_CASE(t_DL_01_hold_lock_await)
     bbt::core::thread::CountDownLatch latch{nco};
 
     for (int i = 0; i < nco; ++i) {
-        bbtco [mutex, &ops, &latch]() {
+        bbtco [mutex, &ops, &latch, niter]() {
             for (int j = 0; j < niter; ++j) {
                 mutex->Lock();
 

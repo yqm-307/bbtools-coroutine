@@ -83,7 +83,7 @@ BOOST_AUTO_TEST_CASE(t_lock_unlock)
     bbt::core::thread::CountDownLatch l{nco_num};
 
     for (int i = 0; i < nco_num; ++i) {
-        bbtco [mutex, &a, &b, begin, &l]() {
+        bbtco [mutex, &a, &b, begin, nsec, &l]() {
             while ((bbt::core::clock::gettime_mono() - begin) < nsec) {
                 mutex->Lock();
                 BOOST_ASSERT(a == b);
@@ -118,7 +118,7 @@ BOOST_AUTO_TEST_CASE(t_try_lock)
     bbt::core::thread::CountDownLatch l{nco_num};
 
     for (int i = 0; i < nco_num; ++i) {
-        bbtco [mutex, &a, &b, begin, &l, &total_acquired]() {
+        bbtco [mutex, &a, &b, begin, nsec, &l, &total_acquired]() {
             while ((bbt::core::clock::gettime_mono() - begin) < nsec) {
                 int ret = mutex->TryLock(5);
                 if (ret == 0) {
