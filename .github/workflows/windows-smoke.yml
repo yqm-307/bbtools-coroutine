@@ -4,8 +4,10 @@
 #   2. cmake -G Ninja 验证 find_package(Boost 1.90 EXACT REQUIRED COMPONENTS context)
 #   3. MSVC x64 编译并运行 Test_countdown_latch + 阶段 1/2.1 core 语义冒烟
 #      （Define/Attribute 独立包含、Mutex 递归/竞争、Spinlock 多线程互斥、CountDownLatch 负计数/timeout<=0）
-#   4. 最小 Boost.Context fcontext 切换冒烟（make_fcontext / jump_fcontext）
-# 阶段 2/3/4 完成后，将本 workflow 升级为完整 cmake + ctest Windows 核心/timer/sync/cancel/I/O-wait 矩阵。
+#   4. 阶段 2 Stack.cc Windows 冒烟（直接编译真实 Stack.cc，覆盖 VirtualAlloc/VirtualProtect 保护页 SEH 验证、
+#      异常/移动/幂等释放与注入负例；RuntimeStats.cc 整 TU 待阶段 3 清理 pollevent/detail/Define.hpp 后联编实测）
+#   5. 最小 Boost.Context fcontext 切换冒烟（make_fcontext / jump_fcontext）
+# 阶段 3/4 完成后，将本 workflow 升级为完整 cmake + ctest Windows 核心/timer/sync/cancel/I/O-wait 矩阵。
 # 安全模型与 ci.yml 对齐：顶层 permissions: {}；job contents: read；uses 全 40-hex SHA pin；persist-credentials: false。
 name: Windows Smoke
 on:
@@ -261,6 +263,120 @@ jobs:
             $semSrc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & (Join-Path $out "core_win_smoke.exe")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: "编译并运行阶段 2 Stack.cc 冒烟"
+        run: |
+          $out = Join-Path $env:WIN_SMOKE_DIR "phase2"
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          $verHeader = Get-ChildItem -Path (Join-Path $env:BOOST_PREFIX "include") -Filter "version.hpp" -Recurse |
+            Where-Object { $_.FullName -like "*\boost\version.hpp" } | Select-Object -First 1
+          if (-not $verHeader) {
+            throw "未找到 boost/version.hpp"
+          }
+          $boostInclude = Split-Path -Parent (Split-Path -Parent $verHeader.FullName)
+          $foArg = "/Fo" + ($out.Replace('\', '/').TrimEnd('/')) + "/"
+
+          $stackSrc = Join-Path $out "stack_win_smoke.cc"
+          @'
+          #ifndef WIN32_LEAN_AND_MEAN
+          #define WIN32_LEAN_AND_MEAN
+          #endif
+          #ifndef NOMINMAX
+          #define NOMINMAX
+          #endif
+          #include <windows.h>
+          #include <bbt/coroutine/detail/Stack.hpp>
+          #include <iostream>
+          #include <new>
+          #include <stdexcept>
+          #include <system_error>
+          #include <utility>
+
+          static bool ProbeAccessViolation(const char* ptr) {
+              __try {
+                  volatile char v = *ptr;
+                  (void)v;
+                  return false;
+              } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
+                              ? EXCEPTION_EXECUTE_HANDLER
+                              : EXCEPTION_CONTINUE_SEARCH) {
+                  return true;
+              }
+          }
+
+          int main() {
+              using bbt::co::detail::Stack;
+              SYSTEM_INFO si{};
+              GetSystemInfo(&si);
+              if (si.dwPageSize == 0) return 1;
+              const size_t page = static_cast<size_t>(si.dwPageSize);
+
+              if (Stack::NormalizeSize(1) != page) return 2;
+
+              bool got_invalid = false;
+              try {
+                  Stack zero(0);
+              } catch (const std::invalid_argument&) {
+                  got_invalid = true;
+              }
+              if (!got_invalid) return 3;
+
+              Stack guarded(page, true);
+              if (!guarded.IsProtected()) return 4;
+              if (guarded.UseableSize() != page) return 5;
+              if (static_cast<size_t>(guarded.StackBottom() - guarded.MemChunkBegin()) != page) return 6;
+              if (static_cast<size_t>(guarded.StackTop() - guarded.StackBottom()) != page) return 7;
+              guarded.StackBottom()[0] = 0x5A;
+              guarded.StackBottom()[page - 1] = 0x3C;
+              if (!ProbeAccessViolation(guarded.MemChunkBegin())) return 8;
+
+              Stack moved(std::move(guarded));
+              if (guarded.MemChunkBegin() != nullptr) return 9;
+              if (moved.StackBottom()[0] != 0x5A) return 10;
+              moved.Clear();
+              moved.Clear();
+              if (moved.MemChunkBegin() != nullptr) return 11;
+
+              Stack plain(page, false);
+              if (plain.IsProtected()) return 12;
+              if (plain.StackBottom() != plain.MemChunkBegin()) return 13;
+              plain.MemChunkBegin()[0] = 0x11;
+
+              bool got_bad_alloc = false;
+              Stack::_TestFailNextAlloc();
+              try {
+                  Stack fail_alloc(page, true);
+              } catch (const std::bad_alloc&) {
+                  got_bad_alloc = true;
+              }
+              if (!got_bad_alloc) return 14;
+
+              bool got_sys_err = false;
+              Stack::_TestFailNextApplyProtect();
+              try {
+                  Stack fail_prot(page, true);
+              } catch (const std::system_error& e) {
+                  got_sys_err =
+                      (e.code().category() == std::system_category() && e.code().value() == ERROR_ACCESS_DENIED);
+              }
+              if (!got_sys_err) return 15;
+
+              std::cout << "stack windows smoke OK\n";
+              return 0;
+          }
+          '@ | Set-Content -Path $stackSrc -Encoding utf8
+          & cl /nologo /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MDd /utf-8 `
+            /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_WIN32_WINNT=0x0A00 /DBOOST_ALL_NO_LIB `
+            /DBBT_COROUTINE_STACK_TESTING `
+            /I. "/I$boostInclude" `
+            $foArg "/Fe$out\stack_win_smoke.exe" `
+            bbt\core\errcode\Errcode.cc `
+            bbt\core\log\DebugPrint.cc `
+            bbt\coroutine\detail\Stack.cc `
+            $stackSrc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $out "stack_win_smoke.exe")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: "编译并运行最小 Boost.Context fcontext 切换冒烟"

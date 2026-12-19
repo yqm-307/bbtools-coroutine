@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "706184f6cc4e161ecde1faf87bb984b2b557cce9",
+  "base": "90a597f1442fa89b2c0b8a27dc817ac9bddf3757",
+  "result": "pass",
+  "reviewer": "acpx reviewer (read-only)",
+  "summary": "两轮独立只读审查与复核通过（verdict=pass）：Stack.hpp 移除 <sys/mman.h> 并同步注释，Stack.cc 实现 Windows VirtualAlloc/VirtualProtect/VirtualFree(MEM_RELEASE)（VirtualFree 失败 fail-stop、dwPageSize==0 用 ERROR_INVALID_DATA、错误码走 std::system_category()），RuntimeStats.cc 实现 FlsAlloc/FlsGetValue/FlsSetValue 共享 FoldShardOnExit，windows-smoke.yml 新增直接编译真实 Stack.cc 的 SEH 保护页与注入负例冒烟。Linux 13/13 用例通过，Windows 实机待 PR CI 验证。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "覆盖 90a597f..706184f 全部 5 个改动文件：上一轮全部 2 条重要与 3 条建议均已关闭，actionlint 与 PowerShell 语法解析零错误。",
+      "evidence": {
+        "reviewer": "acpx reviewer (read-only)",
+        "scope": "90a597f1442fa89b2c0b8a27dc817ac9bddf3757..706184f6cc4e161ecde1faf87bb984b2b557cce9 (Stack.hpp, Stack.cc, RuntimeStats.cc, windows-smoke.yml, docs/plans/windows-platform-support.md)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      {
+        "rule_id": "phase2-runtimestats-tu",
+        "priority": "P2",
+        "path": "bbt/coroutine/stats/RuntimeStats.cc",
+        "line": 1,
+        "summary": "RuntimeStats.cc 因间接包含 bbt/pollevent/detail/Define.hpp 中的 <sys/time.h>，其 Windows 整 TU 编译与行为验收留待阶段 3 清理后补齐。"
+      }
+    ]
+  }
+}

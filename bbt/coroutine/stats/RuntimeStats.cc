@@ -7,7 +7,17 @@
 #include <chrono>
 #include <mutex>
 #include <new>
+#ifndef _WIN32
 #include <pthread.h>
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>
 #include <bbt/coroutine/stats/detail/BaseStatsCounters.hpp>
@@ -20,14 +30,30 @@ std::atomic<uint64_t> g_stats_origin_ns{0};
 
 struct BaseStatsRegistry {
     std::mutex mtx;
+#ifndef _WIN32
     pthread_key_t key{};
+#else
+    DWORD fls_index{FLS_OUT_OF_INDEXES};
+#endif
     bool key_ready{false};
     bool slot_used[kMaxShards]{};
     BaseStatsShard slots[kMaxShards]{};
     std::atomic<int64_t> retired[kCounterCount]{};
 };
 
-void OnThreadExitFoldShard(void* ptr) noexcept;
+void FoldShardOnExit(void* ptr) noexcept;
+
+#ifndef _WIN32
+void OnThreadExitFoldShard(void* ptr) noexcept
+{
+    FoldShardOnExit(ptr);
+}
+#else
+VOID WINAPI OnThreadExitFoldShard(PVOID ptr) noexcept
+{
+    FoldShardOnExit(ptr);
+}
+#endif
 
 BaseStatsRegistry& Registry() noexcept
 {
@@ -35,12 +61,17 @@ BaseStatsRegistry& Registry() noexcept
     static std::once_flag init_flag;
     std::call_once(init_flag, [] {
         auto* reg = ::new (static_cast<void*>(storage)) BaseStatsRegistry();
+#ifndef _WIN32
         reg->key_ready = (::pthread_key_create(&reg->key, &OnThreadExitFoldShard) == 0);
+#else
+        reg->fls_index = ::FlsAlloc(&OnThreadExitFoldShard);
+        reg->key_ready = (reg->fls_index != FLS_OUT_OF_INDEXES);
+#endif
     });
     return *reinterpret_cast<BaseStatsRegistry*>(storage);
 }
 
-void OnThreadExitFoldShard(void* ptr) noexcept
+void FoldShardOnExit(void* ptr) noexcept
 {
     g_tls_base_stats_shard = nullptr;
     if (!ptr)
@@ -94,7 +125,11 @@ BaseStatsShard* AcquireBaseStatsShard() noexcept
     auto& reg = Registry();
     if (!reg.key_ready)
         return nullptr;
+#ifndef _WIN32
     if (void* existing = ::pthread_getspecific(reg.key)) {
+#else
+    if (void* existing = ::FlsGetValue(reg.fls_index)) {
+#endif
         auto* shard = static_cast<BaseStatsShard*>(existing);
         g_tls_base_stats_shard = shard;
         return shard;
@@ -112,7 +147,11 @@ BaseStatsShard* AcquireBaseStatsShard() noexcept
     }
     if (!claimed)
         return nullptr;
+#ifndef _WIN32
     if (::pthread_setspecific(reg.key, claimed) != 0) {
+#else
+    if (!::FlsSetValue(reg.fls_index, claimed)) {
+#endif
         std::lock_guard<std::mutex> lock(reg.mtx);
         reg.slot_used[claimed - reg.slots] = false;
         return nullptr;

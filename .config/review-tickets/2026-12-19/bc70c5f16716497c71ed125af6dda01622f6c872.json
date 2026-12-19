@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "bc70c5f16716497c71ed125af6dda01622f6c872",
+  "base": "723b48f94487493f59df2b77d5b8406b7b58d1f7",
+  "result": "pass",
+  "reviewer": "acpx reviewer (read-only)",
+  "summary": "复核 Clock.hpp 第 158/195/206/217 行 time_point_cast<system_clock::duration> 修复：ns→100ns 截断不影响秒级日历字段、无溢出风险、其余两处 to_time_t 入参均为 ms 精度无需修改，verdict=pass。Windows MSVC 编译待 PR CI 实跑确认。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "核验 723b48f..bc70c5f 4 行改动：解决 MSVC STL 下 C2664，无精度/溢出/漏改问题。",
+      "evidence": {
+        "reviewer": "acpx reviewer (read-only)",
+        "scope": "723b48f94487493f59df2b77d5b8406b7b58d1f7..bc70c5f16716497c71ed125af6dda01622f6c872 (bbt/core/clock/Clock.hpp)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}

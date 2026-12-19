@@ -155,7 +155,7 @@ inline time_t utcms(Timestamp<ns>&& ts)
  */
 inline time_t day(Timestamp<ns>&& ts = now<ns>())
 {
-    time_t tt = system_clock::to_time_t(ts);
+    time_t tt = system_clock::to_time_t(std::chrono::time_point_cast<system_clock::duration>(ts));
     tm utc_tm = *gmtime(&tt);
     return utc_tm.tm_mday;
 }
@@ -192,7 +192,7 @@ inline time_t hour(Timestamp<ns>&& ts = now<ns>())
  */
 inline time_t year(Timestamp<ns>&& ts = now<ns>())
 {
-    time_t tt = system_clock::to_time_t(ts);
+    time_t tt = system_clock::to_time_t(std::chrono::time_point_cast<system_clock::duration>(ts));
     tm utc_tm = *gmtime(&tt);
     return 1900 + utc_tm.tm_year;
 }
@@ -203,7 +203,7 @@ inline time_t year(Timestamp<ns>&& ts = now<ns>())
  */
 inline time_t minute(Timestamp<ns>&& ts = now<ns>())
 {
-    time_t tt = system_clock::to_time_t(ts);
+    time_t tt = system_clock::to_time_t(std::chrono::time_point_cast<system_clock::duration>(ts));
     tm utc_tm = *gmtime(&tt);
     return utc_tm.tm_min;
 }
@@ -214,7 +214,7 @@ inline time_t minute(Timestamp<ns>&& ts = now<ns>())
  */
 inline time_t second(Timestamp<ns>&& ts = now<ns>())
 {
-    time_t tt = system_clock::to_time_t(ts);
+    time_t tt = system_clock::to_time_t(std::chrono::time_point_cast<system_clock::duration>(ts));
     tm utc_tm = *gmtime(&tt);
     return utc_tm.tm_sec;
 }
