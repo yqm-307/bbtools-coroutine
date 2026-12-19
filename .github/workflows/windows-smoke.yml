@@ -714,20 +714,52 @@ jobs:
               if (loop2_hits != 1) return 48;
               loop2_ev->CancelListen(false);
 
+              // 7) Pure-fd LOOP_ONCE blocking wait (verifies executor_work_guard maintains outstanding work)
+              trace("7: pure-fd LOOP_ONCE");
+              SocketGuard lo_rx(::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
+              SocketGuard lo_tx(::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
+              if (lo_rx.get() == INVALID_SOCKET || lo_tx.get() == INVALID_SOCKET) return 50;
+              sockaddr_in laddr{};
+              laddr.sin_family = AF_INET;
+              laddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+              laddr.sin_port = 0;
+              if (::bind(lo_rx.get(), reinterpret_cast<sockaddr*>(&laddr), sizeof(laddr)) != 0) return 51;
+              int llen = sizeof(laddr);
+              if (::getsockname(lo_rx.get(), reinterpret_cast<sockaddr*>(&laddr), &llen) != 0) return 52;
+              auto loop3 = std::make_shared<EventLoop>();
+              int lo_hits = 0;
+              auto lo_ev = loop3->CreateEvent(
+                  static_cast<evutil_socket_t>(lo_rx.get()),
+                  EventOpt::READABLE,
+                  [&](evutil_socket_t, short ev, EventId) {
+                      if (ev & EV_READ) ++lo_hits;
+                  });
+              if (lo_ev->StartListen(0) != 0) return 53;
+              std::thread sender([&]() {
+                  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                  (void)::sendto(lo_tx.get(), "L", 1, 0, reinterpret_cast<sockaddr*>(&laddr), sizeof(laddr));
+              });
+              loop3->StartLoop(EventLoopOpt::LOOP_ONCE);
+              sender.join();
+              if (lo_hits != 1) return 54;
+              lo_ev->CancelListen(false);
+
               trace("teardown");
               std::cout << "pollevent windows smoke OK" << std::endl;
               return 0;
           }
 
           int main() {
-              // 禁止无头 Windows CI 下 /MDd abort/assert 弹出模态对话框导致进程永久挂起。
-              ::_set_abort_behavior(0, _WRITE_ABORT_MSG);
+              // 禁止无头 Windows CI 下 abort/assert 弹出模态对话框导致进程永久挂起。
+              ::_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+          #ifdef _DEBUG
               ::_CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);
               ::_CrtSetReportFile(_CRT_WARN, _CRTDBG_FILE_STDERR);
               ::_CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
               ::_CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
               ::_CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
               ::_CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+          #endif
               ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
               try {
                   const int rc = RunPolleventSmoke();

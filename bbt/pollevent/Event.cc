@@ -21,6 +21,7 @@
 #include <windows.h>
 #include <thread>
 #include <vector>
+#include <optional>
 #endif
 
 #ifdef BBT_TSAN_ENABLED
@@ -31,6 +32,29 @@ namespace bbt::pollevent {
 
 #ifdef _WIN32
 namespace {
+
+/**
+ * @brief Windows dup SOCKET 共享 RAII 句柄：保证 WSAPoll 快照持有期间不被并发 closesocket。
+ */
+struct SharedSocket {
+    SOCKET fd{INVALID_SOCKET};
+
+    explicit SharedSocket(SOCKET s) noexcept
+        : fd(s)
+    {
+    }
+
+    ~SharedSocket() noexcept
+    {
+        if (fd != INVALID_SOCKET) {
+            ::closesocket(fd);
+            fd = INVALID_SOCKET;
+        }
+    }
+
+    SharedSocket(const SharedSocket&) = delete;
+    SharedSocket& operator=(const SharedSocket&) = delete;
+};
 
 /**
  * @brief Windows 就绪等待器（基于 WSAPoll + loopback UDP 唤醒）。
@@ -51,12 +75,10 @@ public:
     }
 
     uint64_t Register(
-        SOCKET sock,
+        std::shared_ptr<SharedSocket> sock,
         short event_flag,
         boost::asio::io_context& ctx,
-        std::weak_ptr<Event> weak_self,
-        uint64_t round,
-        evutil_socket_t user_fd)
+        std::function<void()> on_ready)
     {
         uint64_t token = 0;
         {
@@ -65,12 +87,11 @@ public:
             token = m_next_token++;
             WaitEntry entry;
             entry.token = token;
-            entry.sock = sock;
+            entry.sock = std::move(sock);
             entry.event_flag = event_flag;
             entry.ctx = &ctx;
-            entry.weak_self = std::move(weak_self);
-            entry.round = round;
-            entry.user_fd = user_fd;
+            entry.work.emplace(boost::asio::make_work_guard(ctx));
+            entry.on_ready = std::move(on_ready);
             m_entries.push_back(std::move(entry));
         }
         Wake();
@@ -99,23 +120,38 @@ public:
     }
 
 private:
+    using WorkGuard = boost::asio::executor_work_guard<boost::asio::io_context::executor_type>;
+
     struct WaitEntry {
         uint64_t token{0};
-        SOCKET sock{INVALID_SOCKET};
+        std::shared_ptr<SharedSocket> sock;
         short event_flag{0};
         boost::asio::io_context* ctx{nullptr};
-        std::weak_ptr<Event> weak_self;
-        uint64_t round{0};
-        evutil_socket_t user_fd{-1};
+        std::optional<WorkGuard> work;
+        std::function<void()> on_ready;
     };
+
+    void InvalidateWakeSocketsLocked() noexcept
+    {
+        m_started = false;
+        m_wake_rx = INVALID_SOCKET;
+        m_wake_tx = INVALID_SOCKET;
+    }
 
     void EnsureStartedLocked()
     {
         if (m_started)
             return;
-        // 若上一轮因 WSACleanup 退出，先分离旧线程句柄再重建唤醒 socket。
         if (m_worker.joinable())
             m_worker.detach();
+        if (!m_wsa_ref_held) {
+            WSADATA wsa{};
+            if (::WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+                throw std::system_error(
+                    ::WSAGetLastError(), std::system_category(), "pollevent waiter WSAStartup failed");
+            }
+            m_wsa_ref_held = true;
+        }
         if (m_wake_rx != INVALID_SOCKET) {
             ::closesocket(m_wake_rx);
             m_wake_rx = INVALID_SOCKET;
@@ -180,17 +216,18 @@ private:
 
     void Wake() noexcept
     {
-        SOCKET tx = INVALID_SOCKET;
-        sockaddr_in addr{};
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            if (!m_started || m_wake_tx == INVALID_SOCKET)
-                return;
-            tx = m_wake_tx;
-            addr = m_wake_addr;
-        }
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_started || m_wake_tx == INVALID_SOCKET)
+            return;
         const char byte = 'w';
-        (void)::sendto(tx, &byte, 1, 0, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
+        const int sent =
+            ::sendto(m_wake_tx, &byte, 1, 0, reinterpret_cast<const sockaddr*>(&m_wake_addr), sizeof(m_wake_addr));
+        if (sent == SOCKET_ERROR) {
+            const int err = ::WSAGetLastError();
+            if (err != WSAEWOULDBLOCK) {
+                std::fprintf(stderr, "[pollevent] waiter wake sendto failed err=%d\n", err);
+            }
+        }
     }
 
     void DrainWake(SOCKET rx) noexcept
@@ -200,91 +237,125 @@ private:
         }
     }
 
-    void WorkerLoop()
+    void WorkerLoop() noexcept
     {
+        constexpr int kPollTimeoutMs = 250;
         std::vector<WSAPOLLFD> pfds;
         std::vector<uint64_t> tokens;
+        std::vector<std::shared_ptr<SharedSocket>> snap_socks;
+        int backoff_ms = 1;
+
         for (;;) {
-            SOCKET wake_rx = INVALID_SOCKET;
-            {
-                std::lock_guard<std::mutex> lock(m_mutex);
-                wake_rx = m_wake_rx;
-                if (wake_rx == INVALID_SOCKET) {
-                    m_started = false;
-                    return;
-                }
-                pfds.clear();
-                tokens.clear();
-                pfds.reserve(m_entries.size() + 1);
-                tokens.reserve(m_entries.size());
-                WSAPOLLFD wp{};
-                wp.fd = wake_rx;
-                wp.events = POLLRDNORM;
-                pfds.push_back(wp);
-                for (const auto& e : m_entries) {
-                    WSAPOLLFD p{};
-                    p.fd = e.sock;
-                    p.events = (e.event_flag == EV_READ) ? POLLRDNORM : POLLWRNORM;
-                    pfds.push_back(p);
-                    tokens.push_back(e.token);
-                }
-            }
-
-            const int rc = ::WSAPoll(pfds.data(), static_cast<ULONG>(pfds.size()), -1);
-            if (rc == SOCKET_ERROR) {
-                const int err = ::WSAGetLastError();
-                if (err == WSANOTINITIALISED) {
+            try {
+                SOCKET wake_rx = INVALID_SOCKET;
+                {
                     std::lock_guard<std::mutex> lock(m_mutex);
-                    m_started = false;
-                    return;
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                continue;
-            }
-            if (rc == 0)
-                continue;
-
-            if (pfds[0].revents != 0)
-                DrainWake(wake_rx);
-
-            // 持 m_mutex 执行 post：保证 Cancel() 返回前任何在途 post 已完成，避免 ctx UAF。
-            // 锁序严格为 Event::m_mutex -> SocketDescriptor::reg_mutex -> WindowsSocketWaiter::m_mutex，无环。
-            std::lock_guard<std::mutex> lock(m_mutex);
-            for (std::size_t i = 1; i < pfds.size(); ++i) {
-                const SHORT revents = pfds[i].revents;
-                if (revents == 0)
-                    continue;
-                const uint64_t tok = tokens[i - 1];
-                std::size_t pos = m_entries.size();
-                for (std::size_t j = 0; j < m_entries.size(); ++j) {
-                    if (m_entries[j].token == tok) {
-                        pos = j;
-                        break;
+                    wake_rx = m_wake_rx;
+                    if (wake_rx == INVALID_SOCKET) {
+                        m_started = false;
+                        return;
+                    }
+                    pfds.clear();
+                    tokens.clear();
+                    snap_socks.clear();
+                    pfds.reserve(m_entries.size() + 1);
+                    tokens.reserve(m_entries.size());
+                    snap_socks.reserve(m_entries.size());
+                    WSAPOLLFD wp{};
+                    wp.fd = wake_rx;
+                    wp.events = POLLRDNORM;
+                    pfds.push_back(wp);
+                    for (const auto& e : m_entries) {
+                        WSAPOLLFD p{};
+                        p.fd = e.sock->fd;
+                        p.events = (e.event_flag == EV_READ) ? POLLRDNORM : POLLWRNORM;
+                        pfds.push_back(p);
+                        tokens.push_back(e.token);
+                        // 持有共享所有权直到本轮 WSAPoll 返回后释放，杜绝并发 closesocket 与句柄复用竞争。
+                        snap_socks.push_back(e.sock);
                     }
                 }
-                if (pos == m_entries.size())
+
+                const int rc = ::WSAPoll(pfds.data(), static_cast<ULONG>(pfds.size()), kPollTimeoutMs);
+                // WSAPoll 返回后立即释放快照句柄引用。
+                snap_socks.clear();
+
+                if (rc == SOCKET_ERROR) {
+                    const int err = ::WSAGetLastError();
+                    if (err == WSANOTINITIALISED) {
+                        std::lock_guard<std::mutex> lock(m_mutex);
+                        // Winsock 已被外部清理，不得在下一代重复 closesocket 旧句柄数值。
+                        m_wsa_ref_held = false;
+                        InvalidateWakeSocketsLocked();
+                        return;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(backoff_ms));
+                    backoff_ms = (backoff_ms < 16) ? (backoff_ms * 2) : 16;
                     continue;
-                const short flag = m_entries[pos].event_flag;
-                const SHORT want = (flag == EV_READ)
-                                       ? static_cast<SHORT>(POLLRDNORM | POLLRDBAND | POLLHUP | POLLERR | POLLNVAL)
-                                       : static_cast<SHORT>(POLLWRNORM | POLLHUP | POLLERR | POLLNVAL);
-                if ((revents & want) == 0)
+                }
+                backoff_ms = 1;
+                if (rc == 0)
                     continue;
 
-                WaitEntry ready = std::move(m_entries[pos]);
-                if (pos + 1 != m_entries.size())
-                    m_entries[pos] = std::move(m_entries.back());
-                m_entries.pop_back();
+                const SHORT wake_revents = pfds[0].revents;
+                if (wake_revents & (POLLERR | POLLHUP | POLLNVAL)) {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    std::fprintf(
+                        stderr, "[pollevent] waiter wake socket invalid revents=%d\n", static_cast<int>(wake_revents));
+                    InvalidateWakeSocketsLocked();
+                    return;
+                }
+                if (wake_revents & POLLRDNORM)
+                    DrainWake(wake_rx);
 
-                boost::asio::post(
-                    *ready.ctx,
-                    [weak_self = std::move(ready.weak_self),
-                     round = ready.round,
-                     flag = ready.event_flag,
-                     fd = ready.user_fd]() {
-                        if (auto self = weak_self.lock())
-                            self->OnFdWaitCompleted(round, flag, fd);
-                    });
+                // 持 m_mutex 执行 post：保证 Cancel() 返回前任何在途 post 已完成，避免 ctx UAF。
+                // 锁序严格为 Event::m_mutex -> SocketDescriptor::reg_mutex -> WindowsSocketWaiter::m_mutex，无环。
+                std::lock_guard<std::mutex> lock(m_mutex);
+                for (std::size_t i = 1; i < pfds.size(); ++i) {
+                    const SHORT revents = pfds[i].revents;
+                    if (revents == 0)
+                        continue;
+                    const uint64_t tok = tokens[i - 1];
+                    std::size_t pos = m_entries.size();
+                    for (std::size_t j = 0; j < m_entries.size(); ++j) {
+                        if (m_entries[j].token == tok) {
+                            pos = j;
+                            break;
+                        }
+                    }
+                    if (pos == m_entries.size())
+                        continue;
+                    const short flag = m_entries[pos].event_flag;
+                    const SHORT want = (flag == EV_READ)
+                                           ? static_cast<SHORT>(POLLRDNORM | POLLHUP | POLLERR | POLLNVAL)
+                                           : static_cast<SHORT>(POLLWRNORM | POLLHUP | POLLERR | POLLNVAL);
+                    if ((revents & want) == 0)
+                        continue;
+
+                    WaitEntry ready = std::move(m_entries[pos]);
+                    if (pos + 1 != m_entries.size())
+                        m_entries[pos] = std::move(m_entries.back());
+                    m_entries.pop_back();
+
+                    try {
+                        boost::asio::post(*ready.ctx, std::move(ready.on_ready));
+                    } catch (const std::exception& e) {
+                        std::fprintf(stderr, "[pollevent] waiter post failed: %s\n", e.what());
+                    } catch (...) {
+                        std::fprintf(stderr, "[pollevent] waiter post failed: unknown error\n");
+                    }
+                    ready.work.reset();
+                }
+            } catch (const std::exception& e) {
+                snap_socks.clear();
+                std::fprintf(stderr, "[pollevent] waiter loop error: %s\n", e.what());
+                std::this_thread::sleep_for(std::chrono::milliseconds(backoff_ms));
+                backoff_ms = (backoff_ms < 16) ? (backoff_ms * 2) : 16;
+            } catch (...) {
+                snap_socks.clear();
+                std::fprintf(stderr, "[pollevent] waiter loop unknown error\n");
+                std::this_thread::sleep_for(std::chrono::milliseconds(backoff_ms));
+                backoff_ms = (backoff_ms < 16) ? (backoff_ms * 2) : 16;
             }
         }
     }
@@ -297,6 +368,7 @@ private:
     sockaddr_in m_wake_addr{};
     std::thread m_worker;
     bool m_started{false};
+    bool m_wsa_ref_held{false};
 };
 
 } // namespace
@@ -304,20 +376,21 @@ private:
 /**
  * @brief Windows socket 句柄封装（WSADuplicateSocketW + WSAPoll）。
  * 支持 IPv4/IPv6 的 TCP 与 UDP socket；不绑定 IOCP、不改动用户 socket 阻塞模式。
- * 协议校验通过后独占持有 dup_sock（同步清空外层 internal_fd），析构时先撤销等待再单次 closesocket。
+ * 协议校验通过后由 SharedSocket 独占持有 dup_sock（同步清空外层 internal_fd），
+ * 析构时先撤销等待，最后释放共享引用并在无 poll 快照持有时单次 closesocket。
  */
 struct Event::SocketDescriptor {
-    SOCKET dup_sock{INVALID_SOCKET};
+    std::shared_ptr<SharedSocket> sock;
     std::mutex reg_mutex;
     uint64_t read_token{0};
     uint64_t write_token{0};
 
     SocketDescriptor(boost::asio::io_context& /*ctx*/, evutil_socket_t& internal_fd)
     {
-        const SOCKET sock = static_cast<SOCKET>(internal_fd);
+        const SOCKET raw = static_cast<SOCKET>(internal_fd);
         WSAPROTOCOL_INFOW info{};
         int info_len = static_cast<int>(sizeof(info));
-        if (::getsockopt(sock, SOL_SOCKET, SO_PROTOCOL_INFOW, reinterpret_cast<char*>(&info), &info_len) != 0) {
+        if (::getsockopt(raw, SOL_SOCKET, SO_PROTOCOL_INFOW, reinterpret_cast<char*>(&info), &info_len) != 0) {
             throw std::system_error(
                 ::WSAGetLastError(), std::system_category(), "pollevent getsockopt(SO_PROTOCOL_INFOW) failed");
         }
@@ -331,28 +404,20 @@ struct Event::SocketDescriptor {
             throw std::system_error(
                 WSAEPROTONOSUPPORT, std::system_category(), "pollevent unsupported Windows socket type or protocol");
         }
-        dup_sock = sock;
+        sock = std::make_shared<SharedSocket>(raw);
         internal_fd = -1;
     }
 
     ~SocketDescriptor()
     {
         cancel_all();
-        if (dup_sock != INVALID_SOCKET) {
-            ::closesocket(dup_sock);
-            dup_sock = INVALID_SOCKET;
-        }
+        sock.reset();
     }
 
     SocketDescriptor(const SocketDescriptor&) = delete;
     SocketDescriptor& operator=(const SocketDescriptor&) = delete;
 
-    void register_wait(
-        boost::asio::io_context& ctx,
-        short event_flag,
-        std::weak_ptr<Event> weak_self,
-        uint64_t round,
-        evutil_socket_t user_fd)
+    void register_wait(boost::asio::io_context& ctx, short event_flag, std::function<void()> on_ready)
     {
         std::lock_guard<std::mutex> lock(reg_mutex);
         uint64_t& slot = (event_flag == EV_READ) ? read_token : write_token;
@@ -360,8 +425,7 @@ struct Event::SocketDescriptor {
             WindowsSocketWaiter::Instance().Cancel(slot);
             slot = 0;
         }
-        slot =
-            WindowsSocketWaiter::Instance().Register(dup_sock, event_flag, ctx, std::move(weak_self), round, user_fd);
+        slot = WindowsSocketWaiter::Instance().Register(sock, event_flag, ctx, std::move(on_ready));
     }
 
     void cancel_all() noexcept
@@ -695,7 +759,13 @@ void Event::DoAsyncWaitLocked(short event_flag, uint64_t round)
             self->OnFdWaitCompleted(round, event_flag, fd);
     });
 #else
-    m_sd->register_wait(m_ref_base->GetContext(), event_flag, m_self, round, m_fd);
+    const evutil_socket_t fd = m_fd;
+    std::weak_ptr<Event> weak_self = m_self;
+    // 在 Event 成员函数内构造回调，避免独立 waiter 直接访问 Event 私有方法。
+    m_sd->register_wait(m_ref_base->GetContext(), event_flag, [weak_self, round, event_flag, fd]() {
+        if (auto self = weak_self.lock())
+            self->OnFdWaitCompleted(round, event_flag, fd);
+    });
 #endif
 }
 
