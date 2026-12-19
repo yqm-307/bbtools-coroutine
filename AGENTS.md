@@ -2,7 +2,7 @@
 
 ## 工程定位与独有边界
 
-基于 `boost.context` 的有栈 C++ 协程库，仅 Linux。负责协程调度、并发原语、等待/唤醒/取消竞争、Hook 与运行时对象寿命；不承载业务逻辑、网络协议与跨机器语义（属 `infra` / `framework`）。
+基于 `boost.context` 的有栈 C++ 协程库，Linux 为主平台，Windows x64（MSVC，默认 `STATIC`）支持核心调度、并发原语、定时器与显式 socket I/O-wait（不含透明 Winsock Hook 与非 socket 通用句柄，见 `docs/guides/windows-support.md`）。负责协程调度、并发原语、等待/唤醒/取消竞争、Linux Hook 与运行时对象寿命；不承载业务逻辑、网络协议与跨机器语义（属 `infra` / `framework`）。
 
 - **顶层目录**：`bbt/`、`tests/`、`examples/`、`benchmarks/`、`docs/`、`scripts/`、`.github/`、`debug/`（`NEED_DEBUG` 调试程序）、`third-party/`（只固定公共规范 submodule，不放本仓实现或运行产物）；不新增顶层目录。
 - **运行时契约**：`docs/architecture/core-runtime-contract.md` 是唯一契约真源，记录目标契约（不等于当前实现）；实现与契约冲突时显式记录并补回归，不默默改写契约。
@@ -21,7 +21,7 @@
 | 编码、文档约定与格式 | `docs/conventions.md`（含 §8 文档分类与维护）、`.clang-format`、`.editorconfig` |
 | 写调用代码、示例与检查 | [调用手册](docs/guides/api-reference.md)、[examples/README.md](examples/README.md)、`docs/guides/safety-check.md`、`docs/guides/stack-budget.md` |
 | 为已提交的 C++ 或 CMake 改动选测 | 先看 `third-party/bbtools-pub/docs/cpp/build-and-test.md` 的「用改动影响简报选测」。简报不展开本仓的 `bbt_unit_test`，须核对 `tests/CMakeLists.txt` 中的注册，再按 `docs/guides/testing.md` 执行。 |
-| 测试、开发、CI 与性能 | `docs/guides/testing.md`、`docs/guides/development.md`、`docs/guides/ci.md`、`docs/guides/performance.md`（PR required checks：`编译 & 单元测试`、`性能回归检查`） |
+| 测试、开发、CI 与性能 | `docs/guides/testing.md`、`docs/guides/development.md`、`docs/guides/ci.md`、`docs/guides/performance.md`、`docs/guides/windows-support.md`（PR required checks：`编译 & 单元测试`、`性能回归检查`；独立 Windows CI：`windows-smoke.yml`） |
 | 本地 Git 门禁 | `.config/lint.toml`、`.config/bbt-git-hooks`（规则说明见 `third-party/bbtools-pub/tools/git-hooks/README.md`） |
 
 ## 常驻硬护栏

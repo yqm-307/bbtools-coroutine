@@ -1,6 +1,6 @@
 # Plan：Windows 平台一等支持（Issue #488）
 
-> 状态：阶段 1（PR #489）与阶段 2（PR #490）已合入 `main`，阶段 3 实施中
+> 状态：阶段 1–4（PR #489 `90a597f`、PR #490 `84c3ac0`、PR #491 `fdd4a37`、PR #492 `eb07c00`）已合入 `main`，阶段 5 文档验收收尾中（待合入后交用户确认关闭 Issue #488）
 
 ## 一、背景与变更概述
 
@@ -237,22 +237,22 @@
 
 - [x] 2.1 为 `bbt/core/thread/lock/{ILock.hpp,Mutex.*,Spinlock.*,CountDownLatch.*}` 实现跨平台/Windows 后端（`Mutex` 用 `std::recursive_mutex` 保持递归语义，`Spinlock` 用 `std::atomic_flag` + `_mm_pause()`，`CountDownLatch` 统一为 `std::mutex` + `std::condition_variable`）；Linux 与 Windows 冒烟 CI 均已通过（PR #489）。
 - [x] 2.2 移除 `bbt/coroutine/detail/Stack.hpp` 中的 `<sys/mman.h>`，为 `bbt/coroutine/detail/Stack.cc` 增加 Windows 分支（`GetSystemInfo` 查询页大小、`VirtualAlloc` 分配页对齐内存、`VirtualProtect` 设置/恢复 `PAGE_NOACCESS` 保护页、`VirtualFree(MEM_RELEASE)` 失败即 `std::terminate()`，错误码走 `std::system_category()`），并在 `windows-smoke.yml` 新增直接编译真实 `Stack.cc` 的 SEH `EXCEPTION_ACCESS_VIOLATION` 与注入负例冒烟（PR #490 已合入 `main`，`84c3ac0`）。
-- [ ] 2.3 为 `bbt/coroutine/stats/RuntimeStats.cc` 实现 Windows `FlsAlloc` / `FlsGetValue` / `FlsSetValue` 线程退出折叠后端（`WINAPI` 回调复用 `FoldShardOnExit`）；代码与 Linux `coroutine.runtime_base_stats` 已在 PR #490 合入，Windows 整 TU `/c` 编译探针并入阶段 3 `windows-smoke.yml` 验证，完整运行态行为验收在阶段 4 补齐。
+- [x] 2.3 为 `bbt/coroutine/stats/RuntimeStats.cc` 实现 Windows `FlsAlloc` / `FlsGetValue` / `FlsSetValue` 线程退出折叠后端（`WINAPI` 回调复用 `FoldShardOnExit`）；代码与 Linux `coroutine.runtime_base_stats` 已在 PR #490 合入，Windows `/c` 编译探针已在阶段 3（PR #491）通过，运行态 `coroutine.runtime_base_stats` 已在阶段 4（PR #492，run `50516266897`）通过。
 
 ### 3. 解耦 `bbtco_sleep` 与跨平台 Pollevent / I/O-wait 后端
 
-- [x] 3.1 将 `bbtco_sleep` 底层实现从 `Hook_Sleep` 拆分为跨平台 `CoSleepMs`（保留 `Hook_Sleep` 在 Linux 上转发且语义不变），更新 `bbt/coroutine/syntax/SyntaxMacro.hpp` 与 `bbt/coroutine/coroutine.hpp`，移除 `CoPool.cc` 无用 `Hook.hpp` 引用，并在 Windows CMake `SRCS` 中排除 `Hook.cc`（Linux 已通过，待阶段 3 Windows PR CI 实跑确认）。
-- [x] 3.2 在 `bbt/pollevent/detail/Define.hpp` 移除无条件 `<sys/time.h>` 并把 `evutil_socket_t` 扩宽为 Windows `intptr_t`，同步更新 `Event.*`、`EventLoop.*`、`EventBase.*` 与 `CoPoller::CreateEvent` 签名（注：上层协程 FD 等待链 `CoPollEvent::InitFdEvent`、`FdEpoch`、`Coroutine::YieldUntilFdEx`、`_EventHelper`、`_WaitForHelper` 仍使用 `int`，其 64 位句柄扩宽与验证顺延至阶段 4）。
+- [x] 3.1 将 `bbtco_sleep` 底层实现从 `Hook_Sleep` 拆分为跨平台 `CoSleepMs`（保留 `Hook_Sleep` 在 Linux 上转发且语义不变），更新 `bbt/coroutine/syntax/SyntaxMacro.hpp` 与 `bbt/coroutine/coroutine.hpp`，移除 `CoPool.cc` 无用 `Hook.hpp` 引用，并在 Windows CMake `SRCS` 中排除 `Hook.cc`（PR #491 已合入 `main`，`fdd4a37`）。
+- [x] 3.2 在 `bbt/pollevent/detail/Define.hpp` 移除无条件 `<sys/time.h>` 并把 `evutil_socket_t` 扩宽为 Windows `intptr_t`，同步更新 `Event.*`、`EventLoop.*`、`EventBase.*` 与 `CoPoller::CreateEvent` 签名（上层协程 FD 等待链的 64 位句柄扩宽已在阶段 4 PR #492 完成）。
 - [x] 3.3 在 `bbt/pollevent/Event.{hpp,cc}` 实现 Windows socket 等待后端（基于 `WSADuplicateSocketW` / `WSASocketW` 复制隔离 + `WSAPoll` 就绪等待器，严格校验 `AF_INET`/`AF_INET6` 与 TCP/UDP 协议，避免把用户 socket 绑定到内核 IOCP 导致重复 `CreateEvent` 或跨 `EventLoop` 等待报 `ERROR_INVALID_PARAMETER`；不改动用户 socket 阻塞模式，单所有权管理 `dup_sock`，同轮 fd/timer 锁内完成仲裁，本仓公共头不直接包含 Win32 系统头并在 `EventBase.hpp` / `ICoroutine.hpp` 暂用 `#undef CreateEvent` / `#undef Yield` 避开 Win32 宏冲突），并在 `bbt/coroutine/detail/CoPollEvent.cc` 将 `SYS_nanosleep` 保护在非 Windows 分支、Windows 使用 `std::this_thread::sleep_for`。
-- [ ] 3.4 阶段 3 `windows-smoke.yml` 已接入 `RuntimeStats.cc` / `CoPollEvent.cc` / `CoPoller.cc` 的 MSVC `/c` 编译探针与 `pollevent_win_smoke.exe`（覆盖 `evutil_socket_t` 位宽断言、TCP/UDP loopback 就绪等待、单次投递/无超时、`CancelListen(false/true)` 与用户句柄隔离）；完整 `pollevent.*` 与 `coroutine.poller` / `eventloop_*` / `io_executor` / `copollevent_state` / `copoller_deferred_owner` 套件在 Windows `ctest` 上的运行验收留待阶段 4。
+- [x] 3.4 阶段 3 `windows-smoke.yml`（PR #491，run `50486470698`）通过 `RuntimeStats.cc` / `CoPollEvent.cc` / `CoPoller.cc` 的 MSVC `/c` 编译探针与 `pollevent_win_smoke.exe`；阶段 4（PR #492，run `50516266897`）在 Windows `ctest` 通过 `coroutine.eventloop_backend`、`coroutine.copoller_deferred_owner`、`coroutine.io_executor` 等跨平台用例（Linux 专属 `Test_poller`、`Test_eventloop`、`Test_eventloop_boundary`、`Test_eventloop_contract` 边界见 `docs/guides/windows-support.md`）。
 
 ### 4. Windows 测试矩阵适配与 CI 闭环
 
-- [ ] 4.1 更新 `tests/CMakeLists.txt`：按平台控制 `-fno-rtti`/告警标志与 `-Wl,--export-dynamic`，在 MSVC 下定义 `BOOST_ALL_NO_LIB`；明确分类 POSIX 专属 Hook 测试（`Test_hook*` 等）与核心/跨平台测试，对依赖 `pipe()`/`socketpair()` 的非 Hook 核心测试补跨平台适配，逐项验证在 Windows 上运行通过。
-- [ ] 4.2 将 `.github/workflows/windows-smoke.yml` 从阶段 1 的 `core/lock + fcontext` 冒烟升级为完整 Windows x64 `cmake` + `ctest` 核心/timer/sync/cancel/I/O-wait 回归（并按需评估是否并入 `ci.yml` 与 `scripts/ci/test_formal_ci.py` required 判定），确认 CI 日志有真实执行结果且全部通过。
-- [ ] 4.3 运行 Linux 既有全量验证（格式化检查、`check_lint_coverage`、`smoke` 与受影响 `focused` 测试集、`Hook` 与 `dns_lifecycle` 测试），确认 Linux 零回归。
+- [x] 4.1 更新 `tests/CMakeLists.txt`：按平台控制 `-fno-rtti`/告警标志与 `-Wl,--export-dynamic`，在 MSVC 下定义 `BOOST_ALL_NO_LIB`；明确分类 Linux 专属测试（`if(CMAKE_SYSTEM_NAME STREQUAL "Linux")`）与跨平台核心测试；扩宽上层 FD 等待链 64 位句柄，启用 MSVC `/GT` 与值语义 TLS 访问器，设置 Windows 默认栈 `64 KiB`，并修复 `Test_chan.cc` / `Test_co_rwmutex.cc` `/DNDEBUG` 断言与 `Test_reliability.cc` `DL-01` 栈 UAF（PR #492，`eb07c00`）。
+- [x] 4.2 将 `.github/workflows/windows-smoke.yml` 升级为完整 Windows x64 `cmake` + `ctest` 跨平台矩阵（保持 `.github/workflows/ci.yml` 的 `ubuntu-24.04` / `result` 静态契约不变）；run `50516266897` 实测 `100% tests passed out of 88`（`70.28s`，含 `coroutine.reliability` `17.21s`）。
+- [x] 4.3 运行 Linux 既有全量验证（`CI` run `50516266866`：`文档检查`、`变更类型检测`、`编译 & 单元测试`、`性能回归检查`、`result` 5/5 绿灯）。
 
 ### 5. 文档对齐与整体验收
 
-- [ ] 5.1 新增 `docs/guides/windows-support.md` 记录受支持工具链（MSVC x64 / `windows-2025`）、Boost 1.90.0 要求、构建与测试命令、已验证功能清单与已知限制（无透明 Winsock Hook、非 socket 通用句柄暂不支持、未覆盖 MinGW/ARM64），并更新 `README.md` 与 `AGENTS.md` 中的平台边界声明。
-- [ ] 5.2 对照第二章需求 1–7 逐条核对 Windows CI 与 Linux CI 的实际运行证据及文档链接完整性，准备 PR 并向用户汇报验收结论（绝不自行合并 `main`）。
+- [x] 5.1 新增 `docs/guides/windows-support.md` 记录受支持工具链（`windows-2025` Visual Studio 18 / MSVC 工具集 `14.52.37025`、`cl 19.52.37032.0` 与本地 VS 2022 `19.44`）、Boost `1.90.0` 要求、构建与测试命令（注明 CMake/CTest ≥ 3.20）、已验证功能清单、默认值差异与已知限制，并更新 `README.md` 与 `AGENTS.md` 中的平台边界声明。
+- [ ] 5.2 对照第二章需求 1–7 核对 PR #489–#492 的 Windows CI / Linux CI 证据及本阶段文档 PR 门禁，合入后汇报完整验收结论，**保留 Issue #488 待用户确认关闭**。
