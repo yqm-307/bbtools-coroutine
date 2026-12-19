@@ -834,16 +834,16 @@ jobs:
           New-Item -ItemType Directory -Path $diagDir -Force | Out-Null
           $diagSrc = Join-Path $diagDir "win_diag.cc"
           @'
-          #define WIN32_LEAN_AND_MEAN
-          #define NOMINMAX
           #include <windows.h>
           #include <cstdio>
           #include <cstdlib>
           #include <stdexcept>
           #include <string>
+          #include <bbt/coroutine/coroutine.hpp>
           #include <bbt/coroutine/detail/StackPool.hpp>
           #include <bbt/coroutine/detail/GlobalConfig.hpp>
           #include <bbt/coroutine/detail/Scheduler.hpp>
+          #include <bbt/coroutine/sync/CoMutex.hpp>
           #include <bbt/core/thread/Lock.hpp>
           #include <boost/context/detail/fcontext.hpp>
           using namespace bbt::co::detail;
@@ -891,6 +891,31 @@ jobs:
               std::fprintf(stderr, "[probe-out] stack=%zu prot=%d caught=%d\n", sz, (int)prot, (int)p.caught);
               std::fflush(stderr);
           }
+          static void RunSchedProbe(size_t sz, bool prot) {
+              auto* cfg = g_bbt_coroutine_config.get();
+              cfg->m_cfg_static_thread_num = 2;
+              cfg->m_cfg_stack_size = sz;
+              cfg->m_cfg_stack_protect = prot;
+              g_scheduler->Start();
+              bbt::core::thread::CountDownLatch l{1};
+              auto mtx = bbt::co::sync::CoMutex::Create();
+              bbtco [mtx, &l]() {
+                  mtx->Lock();
+                  mtx->UnLock();
+                  l.Down();
+              };
+              l.Wait();
+              std::fprintf(stderr, "[sched] stack=%zu prot=%d mutex OK\n", sz, (int)prot);
+              std::fflush(stderr);
+              bbtco []() {
+                  throw std::runtime_error("sched-boom");
+              };
+              for (int i = 0; i < 100 && cfg->m_unhandled_exception_count.load() == 0; ++i)
+                  ::Sleep(10);
+              std::fprintf(stderr, "[sched] stack=%zu prot=%d unhandled=%llu\n",
+                  sz, (int)prot, static_cast<unsigned long long>(cfg->m_unhandled_exception_count.load()));
+              std::fflush(stderr);
+          }
           static void CheckAutoBudget() {
               StackPool pool;
               constexpr size_t kSmall = 12 * 1024, kLarge = 128 * 1024;
@@ -913,10 +938,18 @@ jobs:
               auto o = pool.Acquire({kSmall, false});
               dump("other-after", o.get());
               dump("large-after", l.get());
+              int val = l->StackBottom()[0];
+              std::fprintf(stderr, "[auto] read val=%d\n", val);
+              std::fflush(stderr);
           }
           int main(int argc, char** argv) {
+              ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
               ::AddVectoredExceptionHandler(1, VehHandler);
               if (argc > 1 && std::string(argv[1]) == "auto") { CheckAutoBudget(); return 0; }
+              if (argc > 2 && std::string(argv[1]) == "sched") {
+                  RunSchedProbe(static_cast<size_t>(std::strtoull(argv[2], nullptr, 10)), argc > 3 && argv[3][0] == '1');
+                  return 0;
+              }
               size_t sz = (argc > 1) ? static_cast<size_t>(std::strtoull(argv[1], nullptr, 10)) : 12288;
               bool prot = (argc > 2) ? (argv[2][0] == '1') : false;
               RunThrowProbe(sz, prot);
@@ -927,14 +960,19 @@ jobs:
             Get-ChildItem -Path (Join-Path $env:BOOST_PREFIX "include") -Filter "version.hpp" -Recurse |
               Where-Object { $_.FullName -like "*\boost\version.hpp" } | Select-Object -First 1
           ).FullName)
-          $boostLib = (Get-ChildItem -Path (Join-Path $env:BOOST_PREFIX "lib") -Filter "*boost_context*.lib" | Select-Object -First 1).FullName
+          $boostLibMatches = @(Get-ChildItem -Path (Join-Path $env:BOOST_PREFIX "lib") -Filter "libboost_context-vc*-mt-x64-1_90.lib" -File)
+          if ($boostLibMatches.Count -ne 1) {
+            throw "预期唯一 Release 静态 libboost_context-vc*-mt-x64-1_90.lib，实际命中 $($boostLibMatches.Count)"
+          }
+          $boostLib = $boostLibMatches[0].FullName
           $bbtLib = (Get-ChildItem -Path $buildDir -Filter "bbt_coroutine.lib" -Recurse | Select-Object -First 1).FullName
+          Write-Host "diag boostLib=$boostLib bbtLib=$bbtLib"
           cl /nologo /std:c++17 /MD /O2 /EHs /EHc- /GL- /utf-8 /DBBT_COROUTINE_STACK_TESTING /DBBT_POLLEVENT_TESTING /DBOOST_ALL_NO_LIB /DBOOST_CONTEXT_NO_LIB /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0A00 /I. "/I$boostInclude" "/Fo$diagDir\win_diag.obj" "/Fe$diagDir\win_diag.exe" $diagSrc $bbtLib $boostLib ws2_32.lib
           if ($LASTEXITCODE -eq 0) {
-            foreach ($case in @(@("auto"), @("12288","0"), @("12288","1"), @("65536","0"), @("65536","1"))) {
+            foreach ($case in @(@("auto"), @("12288","0"), @("12288","1"), @("65536","0"), @("65536","1"), @("sched","12288","1"), @("sched","65536","1"))) {
               Write-Host "--- win_diag $($case -join ' ') ---"
               $dp = Start-Process -FilePath (Join-Path $diagDir "win_diag.exe") -ArgumentList $case -PassThru -NoNewWindow
-              if (-not $dp.WaitForExit(15000)) { $dp.Kill(); Write-Host "timeout" } else { Write-Host "exit=$($dp.ExitCode)" }
+              if (-not $dp.WaitForExit(15000)) { $dp.Kill(); Write-Host "timeout" } else { Write-Host ("exit={0} (0x{1:X8})" -f $dp.ExitCode, ($dp.ExitCode -band 0xFFFFFFFFL)) }
             }
           } else {
             Write-Host "win_diag compile failed exit=$LASTEXITCODE"
