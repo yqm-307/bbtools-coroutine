@@ -824,7 +824,7 @@ jobs:
             -DBoost_USE_MULTITHREADED=ON `
             -DBoost_USE_STATIC_RUNTIME=OFF
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build $buildDir --parallel 2
+          cmake --build $buildDir --parallel 2 -- -k 0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "=== Windows ctest 注册清单 ==="
           ctest --test-dir $buildDir -N
