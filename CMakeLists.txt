@@ -155,6 +155,10 @@ list(FILTER SRCS EXCLUDE REGEX ".*/bbt/coroutine/diagnostic/.*\\.cc$")
 list(REMOVE_ITEM SRCS
     ${PROJECT_SOURCE_DIR}/bbt/coroutine/detail/debug/StackBudgetDiagnostics.cc
     ${PROJECT_SOURCE_DIR}/bbt/coroutine/stats/RuntimeStats.cc)
+if (WIN32)
+    # Windows 不提供 dlsym(RTLD_NEXT) 透明 POSIX syscall hook；Hook.cc 仅在非 Windows 构建。
+    list(REMOVE_ITEM SRCS ${PROJECT_SOURCE_DIR}/bbt/coroutine/detail/Hook.cc)
+endif()
 
 # Windows 首期默认构建 STATIC 静态库（避免无导出宏 DLL 带来跨模块符号与 TLS 问题）；
 # Linux 保持 SHARED 不变。

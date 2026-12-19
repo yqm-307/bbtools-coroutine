@@ -426,11 +426,7 @@ int Hook_Close(int fd)
  */
 int Hook_Sleep(int ms)
 {
-    AssertWithInfo(g_bbt_tls_coroutine_co != nullptr, "must be in coroutine context");
-    if (ms <= 0)
-        return -1;
-
-    return g_bbt_tls_coroutine_co->YieldUntilTimeout(ms);
+    return CoSleepMs(ms);
 }
 
 ssize_t Hook_Read(int fd, void* buf, size_t nbytes)

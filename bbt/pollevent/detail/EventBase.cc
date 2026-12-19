@@ -25,6 +25,7 @@ int EventBase::GetEventNum() const
     return m_event_count.load();
 }
 
+#ifndef _WIN32
 int EventBase::GetTimeOfDayCache(struct timeval* tv) const
 {
     /**
@@ -38,5 +39,6 @@ int EventBase::GetTimeOfDayCache(struct timeval* tv) const
     tv->tv_usec = usecs.count();
     return 0;
 }
+#endif
 
 } // namespace bbt::pollevent::detail

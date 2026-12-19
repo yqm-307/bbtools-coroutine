@@ -9,6 +9,7 @@
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/detail/CoPollEvent.hpp>
 #include <bbt/coroutine/detail/CoPoller.hpp>
+#include <bbt/coroutine/detail/LocalThread.hpp>
 #include <bbt/pollevent/Event.hpp>
 #include <bbt/coroutine/detail/Profiler.hpp>
 #include <bbt/coroutine/utils/DebugPrint.hpp>
@@ -857,6 +858,15 @@ bool Coroutine::FdWaitEpochValid(int fd) const noexcept
 size_t Coroutine::GetStackSize() const noexcept
 {
     return m_context.GetStackSize();
+}
+
+int CoSleepMs(int ms)
+{
+    AssertWithInfo(g_bbt_tls_coroutine_co != nullptr, "must be in coroutine context");
+    if (ms <= 0)
+        return -1;
+
+    return g_bbt_tls_coroutine_co->YieldUntilTimeout(ms);
 }
 
 } // namespace bbt::co::detail

@@ -389,6 +389,11 @@ private:
     uint64_t m_parked_us{0};
 };
 
+/**
+ * @brief 跨平台协程休眠实现（毫秒）：必须在受管协程上下文调用，ms <= 0 返回 -1。
+ */
+int CoSleepMs(int ms);
+
 } // namespace bbt::co::detail
 
 #include <bbt/coroutine/detail/__TCoroutine.hpp>

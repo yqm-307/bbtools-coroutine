@@ -60,8 +60,8 @@ CoPoller::CoPoller()
 
 CoPoller::~CoPoller() {}
 
-std::shared_ptr<bbt::pollevent::Event>
-CoPoller::CreateEvent(int fd, short events, const bbt::pollevent::OnEventCallback& onevent_cb)
+std::shared_ptr<bbt::pollevent::Event> CoPoller::CreateEvent(
+    bbt::pollevent::evutil_socket_t fd, short events, const bbt::pollevent::OnEventCallback& onevent_cb)
 {
     return m_event_loop->CreateEvent(fd, events, onevent_cb);
 }

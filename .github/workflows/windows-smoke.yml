@@ -5,9 +5,11 @@
 #   3. MSVC x64 编译并运行 Test_countdown_latch + 阶段 1/2.1 core 语义冒烟
 #      （Define/Attribute 独立包含、Mutex 递归/竞争、Spinlock 多线程互斥、CountDownLatch 负计数/timeout<=0）
 #   4. 阶段 2 Stack.cc Windows 冒烟（直接编译真实 Stack.cc，覆盖 VirtualAlloc/VirtualProtect 保护页 SEH 验证、
-#      异常/移动/幂等释放与注入负例；RuntimeStats.cc 整 TU 待阶段 3 清理 pollevent/detail/Define.hpp 后联编实测）
-#   5. 最小 Boost.Context fcontext 切换冒烟（make_fcontext / jump_fcontext）
-# 阶段 3/4 完成后，将本 workflow 升级为完整 cmake + ctest Windows 核心/timer/sync/cancel/I/O-wait 矩阵。
+#      异常/移动/幂等释放与注入负例）
+#   5. 阶段 3 pollevent Windows loopback socket/timer/cancel/trigger 冒烟（验证 evutil_socket_t 为 64 位、
+#      WSADuplicateSocketW 隔离）及 RuntimeStats.cc / CoPollEvent.cc / CoPoller.cc MSVC 编译探针
+#   6. 最小 Boost.Context fcontext 切换冒烟（make_fcontext / jump_fcontext）
+# 阶段 4 完成后，将本 workflow 升级为完整 cmake + ctest Windows 核心/timer/sync/cancel/I/O-wait 矩阵。
 # 安全模型与 ci.yml 对齐：顶层 permissions: {}；job contents: read；uses 全 40-hex SHA pin；persist-credentials: false。
 name: Windows Smoke
 on:
@@ -377,6 +379,326 @@ jobs:
             $stackSrc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & (Join-Path $out "stack_win_smoke.exe")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: "编译并运行阶段 3 pollevent Windows 冒烟与核心 TU 编译校验"
+        run: |
+          $out = Join-Path $env:WIN_SMOKE_DIR "phase3"
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          $verHeader = Get-ChildItem -Path (Join-Path $env:BOOST_PREFIX "include") -Filter "version.hpp" -Recurse |
+            Where-Object { $_.FullName -like "*\boost\version.hpp" } | Select-Object -First 1
+          if (-not $verHeader) {
+            throw "未找到 boost/version.hpp"
+          }
+          $boostInclude = Split-Path -Parent (Split-Path -Parent $verHeader.FullName)
+          $foArg = "/Fo" + ($out.Replace('\', '/').TrimEnd('/')) + "/"
+
+          # 1) 独立编译探针：验证阶段 2/3 核心 TU 在 MSVC 下可编译通过
+          & cl /nologo /c /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MDd /utf-8 `
+            /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_WIN32_WINNT=0x0A00 /DBOOST_ALL_NO_LIB `
+            /I. "/I$boostInclude" `
+            $foArg `
+            bbt\coroutine\stats\RuntimeStats.cc `
+            bbt\coroutine\detail\CoPollEvent.cc `
+            bbt\coroutine\detail\CoPoller.cc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # 2) pollevent 真实 loopback TCP/UDP socket + timer + trigger + WSADuplicateSocketW 隔离冒烟
+          $peSrc = Join-Path $out "pollevent_win_smoke.cc"
+          @'
+          #ifndef WIN32_LEAN_AND_MEAN
+          #define WIN32_LEAN_AND_MEAN
+          #endif
+          #ifndef NOMINMAX
+          #define NOMINMAX
+          #endif
+          #include <winsock2.h>
+          #include <bbt/pollevent/Event.hpp>
+          #include <bbt/pollevent/EventLoop.hpp>
+          #include <chrono>
+          #include <cstdint>
+          #include <iostream>
+          #include <thread>
+          #include <type_traits>
+
+          static_assert(std::is_same_v<bbt::pollevent::evutil_socket_t, std::intptr_t>,
+                        "evutil_socket_t must be intptr_t on Windows");
+          static_assert(sizeof(bbt::pollevent::evutil_socket_t) == sizeof(SOCKET),
+                        "evutil_socket_t must match SOCKET width");
+          #ifdef _WIN64
+          static_assert(sizeof(bbt::pollevent::evutil_socket_t) == 8,
+                        "evutil_socket_t must be 8 bytes on Win64");
+          #endif
+          static_assert(std::is_same_v<decltype(std::declval<const bbt::pollevent::Event&>().GetSocket()),
+                                       bbt::pollevent::evutil_socket_t>,
+                        "Event::GetSocket() must return evutil_socket_t");
+
+          struct WsaGuard {
+              bool ok{false};
+              WsaGuard() {
+                  WSADATA wsa{};
+                  ok = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+              }
+              ~WsaGuard() {
+                  if (ok) WSACleanup();
+              }
+          };
+
+          struct SocketGuard {
+              SOCKET s{INVALID_SOCKET};
+              explicit SocketGuard(SOCKET sock = INVALID_SOCKET) : s(sock) {}
+              ~SocketGuard() { reset(); }
+              SocketGuard(const SocketGuard&) = delete;
+              SocketGuard& operator=(const SocketGuard&) = delete;
+              SOCKET get() const { return s; }
+              SOCKET release() {
+                  SOCKET old = s;
+                  s = INVALID_SOCKET;
+                  return old;
+              }
+              void reset(SOCKET ns = INVALID_SOCKET) {
+                  if (s != INVALID_SOCKET) ::closesocket(s);
+                  s = ns;
+              }
+          };
+
+          template <typename Pred>
+          static bool PumpUntil(bbt::pollevent::EventLoop& loop, Pred&& done, std::chrono::milliseconds budget) {
+              const auto deadline = std::chrono::steady_clock::now() + budget;
+              while (!done()) {
+                  // 使用 LOOP_NONBLOCK（内部调用 restart() + poll()），避免工作耗尽后复用已停止的 io_context。
+                  loop.StartLoop(bbt::pollevent::EventLoopOpt::LOOP_NONBLOCK);
+                  if (done()) return true;
+                  if (std::chrono::steady_clock::now() >= deadline) return false;
+                  std::this_thread::sleep_for(std::chrono::milliseconds(1));
+              }
+              return true;
+          }
+
+          static void DrainLoop(bbt::pollevent::EventLoop& loop, std::chrono::milliseconds duration) {
+              const auto deadline = std::chrono::steady_clock::now() + duration;
+              while (true) {
+                  loop.StartLoop(bbt::pollevent::EventLoopOpt::LOOP_NONBLOCK);
+                  if (std::chrono::steady_clock::now() >= deadline) break;
+                  std::this_thread::sleep_for(std::chrono::milliseconds(1));
+              }
+          }
+
+          static bool RecvExact(SOCKET s, char* buf, int len, std::chrono::milliseconds budget) {
+              const auto deadline = std::chrono::steady_clock::now() + budget;
+              int got = 0;
+              while (got < len) {
+                  const auto now = std::chrono::steady_clock::now();
+                  if (now >= deadline) return false;
+                  const auto rem_ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+                  fd_set rfds;
+                  FD_ZERO(&rfds);
+                  FD_SET(s, &rfds);
+                  timeval tv{};
+                  tv.tv_sec = static_cast<long>(rem_ms / 1000);
+                  tv.tv_usec = static_cast<long>((rem_ms % 1000) * 1000);
+                  const int sel = ::select(0, &rfds, nullptr, nullptr, &tv);
+                  if (sel <= 0) return false;
+                  const int n = ::recv(s, buf + got, len - got, 0);
+                  if (n <= 0) return false;
+                  got += n;
+              }
+              return true;
+          }
+
+          static int RunPolleventSmoke() {
+              using namespace bbt::pollevent;
+              constexpr auto kWaitBudget = std::chrono::milliseconds(2000);
+              constexpr auto kDrainDuration = std::chrono::milliseconds(50);
+
+              WsaGuard wsa;
+              if (!wsa.ok) return 1;
+
+              // EventLoop 必须先于 WsaGuard 析构
+              auto loop = std::make_shared<EventLoop>();
+              if (loop->GetEvMonotonic() <= 0 || loop->GetTime() <= 0) return 2;
+
+              // 1) Timer event
+              int timer_hits = 0;
+              evutil_socket_t timer_fd = 0;
+              auto timer_ev = loop->CreateEvent(-1, EventOpt::TIMEOUT, [&](evutil_socket_t fd, short ev, EventId) {
+                  if (ev & EV_TIMEOUT) {
+                      ++timer_hits;
+                      timer_fd = fd;
+                  }
+              });
+              if (timer_ev->StartListen(40) != 0) return 3;
+              if (!PumpUntil(*loop, [&] { return timer_hits > 0; }, kWaitBudget)) return 4;
+              if (timer_hits != 1 || timer_fd != -1) return 4;
+
+              // 2) Custom Trigger event（复用同一 EventLoop，验证 restart 路径）
+              int trigger_hits = 0;
+              auto trig_ev = loop->CreateEvent(-1, EventOpt::TIMEOUT, [&](evutil_socket_t, short ev, EventId) {
+                  if (ev & EV_READ) ++trigger_hits;
+              });
+              if (trig_ev->StartListen(0) != 0) return 5;
+              if (trig_ev->Trigger(EV_READ) != 0) return 6;
+              if (!PumpUntil(*loop, [&] { return trigger_hits > 0; }, kWaitBudget)) return 7;
+              if (trigger_hits != 1) return 7;
+
+              // 3) TCP loopback socket: READABLE, single delivery, no spurious timeout, dup isolation
+              SocketGuard listener(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+              if (listener.get() == INVALID_SOCKET) return 10;
+              sockaddr_in addr{};
+              addr.sin_family = AF_INET;
+              addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+              addr.sin_port = 0;
+              if (::bind(listener.get(), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return 11;
+              if (::listen(listener.get(), 1) != 0) return 12;
+              int addr_len = sizeof(addr);
+              if (::getsockname(listener.get(), reinterpret_cast<sockaddr*>(&addr), &addr_len) != 0) return 13;
+
+              SocketGuard client(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+              if (client.get() == INVALID_SOCKET) return 14;
+              if (::connect(client.get(), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return 15;
+              SocketGuard server(::accept(listener.get(), nullptr, nullptr));
+              if (server.get() == INVALID_SOCKET) return 16;
+
+              int read_hits = 0;
+              int timeout_hits = 0;
+              evutil_socket_t got_sock = -1;
+              const auto expected_sock = static_cast<evutil_socket_t>(server.get());
+              {
+                  auto sock_ev = loop->CreateEvent(
+                      expected_sock,
+                      EventOpt::READABLE | EventOpt::TIMEOUT,
+                      [&](evutil_socket_t fd, short ev, EventId) {
+                          if (ev & EV_READ) {
+                              ++read_hits;
+                              got_sock = fd;
+                          }
+                          if (ev & EV_TIMEOUT) ++timeout_hits;
+                      });
+                  if (sock_ev->StartListen(2000) != 0) return 17;
+                  if (::send(client.get(), "hi", 2, 0) != 2) return 18;
+                  if (!PumpUntil(*loop, [&] { return read_hits > 0 || timeout_hits > 0; }, kWaitBudget)) return 19;
+                  if (read_hits != 1 || timeout_hits != 0 || got_sock != expected_sock) return 19;
+
+                  // Drain pending aborted timer and verify no duplicate delivery
+                  DrainLoop(*loop, kDrainDuration);
+                  if (read_hits != 1 || timeout_hits != 0) return 20;
+
+                  // CancelListen(false) must keep user socket alive
+                  sock_ev->CancelListen(false);
+                  char buf[4]{};
+                  if (!RecvExact(server.get(), buf, 2, kWaitBudget) || buf[0] != 'h' || buf[1] != 'i') return 21;
+              }
+              // Even after Event destruction, original user socket remains valid
+              if (::send(client.get(), "ok", 2, 0) != 2) return 22;
+              char buf2[4]{};
+              if (!RecvExact(server.get(), buf2, 2, kWaitBudget) || buf2[0] != 'o' || buf2[1] != 'k') return 23;
+
+              // CancelListen(true) must close original user socket and prevent pending callback delivery
+              int cancelled_hits = 0;
+              auto cancel_ev = loop->CreateEvent(
+                  static_cast<evutil_socket_t>(server.get()),
+                  EventOpt::READABLE,
+                  [&](evutil_socket_t, short, EventId) { ++cancelled_hits; });
+              if (cancel_ev->StartListen(0) != 0) return 24;
+              // 紧邻 CancelListen(true) 移交所有权，避免创建/登记失败提前泄漏句柄。
+              const SOCKET owned_by_cancel = server.release();
+              cancel_ev->CancelListen(true);
+              if (cancel_ev->GetSocket() != -1) return 25;
+              cancel_ev->CancelListen(true);
+              DrainLoop(*loop, kDrainDuration);
+              if (cancelled_hits != 0) return 26;
+              int so_err = 0;
+              int so_len = sizeof(so_err);
+              if (::getsockopt(owned_by_cancel, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&so_err), &so_len) == 0)
+                  return 27;
+              if (::WSAGetLastError() != WSAENOTSOCK) return 28;
+
+              // 4) UDP loopback socket wait + timeout guard + cancel + user handle liveness
+              SocketGuard udp_rx(::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
+              SocketGuard udp_tx(::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
+              if (udp_rx.get() == INVALID_SOCKET || udp_tx.get() == INVALID_SOCKET) return 30;
+              sockaddr_in uaddr{};
+              uaddr.sin_family = AF_INET;
+              uaddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+              uaddr.sin_port = 0;
+              if (::bind(udp_rx.get(), reinterpret_cast<sockaddr*>(&uaddr), sizeof(uaddr)) != 0) return 31;
+              int ulen = sizeof(uaddr);
+              if (::getsockname(udp_rx.get(), reinterpret_cast<sockaddr*>(&uaddr), &ulen) != 0) return 32;
+              int udp_hits = 0;
+              int udp_timeout_hits = 0;
+              evutil_socket_t udp_got_sock = -1;
+              const auto expected_udp = static_cast<evutil_socket_t>(udp_rx.get());
+              auto udp_ev = loop->CreateEvent(
+                  expected_udp,
+                  EventOpt::READABLE | EventOpt::TIMEOUT,
+                  [&](evutil_socket_t fd, short ev, EventId) {
+                      if (ev & EV_READ) {
+                          ++udp_hits;
+                          udp_got_sock = fd;
+                      }
+                      if (ev & EV_TIMEOUT) ++udp_timeout_hits;
+                  });
+              if (udp_ev->StartListen(2000) != 0) return 33;
+              if (::sendto(udp_tx.get(), "u", 1, 0, reinterpret_cast<sockaddr*>(&uaddr), sizeof(uaddr)) != 1)
+                  return 34;
+              if (!PumpUntil(*loop, [&] { return udp_hits > 0 || udp_timeout_hits > 0; }, kWaitBudget)) return 35;
+              if (udp_hits != 1 || udp_timeout_hits != 0 || udp_got_sock != expected_udp) return 35;
+              DrainLoop(*loop, kDrainDuration);
+              if (udp_hits != 1 || udp_timeout_hits != 0) return 36;
+              udp_ev->CancelListen(false);
+              char ubuf[4]{};
+              if (!RecvExact(udp_rx.get(), ubuf, 1, kWaitBudget) || ubuf[0] != 'u') return 37;
+
+              // 5) Same-round fd + timer race: both ready before pumping must deliver exactly once
+              SocketGuard race_rx(::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
+              SocketGuard race_tx(::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
+              if (race_rx.get() == INVALID_SOCKET || race_tx.get() == INVALID_SOCKET) return 40;
+              sockaddr_in raddr{};
+              raddr.sin_family = AF_INET;
+              raddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+              raddr.sin_port = 0;
+              if (::bind(race_rx.get(), reinterpret_cast<sockaddr*>(&raddr), sizeof(raddr)) != 0) return 41;
+              int rlen = sizeof(raddr);
+              if (::getsockname(race_rx.get(), reinterpret_cast<sockaddr*>(&raddr), &rlen) != 0) return 42;
+              int race_read = 0;
+              int race_timeout = 0;
+              auto race_ev = loop->CreateEvent(
+                  static_cast<evutil_socket_t>(race_rx.get()),
+                  EventOpt::READABLE | EventOpt::TIMEOUT,
+                  [&](evutil_socket_t, short ev, EventId) {
+                      if (ev & EV_READ) ++race_read;
+                      if (ev & EV_TIMEOUT) ++race_timeout;
+                  });
+              if (race_ev->StartListen(20) != 0) return 43;
+              if (::sendto(race_tx.get(), "r", 1, 0, reinterpret_cast<sockaddr*>(&raddr), sizeof(raddr)) != 1)
+                  return 44;
+              // 故意等待超过 timer 期限后再驱动，让 fd 与 timer 同时处于可交付队列中。
+              std::this_thread::sleep_for(std::chrono::milliseconds(60));
+              DrainLoop(*loop, kDrainDuration);
+              if (race_read + race_timeout != 1) return 45;
+              race_ev->CancelListen(false);
+
+              std::cout << "pollevent windows smoke OK\n";
+              return 0;
+          }
+
+          int main() { return RunPolleventSmoke(); }
+          '@ | Set-Content -Path $peSrc -Encoding utf8
+          & cl /nologo /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MDd /utf-8 `
+            /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_WIN32_WINNT=0x0A00 /DBOOST_ALL_NO_LIB `
+            /I. "/I$boostInclude" `
+            $foArg "/Fe$out\pollevent_win_smoke.exe" `
+            bbt\core\errcode\Errcode.cc `
+            bbt\core\log\DebugPrint.cc `
+            bbt\pollevent\detail\Define.cc `
+            bbt\pollevent\detail\EventBase.cc `
+            bbt\pollevent\Event.cc `
+            bbt\pollevent\EventLoop.cc `
+            bbt\pollevent\EvThread.cc `
+            $peSrc `
+            /link ws2_32.lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $out "pollevent_win_smoke.exe")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: "编译并运行最小 Boost.Context fcontext 切换冒烟"

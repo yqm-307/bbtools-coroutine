@@ -1,6 +1,6 @@
 # Plan：Windows 平台一等支持（Issue #488）
 
-> 状态：方案已确认，阶段 1 实施中（2026-12-19 核查后修订）
+> 状态：阶段 1（PR #489）与阶段 2（PR #490）已合入 `main`，阶段 3 实施中
 
 ## 一、背景与变更概述
 
@@ -236,15 +236,15 @@
 ### 2. Core 锁原语、栈内存保护与 TLS 退出回调
 
 - [x] 2.1 为 `bbt/core/thread/lock/{ILock.hpp,Mutex.*,Spinlock.*,CountDownLatch.*}` 实现跨平台/Windows 后端（`Mutex` 用 `std::recursive_mutex` 保持递归语义，`Spinlock` 用 `std::atomic_flag` + `_mm_pause()`，`CountDownLatch` 统一为 `std::mutex` + `std::condition_variable`）；Linux 与 Windows 冒烟 CI 均已通过（PR #489）。
-- [ ] 2.2 移除 `bbt/coroutine/detail/Stack.hpp` 中的 `<sys/mman.h>`，为 `bbt/coroutine/detail/Stack.cc` 增加 Windows 分支（`GetSystemInfo` 查询页大小、`VirtualAlloc` 分配页对齐内存、`VirtualProtect` 设置/恢复 `PAGE_NOACCESS` 保护页、`VirtualFree(MEM_RELEASE)` 失败即 `std::terminate()`，错误码走 `std::system_category()`），并在 `windows-smoke.yml` 新增直接编译真实 `Stack.cc` 的 SEH `EXCEPTION_ACCESS_VIOLATION` 与注入负例冒烟（Linux 已通过，待 Windows PR CI 实跑确认）。
-- [ ] 2.3 为 `bbt/coroutine/stats/RuntimeStats.cc` 实现 Windows `FlsAlloc` / `FlsGetValue` / `FlsSetValue` 线程退出折叠后端（`WINAPI` 回调复用 `FoldShardOnExit`）；Linux `coroutine.runtime_base_stats` 已通过，Windows 整 TU 编译与行为验收待阶段 3 清理 `bbt/pollevent/detail/Define.hpp` 中的 `<sys/time.h>` 后补齐。
+- [x] 2.2 移除 `bbt/coroutine/detail/Stack.hpp` 中的 `<sys/mman.h>`，为 `bbt/coroutine/detail/Stack.cc` 增加 Windows 分支（`GetSystemInfo` 查询页大小、`VirtualAlloc` 分配页对齐内存、`VirtualProtect` 设置/恢复 `PAGE_NOACCESS` 保护页、`VirtualFree(MEM_RELEASE)` 失败即 `std::terminate()`，错误码走 `std::system_category()`），并在 `windows-smoke.yml` 新增直接编译真实 `Stack.cc` 的 SEH `EXCEPTION_ACCESS_VIOLATION` 与注入负例冒烟（PR #490 已合入 `main`，`84c3ac0`）。
+- [ ] 2.3 为 `bbt/coroutine/stats/RuntimeStats.cc` 实现 Windows `FlsAlloc` / `FlsGetValue` / `FlsSetValue` 线程退出折叠后端（`WINAPI` 回调复用 `FoldShardOnExit`）；代码与 Linux `coroutine.runtime_base_stats` 已在 PR #490 合入，Windows 整 TU `/c` 编译探针并入阶段 3 `windows-smoke.yml` 验证，完整运行态行为验收在阶段 4 补齐。
 
 ### 3. 解耦 `bbtco_sleep` 与跨平台 Pollevent / I/O-wait 后端
 
-- [ ] 3.1 将 `bbtco_sleep` 底层实现从 `Hook_Sleep` 拆分为跨平台协程休眠入口（保留 `Hook_Sleep` 在 Linux 上转发且语义不变），更新 `bbt/coroutine/syntax/SyntaxMacro.hpp` 与 `bbt/coroutine/coroutine.hpp`，使 Windows 包含 `<bbt/coroutine/coroutine.hpp>` 时不拉入 POSIX `dlsym` / `extern "C"` Hook 声明。
-- [ ] 3.2 在 `bbt/pollevent/detail/Define.hpp` 移除 `<sys/time.h>` 并确保句柄类型在 Windows 上无截断容纳 64 位 `SOCKET`（如 `intptr_t`），同步检查 `Event.*`、`EventLoop.*`、`EvThread.*`、`CoPollEvent.*` 签名，消除 64→32 位隐式收窄告警。
-- [ ] 3.3 在 `bbt/pollevent/Event.{hpp,cc}` 实现 Windows socket 等待后端（基于 Boost.Asio IOCP + `WSADuplicateSocketW` 或经验证的 epoch/cancel-before-close 隔离策略，严禁在头文件暴露 `windows.h`/`winsock2.h`），并在 `bbt/coroutine/detail/CoPollEvent.cc` 将 `SYS_nanosleep` 保护在 Linux 分支、Windows 使用 `std::this_thread::sleep_for`。
-- [ ] 3.4 在 Windows 上验证 `pollevent` 套件（`eventloop`、`event_round`、`event_callback_registry_lifetime` 等）以及 `coroutine.poller`、`coroutine.eventloop_*`、`coroutine.io_executor`、`coroutine.copollevent_state`、`coroutine.copoller_deferred_owner`，确认 socket 就绪等待、超时、取消与 64 位句柄安全。
+- [x] 3.1 将 `bbtco_sleep` 底层实现从 `Hook_Sleep` 拆分为跨平台 `CoSleepMs`（保留 `Hook_Sleep` 在 Linux 上转发且语义不变），更新 `bbt/coroutine/syntax/SyntaxMacro.hpp` 与 `bbt/coroutine/coroutine.hpp`，移除 `CoPool.cc` 无用 `Hook.hpp` 引用，并在 Windows CMake `SRCS` 中排除 `Hook.cc`（Linux 已通过，待阶段 3 Windows PR CI 实跑确认）。
+- [x] 3.2 在 `bbt/pollevent/detail/Define.hpp` 移除无条件 `<sys/time.h>` 并把 `evutil_socket_t` 扩宽为 Windows `intptr_t`，同步更新 `Event.*`、`EventLoop.*`、`EventBase.*` 与 `CoPoller::CreateEvent` 签名（注：上层协程 FD 等待链 `CoPollEvent::InitFdEvent`、`FdEpoch`、`Coroutine::YieldUntilFdEx`、`_EventHelper`、`_WaitForHelper` 仍使用 `int`，其 64 位句柄扩宽与验证顺延至阶段 4）。
+- [x] 3.3 在 `bbt/pollevent/Event.{hpp,cc}` 实现 Windows socket 等待后端（基于 Boost.Asio `ip::tcp/udp::socket` + `WSADuplicateSocketW` / `WSASocketW` 复制隔离，严格校验 `AF_INET`/`AF_INET6` 与 TCP/UDP 协议，`assign()` 异常路径与正常路径均严格保证单所有权避免 IOCP 双关，同轮 fd/timer 增加锁内完成仲裁，本仓公共头不直接包含 Win32 系统头并在 `EventBase.hpp` 暂用 `#undef CreateEvent` 避开 Asio 传递引入的 Win32 宏；收窄公共头 Asio 依赖与全局宏兼容策略列为后续加固项），并在 `bbt/coroutine/detail/CoPollEvent.cc` 将 `SYS_nanosleep` 保护在非 Windows 分支、Windows 使用 `std::this_thread::sleep_for`。
+- [ ] 3.4 阶段 3 `windows-smoke.yml` 已接入 `RuntimeStats.cc` / `CoPollEvent.cc` / `CoPoller.cc` 的 MSVC `/c` 编译探针与 `pollevent_win_smoke.exe`（覆盖 `evutil_socket_t` 位宽断言、TCP/UDP loopback 就绪等待、单次投递/无超时、`CancelListen(false/true)` 与用户句柄隔离）；完整 `pollevent.*` 与 `coroutine.poller` / `eventloop_*` / `io_executor` / `copollevent_state` / `copoller_deferred_owner` 套件在 Windows `ctest` 上的运行验收留待阶段 4。
 
 ### 4. Windows 测试矩阵适配与 CI 闭环
 

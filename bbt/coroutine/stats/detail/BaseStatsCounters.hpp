@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <bbt/core/Define.hpp>
 
 namespace bbt::co::detail {
 
@@ -115,9 +116,9 @@ void RecordBaseStatFallback(BaseStatsCounter counter, int64_t delta) noexcept;
 inline void RecordBaseStat(BaseStatsCounter counter, uint64_t count = 1) noexcept
 {
     BaseStatsShard* shard = g_tls_base_stats_shard;
-    if (__builtin_expect(!shard, 0))
+    if (bbt_unlikely(!shard))
         shard = AcquireBaseStatsShard();
-    if (__builtin_expect(shard != nullptr, 1)) {
+    if (bbt_likely(shard != nullptr)) {
         auto& slot = shard->values[static_cast<std::size_t>(counter)];
         slot.store(slot.load(std::memory_order_relaxed) + static_cast<int64_t>(count), std::memory_order_relaxed);
     } else {
@@ -131,9 +132,9 @@ inline void RecordBaseStat(BaseStatsCounter counter, uint64_t count = 1) noexcep
 inline void ReleaseBaseStat(BaseStatsCounter counter) noexcept
 {
     BaseStatsShard* shard = g_tls_base_stats_shard;
-    if (__builtin_expect(!shard, 0))
+    if (bbt_unlikely(!shard))
         shard = AcquireBaseStatsShard();
-    if (__builtin_expect(shard != nullptr, 1)) {
+    if (bbt_likely(shard != nullptr)) {
         auto& slot = shard->values[static_cast<std::size_t>(counter)];
         slot.store(slot.load(std::memory_order_relaxed) - 1, std::memory_order_relaxed);
     } else {

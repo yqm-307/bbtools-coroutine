@@ -3,9 +3,16 @@
  * @brief Event 与 EventLoop 共用的底层 context：一个 Asio io_context 加存活事件计数；Event 只借用裸指针，不得活过它。
  */
 #pragma once
+#include <atomic>
 #include <boost/asio.hpp>
-#include <memory>
 #include <chrono>
+#include <memory>
+
+// boost/asio.hpp 在 Windows 上会引入 Win32 宏 CreateEvent -> CreateEventA/W，
+// 防止 EventLoop::CreateEvent / CoPoller::CreateEvent 被预处理器改名。
+#if defined(_WIN32) && defined(CreateEvent)
+#undef CreateEvent
+#endif
 
 namespace bbt::pollevent::detail {
 
@@ -41,10 +48,12 @@ public:
      */
     int GetEventNum() const;
 
+#ifndef _WIN32
     /**
      * @brief 读当前墙钟写入 @p tv（不可为空），恒返回 0；名字沿用 libevent 缓存接口，实际每次直读 system_clock。
      */
     int GetTimeOfDayCache(struct timeval* tv) const;
+#endif
 
     /**
      * 内部接口
