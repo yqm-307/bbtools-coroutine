@@ -21,7 +21,6 @@
 #include <windows.h>
 #include <thread>
 #include <vector>
-#include <optional>
 #endif
 
 #ifdef BBT_TSAN_ENABLED
@@ -90,7 +89,7 @@ public:
             entry.sock = std::move(sock);
             entry.event_flag = event_flag;
             entry.ctx = &ctx;
-            entry.work.emplace(boost::asio::make_work_guard(ctx));
+            entry.work = std::make_unique<WorkGuard>(boost::asio::make_work_guard(ctx));
             entry.on_ready = std::move(on_ready);
             m_entries.push_back(std::move(entry));
         }
@@ -127,7 +126,7 @@ private:
         std::shared_ptr<SharedSocket> sock;
         short event_flag{0};
         boost::asio::io_context* ctx{nullptr};
-        std::optional<WorkGuard> work;
+        std::unique_ptr<WorkGuard> work;
         std::function<void()> on_ready;
     };
 
