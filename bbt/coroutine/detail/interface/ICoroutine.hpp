@@ -2,6 +2,11 @@
 #include <bbt/coroutine/detail/Stack.hpp>
 #include <boost/context/detail/fcontext.hpp>
 
+// Windows winbase.h 会定义 Yield() 空宏，防止污染 ICoroutine::Yield()。
+#if defined(_WIN32) && defined(Yield)
+#undef Yield
+#endif
+
 /**
  * @file ICoroutine.hpp
  * @brief 协程对象对外的稳定 C++ 表面：恢复、让出与身份/状态查询。

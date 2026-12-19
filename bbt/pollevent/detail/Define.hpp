@@ -3,9 +3,12 @@
  * @brief pollevent 的公共词汇：事件类型位、循环模式、线程状态、回调签名与兼容宏；文件底部 EV_* 宏与本文件枚举同值，须同步改。
  */
 #pragma once
-#include <memory>
+#include <cstdint>
 #include <functional>
+#include <memory>
+#ifndef _WIN32
 #include <sys/time.h>
+#endif
 #include <bbt/core/util/Assert.hpp>
 #include <bbt/core/errcode/Errcode.hpp>
 
@@ -83,17 +86,24 @@ typedef int64_t EventId;
 typedef int EvThreadId;
 
 #ifndef evutil_socket_t
+#ifndef _WIN32
 /**
- * @brief 兼容 libevent 的 fd 类型；未引入 libevent 时退化为 int，替代 libevent 的 evutil_socket_t。
+ * @brief 兼容 libevent 的 fd 类型；Linux 保持 int。
  */
 typedef int evutil_socket_t;
+#else
+/**
+ * @brief 兼容 libevent 的 socket 句柄类型；Windows 下须容纳 64 位 SOCKET。
+ */
+typedef intptr_t evutil_socket_t;
+#endif
 #endif
 
 /**
- * @brief 事件交付回调：fd 为用户 fd（定时器为 -1），events 为本次交付的标志位，id 为 EventId。
+ * @brief 事件交付回调：fd 为用户句柄（定时器为 -1），events 为本次交付的标志位，id 为 EventId。
  * 在驱动 EventLoop 的线程内调用，可重入 StartListen/CancelListen；在其中长时间阻塞会停掉整条派发。
  */
-typedef std::function<void(int fd, short events, EventId id)> OnEventCallback;
+typedef std::function<void(evutil_socket_t fd, short events, EventId id)> OnEventCallback;
 
 /**
  * 初始化（不再需要 evthread_use_pthreads）

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "41388e9bcd2d7a5f97bd6d911bbee84ffddfeab2",
+  "base": "c7063d835667468b3dce44d95c1048180cc91f27",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "细化 3c 追踪点并补齐 Kill 后 WaitForExit/Dispose 静态审查通过（verdict: pass）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer 核验追踪点与进程清理逻辑无缺陷。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": ".github/workflows/windows-smoke.yml (+19/-8)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}

@@ -19,7 +19,7 @@
  *   启动协程             bbtco [=]() {...};  bbtco_ref {...};   Scheduler::RegistCoroutineTask
  *   启动并取注册结果     bbtco_noexcept(&ok) [=]() {...};       RegistCoroutineTask(cb, bool&)
  *   启动并带诊断描述     bbtco_desc("name") [=]() {...};        RegistCoroutineTask(cb, desc)
- *   休眠（协程内）       bbtco_sleep(ms)                        Hook_Sleep
+ *   休眠（协程内）       bbtco_sleep(ms)                        CoSleepMs
  *   让出执行权（协程内） bbtco_yield;                           Coroutine::YieldAndPushGCoQueue
  *   等 fd 事件（协程内） bbtco_wait_for(fd, event, ms);         Coroutine::YieldUntilFdEx
  *   事件触发后起协程     bbtco_ev_r(fd) [=](int fd, short ev){} _EventHelper + CoPoller::CreateEvent
@@ -97,7 +97,7 @@
  * 必须在协程内调用（否则断言失败）；ms <= 0 不休眠、直接返回 -1。返回值是挂起结果，
  * 不是剩余时间。
  */
-#define bbtco_sleep(ms) bbt::co::detail::Hook_Sleep(ms)
+#define bbtco_sleep(ms) bbt::co::detail::CoSleepMs(ms)
 
 #define __bbtco_concat_impl(x, y) x##y
 #define __bbtco_concat(x, y) __bbtco_concat_impl(x, y)

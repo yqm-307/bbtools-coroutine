@@ -71,13 +71,15 @@ public:
      */
     int64_t GetEvMonotonic() const;
 
+#ifndef _WIN32
     /**
      * @brief 取当前墙钟写入 @p tv（不可为空）；名字沿用 libevent 缓存接口，实际每次直读 system_clock，恒返回 0。
      */
     int GetTimeOfDayCached(struct timeval* tv) const;
+#endif
 
     /**
-     * @brief 墙钟毫秒数（tv_sec*1000 + tv_usec/1000）；GetTimeOfDayCached 非 0 时原样返回该值。
+     * @brief 墙钟毫秒数（system_clock）；非 Windows 路径经 GetTimeOfDayCached 计算（非 0 时原样返回）。
      */
     int64_t GetTime() const;
 

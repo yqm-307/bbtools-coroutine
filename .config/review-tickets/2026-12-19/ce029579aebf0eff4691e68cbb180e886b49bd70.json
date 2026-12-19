@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "ce029579aebf0eff4691e68cbb180e886b49bd70",
+  "base": "2608e6f5ae183b3b370aa7474de36c0c3c49dff3",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "WSAPoll 就绪等待器重构与 B1–B4/I1–I4/S1 修复三轮只读审查通过（verdict: pass）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer 逐轮发现并核验闭合全部 Blocker（B1 私有访问、B2 句柄快照寿命、B3 work_guard、B4 unique_ptr<WorkGuard> 可移动赋值）与 I1–I4/S1。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": "1b230f3..ce02957: Event.cc WindowsSocketWaiter (WSAPoll), windows-smoke.yml (CRT/WER suppression, cross-loop & pure-fd LOOP_ONCE tests), plan doc"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}

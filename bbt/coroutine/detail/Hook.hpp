@@ -3,6 +3,7 @@
  * @brief libc 阻塞调用的接管层：原函数指针表、Hook_* 入口声明与 C 符号导出声明。
  */
 #pragma once
+#ifndef _WIN32
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <sys/time.h>
@@ -219,3 +220,4 @@ int getnameinfo(
 struct hostent* gethostbyname(const char* name);
 struct hostent* gethostbyaddr(const void* addr, socklen_t len, int type);
 }
+#endif

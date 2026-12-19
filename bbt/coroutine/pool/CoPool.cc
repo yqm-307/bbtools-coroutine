@@ -8,7 +8,6 @@
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 #include <bbt/coroutine/detail/Coroutine.hpp>
 #include <bbt/coroutine/detail/GlobalConfig.hpp>
-#include <bbt/coroutine/detail/Hook.hpp>
 #include <bbt/coroutine/detail/LocalThread.hpp>
 #include <bbt/coroutine/detail/Stack.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>

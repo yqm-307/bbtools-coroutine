@@ -19,7 +19,9 @@
 #include <bbt/coroutine/syntax/RuntimeMacros.hpp>
 #include <bbt/coroutine/detail/GlobalConfig.hpp>
 #include <bbt/coroutine/detail/Scheduler.hpp>
+#ifndef _WIN32
 #include <bbt/coroutine/detail/Hook.hpp>
+#endif
 
 #include <bbt/coroutine/sync/Chan.hpp>
 #include <bbt/coroutine/sync/CoCond.hpp>

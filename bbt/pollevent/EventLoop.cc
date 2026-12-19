@@ -105,13 +105,16 @@ int64_t EventLoop::GetEvMonotonic() const
     return static_cast<int64_t>(ms);
 }
 
+#ifndef _WIN32
 int EventLoop::GetTimeOfDayCached(struct timeval* tv) const
 {
     return m_ev_base->GetTimeOfDayCache(tv);
 }
+#endif
 
 int64_t EventLoop::GetTime() const
 {
+#ifndef _WIN32
     /**
      * 折算成毫秒；tv_usec 只取毫秒位，调用方不要期待微秒精度。
      */
@@ -120,6 +123,10 @@ int64_t EventLoop::GetTime() const
     if (ret != 0)
         return ret;
     return (static_cast<int64_t>(tv.tv_sec) * 1000 + static_cast<int64_t>(tv.tv_usec) / 1000);
+#else
+    auto now = std::chrono::system_clock::now();
+    return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
+#endif
 }
 
 } // namespace bbt::pollevent

@@ -1,12 +1,16 @@
 #include <cstdio>
+#ifndef _WIN32
 #include <fcntl.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+#endif
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <exception>
 #include <string>
+#include <thread>
 #include <bbt/core/util/Assert.hpp>
 #include <bbt/core/clock/Clock.hpp>
 #include <bbt/core/log/DebugPrint.hpp>
@@ -72,15 +76,21 @@ void ReportCoPollEventException(CoroutineId co_id, CoPollEventId event_id, std::
 }
 
 /**
- * 重试等待必须直达内核。std::this_thread::sleep_for 经 libc nanosleep，
+ * POSIX 下重试等待必须直达内核：std::this_thread::sleep_for 经 libc nanosleep，
  * 而本进程 nanosleep 已被 Hook 拦截——协程上下文会重入 YieldUntilTimeout，
  * 造成 double-wait 断言与等待状态错乱；syscall(2) 绕过全部 userspace hook。
+ * Windows 无透明 Hook，直接使用 std::this_thread::sleep_for。
  */
 void RawSleepMs(long ms) noexcept
 {
+#ifndef _WIN32
     struct timespec req{ms / 1000, (ms % 1000) * 1000000L};
     while (::syscall(SYS_nanosleep, &req, &req) != 0 && errno == EINTR) {
     }
+#else
+    if (ms > 0)
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+#endif
 }
 
 } // namespace

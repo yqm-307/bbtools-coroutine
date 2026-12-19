@@ -74,9 +74,9 @@ public:
      */
 
     /**
-     * @brief 用户 fd 号（锁内读取）；need_close_fd 关闭后为 -1。
+     * @brief 用户句柄（锁内读取）；need_close_fd 关闭后为 -1。
      */
-    int GetSocket() const;
+    evutil_socket_t GetSocket() const;
 
     /**
      * @brief 构造时登记的监听标志位，构造后只读，不做锁同步。
@@ -134,7 +134,7 @@ private:
      */
     static OnEventCallback TakeEventCallback(EventId id);
 
-    static void CallEventCallback(EventId id, int fd, short events);
+    static void CallEventCallback(EventId id, evutil_socket_t fd, short events);
 
     /**
      * 以下 *Locked 系列要求调用方已持有 m_mutex。
@@ -151,9 +151,9 @@ private:
     /**
      * 完成回调入口：round 是挂载时的轮次号，与当前轮次不符即丢弃。
      */
-    void OnFdWaitCompleted(uint64_t round, short event_flag, int fd);
+    void OnFdWaitCompleted(uint64_t round, short event_flag, evutil_socket_t fd);
     void OnTimerFired(uint64_t round);
-    void OnCustomTriggered(uint64_t round, int fd, short flag);
+    void OnCustomTriggered(uint64_t round, evutil_socket_t fd, short flag);
 
     /**
      * 首次异步登记时绑定自身 weak 句柄；未由 shared_ptr 持有时返回 false。
@@ -174,10 +174,11 @@ private:
     evutil_socket_t m_fd{-1};
 
     /**
-     * fd 事件实际交给 asio 的内部 dup fd（构造函数 ::dup(m_fd)），
-     * 与用户 fd 号生命周期解耦。构造成功后由 m_sd adopt 持有，析构/取消
-     * 走 release()+::close 单一收口；构造中失败时同口径只关一次。
-     * 非 fd 事件为 -1。
+     * fd 事件实际交给 asio 的内部 dup 句柄：
+     * - POSIX 经 ::dup(m_fd) 得到，析构/取消走 release()+::close 单一收口；
+     * - Windows 经 WSADuplicateSocketW+WSASocketW 得到，assign 成功后由 SocketDescriptor
+     *   独占所有权（本成员置 -1）并在析构时单次关闭。
+     * 构造失败路径均保证至多关闭一次。非 fd 事件为 -1。
      */
     evutil_socket_t m_internal_fd{-1};
     short m_listen_events{0};
@@ -195,14 +196,29 @@ private:
     uint64_t m_round{0};
 
     /**
+     * 同轮 fd 与 timer 完成互斥仲裁：Asio timer cancel() 无法撤回已排队但未执行的
+     * handler，因此在锁内记录先胜者轮次（0 表示无），防止同轮双交付。
+     */
+    uint64_t m_fd_delivered_round{0};
+    uint64_t m_timer_delivered_round{0};
+
+    /**
      * 完成回调保活用：只持 weak，不延长 Event 寿命。
      */
     std::weak_ptr<Event> m_self;
 
     /**
-     * ASIO 对象 — 二选一
+     * ASIO 对象 — 句柄描述与定时器可共存
      */
+#ifndef _WIN32
     std::unique_ptr<boost::asio::posix::stream_descriptor> m_sd;
+#else
+    /**
+     * Windows socket Pimpl：不在本头直接包含 winsock2.h / windows.h（注意 boost/asio.hpp 仍会传递性引入）。
+     */
+    struct SocketDescriptor;
+    std::unique_ptr<SocketDescriptor> m_sd;
+#endif
     std::unique_ptr<boost::asio::steady_timer> m_timer;
 
     struct CallbackRegistry;

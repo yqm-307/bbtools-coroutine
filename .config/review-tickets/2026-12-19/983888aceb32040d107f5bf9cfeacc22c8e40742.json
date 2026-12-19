@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "983888aceb32040d107f5bf9cfeacc22c8e40742",
+  "base": "84c3ac09615a5241fbb540b620f616eb3bc7b580",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "阶段 3 独立只读审查与增量复核通过（Blocker: 0, Important: 0, Suggestion: 2）。已闭合 IOCP do_assign() 异常双关窗口、smoke LOOP_NONBLOCK 有界驱动与 RecvExact 短读处理、同轮 fd/timer 互斥仲裁、协议校验、BaseStatsCounters 宏替换及文档诚实表述。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "两轮只读独立复审（含首轮 Blocker/Important 修复后的增量复核）全部通过，Linux 增量构建与 19/19 及 16/16 受影响 ctest 回归通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": "21 files changed (+635/-67): bbtco_sleep decoupling, pollevent Windows Asio socket backend, BaseStatsCounters branch hints, CoPollEvent POSIX guards, EventBase CreateEvent undef, windows-smoke.yml probes & pollevent_win_smoke.cc, plan doc"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      "S3 (non-blocking): Event.hpp:47/62 and Event.cc:524-528 still contain minor POSIX-oriented comment wording.",
+      "S4 (non-blocking): pollevent_win_smoke same-round race waits past timeout before pumping; deterministic dual-completion hook test deferred to follow-up.",
+      "I1 scope boundary (documented in docs/plans/windows-platform-support.md): upper coroutine FD wait chain 64-bit widening deferred to Phase 4."
+    ]
+  }
+}

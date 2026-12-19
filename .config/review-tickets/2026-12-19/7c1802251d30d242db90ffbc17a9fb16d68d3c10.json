@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "7c1802251d30d242db90ffbc17a9fb16d68d3c10",
+  "base": "8c80e9fd63a61e3968edcadbc7e4abc3f4da16db",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "修复 Windows Yield 宏污染并同步 coroutine 安全插件 SHA-256 校验通过（verdict: pass）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer 只读复核通过，三份 SHA-256 三方一致；本地 scripts/checks/tests 38/38 与 scripts/ci 367/367 通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": "5 files changed (+20/-8): EventBase.hpp, ICoroutine.hpp, scripts/checks/plugin.py, scripts/checks/plugin.json, scripts/checks/tests/test_plugin_cli.py"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}
