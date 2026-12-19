@@ -20,12 +20,12 @@ public:
      * @brief 登记 fd/定时器事件；纯定时器 fd 传 -1，ms 为超时毫秒，纯定时器须给有效期限。
      * @param event 事件位（READABLE/WRITEABLE/TIMEOUT/FINALIZE），必须非空且不含 PERSIST。
      */
-    explicit _EventHelper(int fd, short event, int ms);
+    explicit _EventHelper(bbt::pollevent::evutil_socket_t fd, short event, int ms);
 
     /**
      * @brief 同上，但触发后的回调交给指定 CoPool 执行；池只以 weak_ptr 持有，池已销毁则回退到直接注册协程。
      */
-    explicit _EventHelper(int fd, short event, int ms, std::shared_ptr<pool::CoPool> pool);
+    explicit _EventHelper(bbt::pollevent::evutil_socket_t fd, short event, int ms, std::shared_ptr<pool::CoPool> pool);
 
     /**
      * @brief 释放自身对 Event 的持有（析构体为空）；外部释放 owner 不是取消入口，等待中的事件不会因此取消。
@@ -56,7 +56,7 @@ private:
      */
     std::weak_ptr<pool::CoPool> m_copool;
 
-    int m_fd{-1};
+    bbt::pollevent::evutil_socket_t m_fd{-1};
     int m_timeout{-1};
 
     short m_event{-1};

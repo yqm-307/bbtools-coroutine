@@ -483,7 +483,7 @@ bool Coroutine::_ParkOperation(
     return ready;
 }
 
-int Coroutine::YieldUntilFdReadable(int fd)
+int Coroutine::YieldUntilFdReadable(bbt::pollevent::evutil_socket_t fd)
 {
     if (IsCancelRequested())
         return 1;
@@ -500,7 +500,7 @@ int Coroutine::YieldUntilFdReadable(int fd)
     return YieldWithCallback([this]() { return _RegistAwaitEvent(); });
 }
 
-int Coroutine::YieldUntilFdReadable(int fd, int timeout_ms)
+int Coroutine::YieldUntilFdReadable(bbt::pollevent::evutil_socket_t fd, int timeout_ms)
 {
     if (IsCancelRequested())
         return 1;
@@ -518,7 +518,7 @@ int Coroutine::YieldUntilFdReadable(int fd, int timeout_ms)
     return YieldWithCallback([this]() { return _RegistAwaitEvent(); });
 }
 
-int Coroutine::YieldUntilFdWriteable(int fd)
+int Coroutine::YieldUntilFdWriteable(bbt::pollevent::evutil_socket_t fd)
 {
     if (IsCancelRequested())
         return 1;
@@ -535,7 +535,7 @@ int Coroutine::YieldUntilFdWriteable(int fd)
     return YieldWithCallback([this]() { return _RegistAwaitEvent(); });
 }
 
-int Coroutine::YieldUntilFdWriteable(int fd, int timeout_ms)
+int Coroutine::YieldUntilFdWriteable(bbt::pollevent::evutil_socket_t fd, int timeout_ms)
 {
     if (IsCancelRequested())
         return 1;
@@ -552,7 +552,7 @@ int Coroutine::YieldUntilFdWriteable(int fd, int timeout_ms)
     return YieldWithCallback([this]() { return _RegistAwaitEvent(); });
 }
 
-int Coroutine::YieldUntilFdEx(int fd, short events, int timeout_ms)
+int Coroutine::YieldUntilFdEx(bbt::pollevent::evutil_socket_t fd, short events, int timeout_ms)
 {
     if (IsCancelRequested())
         return 1;
@@ -675,7 +675,7 @@ int Coroutine::GetWaitInfo(CoroutineWaitInfo& out) const noexcept
 
     out.m_wait_event = m_await_event->GetEvent();
     out.m_fd = (out.m_wait_event & (PollEventType::POLL_EVENT_READABLE | PollEventType::POLL_EVENT_WRITEABLE))
-                   ? m_await_event->GetFd()
+                   ? static_cast<int>(m_await_event->GetFd())
                    : -1;
     out.m_timeout_ms = m_await_event->GetTimeout() > 0 ? m_await_event->GetTimeout() : 0;
     out.m_waited_us = bbt::core::clock::gettime_mono<bbt::core::clock::microseconds>() - m_parked_us;
@@ -839,7 +839,7 @@ int Coroutine::GetLastResumeEvent() const noexcept
     return m_last_resume_event;
 }
 
-bool Coroutine::FdWaitEpochValid(int fd) const noexcept
+bool Coroutine::FdWaitEpochValid(bbt::pollevent::evutil_socket_t fd) const noexcept
 {
 
     /**

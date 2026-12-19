@@ -12,8 +12,6 @@
  * 断言全在控制线程（主线程）做，协程内只记录观测值并 Down 计数；不在保护/小值
  * 场景执行测试框架本身（极小栈只做内存布局验证，见 Test_coroutine_stack）。
  */
-#include <unistd.h>
-
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -28,7 +26,6 @@
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/detail/Coroutine.hpp>
 #include <bbt/coroutine/detail/GlobalConfig.hpp>
-#include <bbt/coroutine/detail/Hook.hpp>
 #include <bbt/coroutine/detail/Profiler.hpp>
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>

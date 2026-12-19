@@ -7,7 +7,6 @@
 #include <future>
 #include <memory>
 #include <thread>
-#include <unistd.h>
 
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/detail/LocalThread.hpp>
