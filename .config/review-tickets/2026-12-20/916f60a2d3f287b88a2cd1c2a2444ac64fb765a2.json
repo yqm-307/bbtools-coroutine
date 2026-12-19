@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-20",
+  "commit": "916f60a2d3f287b88a2cd1c2a2444ac64fb765a2",
+  "base": "9bbd655c6b98a7adaccaae05eb6b3cd37813fc86",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "修复 Test_chan.cc t_chan_1_vs_n 悬垂引用（[&c, i]->[c, i]）及 Test_chan.cc（59 处）/Test_co_rwmutex.cc（24 处）BOOST_ASSERT->BOOST_VERIFY（verdict: pass）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer 逐字节核验 59/59 与 24/24 完整替换及预处理展开（NDEBUG 保留求值、Debug 等同 BOOST_ASSERT），[c, i] 消除悬垂引用；本地 Windows 累计 88/88 通过、Linux 2/2 通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": "tests/coroutine/Test_chan.cc, tests/coroutine/Test_co_rwmutex.cc (+84/-84)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}
