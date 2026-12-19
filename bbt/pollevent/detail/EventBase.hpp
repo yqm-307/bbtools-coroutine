@@ -8,10 +8,15 @@
 #include <chrono>
 #include <memory>
 
-// boost/asio.hpp 在 Windows 上会引入 Win32 宏 CreateEvent -> CreateEventA/W，
-// 防止 EventLoop::CreateEvent / CoPoller::CreateEvent 被预处理器改名。
-#if defined(_WIN32) && defined(CreateEvent)
+// boost/asio.hpp 在 Windows 上会引入 Win32 宏（CreateEvent -> CreateEventA/W、Yield() 空宏），
+// 防止 EventLoop::CreateEvent / CoPoller::CreateEvent 与 ICoroutine/Context/Coroutine::Yield 被预处理器破坏。
+#if defined(_WIN32)
+#ifdef CreateEvent
 #undef CreateEvent
+#endif
+#ifdef Yield
+#undef Yield
+#endif
 #endif
 
 namespace bbt::pollevent::detail {

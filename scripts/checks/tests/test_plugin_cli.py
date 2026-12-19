@@ -17,6 +17,7 @@ PLUGIN = HERE.parent / 'plugin.json'
 ASYNC_HEADER = 'bbt/coroutine/syntax/Async.hpp'
 SYNTAX_HEADER = 'bbt/coroutine/syntax/SyntaxMacro.hpp'
 HOOK_HEADER = 'bbt/coroutine/detail/Hook.hpp'
+COROUTINE_HEADER = 'bbt/coroutine/detail/Coroutine.hpp'
 # A07 may be a coverage code rather than a selectable rule ID.
 A_FINDING_IDS = {f'A{i:02}' for i in range(1, 7)}
 WARNINGS = {'A03', 'A06', 'B01'}
@@ -298,7 +299,8 @@ class PluginAcceptance(Oracle):
         for hit, label in ((override, 'sync-interface'), (virtual, 'async-interface')):
             self.assert_evidence(hits[hit], 'main.cc', project.line('main.cc', label))
         sleep_sites = []
-        for file, pattern in ((HOOK_HEADER, r'\b(?:int|auto) Hook_Sleep\('),
+        for file, pattern in ((COROUTINE_HEADER, r'\b(?:int|auto) CoSleepMs\('),
+                              (HOOK_HEADER, r'\b(?:int|auto) Hook_Sleep\('),
                               (SYNTAX_HEADER, r'^#\s*define\s+bbtco_sleep\(')):
             sleep_sites.extend((file, n) for n, line in enumerate(project.read(file).splitlines(), 1)
                                if re.search(pattern, line))

@@ -835,7 +835,7 @@ class Collector:
         if name == 'operator->*' and self.trusted(start, 'bbt_co_fire'):
             self.graph.task_events[id(node)] = 'fire'
             return False
-        if name == 'Hook_Sleep' and (origin := self.trusted(start, 'bbtco_sleep')):
+        if name in ('CoSleepMs', 'Hook_Sleep') and (origin := self.trusted(start, 'bbtco_sleep')):
             self.anchor('bbtco_sleep', origin, caller, site, self.marker(node, caller, site))
             return False
         if 'range' not in ref:
