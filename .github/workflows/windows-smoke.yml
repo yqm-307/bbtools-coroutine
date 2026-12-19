@@ -193,7 +193,9 @@ jobs:
           #include <thread>
           #include <vector>
 
-          BBTATTR_FUNC_CTOR_HIDDEN struct DeprecatedProbe {};
+          struct DeprecatedProbe {
+              BBTATTR_FUNC_CTOR_HIDDEN DeprecatedProbe() = default;
+          };
 
           static int CheckCore() {
               // 1) Mutex 递归加锁 + 跨线程互斥
