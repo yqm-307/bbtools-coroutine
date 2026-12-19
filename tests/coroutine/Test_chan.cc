@@ -2224,7 +2224,7 @@ BOOST_AUTO_TEST_CASE(t_chan_capacity_pressure_no_lost_wakeup)
         std::atomic_int writer_ok{0};
 
         for (int w = 0; w < kWriters; ++w) {
-            bbtco [c, &writers, &writer_ok, w]() {
+            bbtco [c, &writers, &writer_ok, w, kPerWriter]() {
                 for (int i = 0; i < kPerWriter; ++i) {
                     /**
                      * 非 0 = 关闭/等待失败：不 Down，本轮判 FAIL
@@ -2237,7 +2237,7 @@ BOOST_AUTO_TEST_CASE(t_chan_capacity_pressure_no_lost_wakeup)
             };
         }
 
-        bbtco [c, &reader]() {
+        bbtco [c, &reader, kTotal]() {
             int v = 0;
             for (int i = 0; i < kTotal; ++i) {
                 /**
@@ -3434,7 +3434,7 @@ BOOST_AUTO_TEST_CASE(t_ubo_multi_producer_values_arrive_once_in_order)
     bbt::core::thread::CountDownLatch body_latch{1};
 
     for (int w = 0; w < kWriters; ++w) {
-        bbtco [state, c, &writers_latch, w]() {
+        bbtco [state, c, &writers_latch, w, kPerWriter]() {
             for (int i = 0; i < kPerWriter; ++i) {
                 if (c->Write(w * 100 + i) != 0) {
                     state->writer_failures.fetch_add(1);
@@ -3445,7 +3445,7 @@ BOOST_AUTO_TEST_CASE(t_ubo_multi_producer_values_arrive_once_in_order)
         };
     }
 
-    bbtco [state, c, &body_latch]() {
+    bbtco [state, c, &body_latch, kTotal]() {
         for (int i = 0; i < kTotal; ++i) {
             int val = 0;
             int ret = c->Read(val);
@@ -3897,7 +3897,7 @@ BOOST_AUTO_TEST_CASE(t_buffered_tryops_multi_producer_consumer_fifo)
     bbt::core::thread::CountDownLatch readers{kReaders};
 
     for (int w = 0; w < kWriters; ++w) {
-        bbtco [state, c, &writers, w]() {
+        bbtco [state, c, &writers, w, kPerWriter]() {
             for (int i = 0; i < kPerWriter; ++i) {
                 bool written = false;
                 for (;;) {
@@ -3920,7 +3920,7 @@ BOOST_AUTO_TEST_CASE(t_buffered_tryops_multi_producer_consumer_fifo)
     }
 
     for (int r = 0; r < kReaders; ++r) {
-        bbtco [state, c, &readers]() {
+        bbtco [state, c, &readers, kTotal]() {
             for (;;) {
                 bool got = false;
                 bool terminal = false;
