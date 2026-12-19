@@ -829,7 +829,118 @@ jobs:
           Write-Host "=== Windows ctest 注册清单 ==="
           ctest --test-dir $buildDir -N
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --test-dir $buildDir -j1 --output-on-failure --no-tests=error
+          Write-Host "=== Windows 运行时诊断（throw/stack & auto_budget） ==="
+          $diagDir = Join-Path $env:WIN_SMOKE_DIR "phase4-diag"
+          New-Item -ItemType Directory -Path $diagDir -Force | Out-Null
+          $diagSrc = Join-Path $diagDir "win_diag.cc"
+          @'
+          #define WIN32_LEAN_AND_MEAN
+          #define NOMINMAX
+          #include <windows.h>
+          #include <cstdio>
+          #include <cstdlib>
+          #include <stdexcept>
+          #include <string>
+          #include <bbt/coroutine/detail/StackPool.hpp>
+          #include <bbt/coroutine/detail/GlobalConfig.hpp>
+          #include <bbt/coroutine/detail/Scheduler.hpp>
+          #include <bbt/core/thread/Lock.hpp>
+          #include <boost/context/detail/fcontext.hpp>
+          using namespace bbt::co::detail;
+          namespace bc = boost::context::detail;
+          static LONG WINAPI VehHandler(EXCEPTION_POINTERS* ep) {
+              if (ep && ep->ExceptionRecord) {
+                  const DWORD code = ep->ExceptionRecord->ExceptionCode;
+                  if (code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_STACK_OVERFLOW) {
+                      auto* tib = reinterpret_cast<NT_TIB*>(::NtCurrentTeb());
+                      std::fprintf(stderr,
+                          "[VEH] code=0x%08lx rip=%p addr=%p rsp=%p tibBase=%p tibLimit=%p\n",
+                          code, ep->ExceptionRecord->ExceptionAddress,
+                          ep->ExceptionRecord->NumberParameters >= 2
+                              ? reinterpret_cast<void*>(ep->ExceptionRecord->ExceptionInformation[1]) : nullptr,
+                          reinterpret_cast<void*>(ep->ContextRecord ? ep->ContextRecord->Rsp : 0),
+                          tib ? tib->StackBase : nullptr, tib ? tib->StackLimit : nullptr);
+                      std::fflush(stderr);
+                  }
+              }
+              return EXCEPTION_CONTINUE_SEARCH;
+          }
+          static void RunThrowProbe(size_t sz, bool prot) {
+              Stack st(sz, prot);
+              std::fprintf(stderr, "[probe] stack=%zu prot=%d base=%p bottom=%p top=%p\n",
+                  sz, (int)prot, st.MemChunkBegin(), st.StackBottom(), st.StackTop());
+              std::fflush(stderr);
+              struct Payload { bool caught = false; bc::fcontext_t ret = nullptr; };
+              Payload p;
+              auto entry = [](bc::transfer_t t) {
+                  auto* pl = static_cast<Payload*>(t.data);
+                  pl->ret = t.fctx;
+                  auto* tib = reinterpret_cast<NT_TIB*>(::NtCurrentTeb());
+                  std::fprintf(stderr, "[probe-in] tibBase=%p tibLimit=%p\n",
+                      tib ? tib->StackBase : nullptr, tib ? tib->StackLimit : nullptr);
+                  std::fflush(stderr);
+                  try {
+                      throw std::runtime_error("win-fcontext-boom");
+                  } catch (const std::runtime_error&) {
+                      pl->caught = true;
+                  }
+                  bc::jump_fcontext(pl->ret, nullptr);
+              };
+              bc::fcontext_t ctx = bc::make_fcontext(st.StackTop(), st.UseableSize(), entry);
+              bc::jump_fcontext(ctx, &p);
+              std::fprintf(stderr, "[probe-out] stack=%zu prot=%d caught=%d\n", sz, (int)prot, (int)p.caught);
+              std::fflush(stderr);
+          }
+          static void CheckAutoBudget() {
+              StackPool pool;
+              constexpr size_t kSmall = 12 * 1024, kLarge = 128 * 1024;
+              pool.Configure({bbt::co::StackPolicy::Auto, {}, 3, kSmall + kLarge}, {kSmall, true});
+              auto s = pool.Acquire({kSmall, true});
+              auto l = pool.Acquire({kLarge, false});
+              auto dump = [](const char* tag, Stack* st) {
+                  MEMORY_BASIC_INFORMATION mbi{};
+                  void* bot = st ? st->StackBottom() : nullptr;
+                  if (bot) ::VirtualQuery(bot, &mbi, sizeof(mbi));
+                  std::fprintf(stderr, "[auto] %s obj=%p mem=%p bot=%p top=%p prot=%d state=0x%lx mprot=0x%lx\n",
+                      tag, st, st ? st->MemChunkBegin() : nullptr, bot, st ? st->StackTop() : nullptr,
+                      st ? (int)st->IsProtected() : -1, mbi.State, mbi.Protect);
+                  std::fflush(stderr);
+              };
+              dump("small-init", s.get());
+              dump("large-init", l.get());
+              l->StackBottom()[0] = 63;
+              s.reset();
+              auto o = pool.Acquire({kSmall, false});
+              dump("other-after", o.get());
+              dump("large-after", l.get());
+          }
+          int main(int argc, char** argv) {
+              ::AddVectoredExceptionHandler(1, VehHandler);
+              if (argc > 1 && std::string(argv[1]) == "auto") { CheckAutoBudget(); return 0; }
+              size_t sz = (argc > 1) ? static_cast<size_t>(std::strtoull(argv[1], nullptr, 10)) : 12288;
+              bool prot = (argc > 2) ? (argv[2][0] == '1') : false;
+              RunThrowProbe(sz, prot);
+              return 0;
+          }
+          '@ | Set-Content -LiteralPath $diagSrc -Encoding utf8
+          $boostInclude = Split-Path -Parent (Split-Path -Parent (
+            Get-ChildItem -Path (Join-Path $env:BOOST_PREFIX "include") -Filter "version.hpp" -Recurse |
+              Where-Object { $_.FullName -like "*\boost\version.hpp" } | Select-Object -First 1
+          ).FullName)
+          $boostLib = (Get-ChildItem -Path (Join-Path $env:BOOST_PREFIX "lib") -Filter "*boost_context*.lib" | Select-Object -First 1).FullName
+          $bbtLib = (Get-ChildItem -Path $buildDir -Filter "bbt_coroutine.lib" -Recurse | Select-Object -First 1).FullName
+          cl /nologo /std:c++17 /MD /O2 /EHs /EHc- /GL- /utf-8 /DBBT_COROUTINE_STACK_TESTING /DBBT_POLLEVENT_TESTING /DBOOST_ALL_NO_LIB /DBOOST_CONTEXT_NO_LIB /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0A00 /I. "/I$boostInclude" "/Fo$diagDir\win_diag.obj" "/Fe$diagDir\win_diag.exe" $diagSrc $bbtLib $boostLib ws2_32.lib
+          if ($LASTEXITCODE -eq 0) {
+            foreach ($case in @(@("auto"), @("12288","0"), @("12288","1"), @("65536","0"), @("65536","1"))) {
+              Write-Host "--- win_diag $($case -join ' ') ---"
+              $dp = Start-Process -FilePath (Join-Path $diagDir "win_diag.exe") -ArgumentList $case -PassThru -NoNewWindow
+              if (-not $dp.WaitForExit(15000)) { $dp.Kill(); Write-Host "timeout" } else { Write-Host "exit=$($dp.ExitCode)" }
+            }
+          } else {
+            Write-Host "win_diag compile failed exit=$LASTEXITCODE"
+            exit $LASTEXITCODE
+          }
+          ctest --test-dir $buildDir -j1 --timeout 30 --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: "编译并运行最小 Boost.Context fcontext 切换冒烟"
