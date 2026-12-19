@@ -22,6 +22,11 @@ LocalThread::~LocalThread() noexcept
         g_local_thread = nullptr;
 }
 
+#if defined(_MSC_VER)
+__declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
 LocalThread::UPtr& LocalThread::GetTLSInst()
 {
 
@@ -37,6 +42,11 @@ LocalThread::UPtr& LocalThread::GetTLSInst()
     return _tls;
 }
 
+#if defined(_MSC_VER)
+__declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
 LocalThread* LocalThread::TryGetTLSInst() noexcept
 {
     return g_local_thread;

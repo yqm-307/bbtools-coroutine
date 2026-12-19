@@ -19,6 +19,11 @@ thread_local PendingWake tl_pending;
 
 } // namespace
 
+#if defined(_MSC_VER)
+__declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
 DriverWakeDeferral*& DriverWakeDeferral::_TlsOutermost() noexcept
 {
     static thread_local DriverWakeDeferral* tl_outermost = nullptr;

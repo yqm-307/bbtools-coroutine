@@ -156,6 +156,11 @@ Processer::SPtr Processer::Create()
     return std::make_shared<Processer>();
 }
 
+#if defined(_MSC_VER)
+__declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
 Processer::SPtr& Processer::_GetLocalProcesserStorage()
 {
 
