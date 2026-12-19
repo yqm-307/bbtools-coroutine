@@ -414,6 +414,9 @@ jobs:
           #define NOMINMAX
           #endif
           #include <winsock2.h>
+          #include <crtdbg.h>
+          #include <cstdlib>
+          #include <exception>
           #include <bbt/pollevent/Event.hpp>
           #include <bbt/pollevent/EventLoop.hpp>
           #include <chrono>
@@ -696,15 +699,47 @@ jobs:
               if (race_read + race_timeout != 1) return 45;
               race_ev->CancelListen(false);
 
+              // 6) Cross-EventLoop reuse on the exact same SOCKET (proves zero kernel IOCP mutation)
+              trace("6: cross-loop reuse");
+              auto loop2 = std::make_shared<EventLoop>();
+              int loop2_hits = 0;
+              auto loop2_ev = loop2->CreateEvent(
+                  static_cast<evutil_socket_t>(race_rx.get()),
+                  EventOpt::READABLE | EventOpt::TIMEOUT,
+                  [&](evutil_socket_t, short ev, EventId) {
+                      if (ev & EV_READ) ++loop2_hits;
+                  });
+              if (loop2_ev->StartListen(2000) != 0) return 46;
+              if (!PumpUntil(*loop2, [&] { return loop2_hits > 0; }, kWaitBudget)) return 47;
+              if (loop2_hits != 1) return 48;
+              loop2_ev->CancelListen(false);
+
               trace("teardown");
               std::cout << "pollevent windows smoke OK" << std::endl;
               return 0;
           }
 
           int main() {
-              const int rc = RunPolleventSmoke();
-              std::cerr << "[pollevent-smoke] exit rc=" << rc << std::endl;
-              return rc;
+              // 禁止无头 Windows CI 下 /MDd abort/assert 弹出模态对话框导致进程永久挂起。
+              ::_set_abort_behavior(0, _WRITE_ABORT_MSG);
+              ::_CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);
+              ::_CrtSetReportFile(_CRT_WARN, _CRTDBG_FILE_STDERR);
+              ::_CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+              ::_CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+              ::_CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+              ::_CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+              ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+              try {
+                  const int rc = RunPolleventSmoke();
+                  std::cerr << "[pollevent-smoke] exit rc=" << rc << std::endl;
+                  return rc;
+              } catch (const std::exception& e) {
+                  std::cerr << "[pollevent-smoke] uncaught exception: " << e.what() << std::endl;
+                  return 99;
+              } catch (...) {
+                  std::cerr << "[pollevent-smoke] uncaught unknown exception" << std::endl;
+                  return 98;
+              }
           }
           '@ | Set-Content -Path $peSrc -Encoding utf8
           & cl /nologo /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MDd /utf-8 `
