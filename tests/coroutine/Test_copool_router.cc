@@ -211,22 +211,27 @@ BOOST_AUTO_TEST_CASE(release_submit_race)
 BOOST_AUTO_TEST_CASE(exception_isolation)
 {
     StartRuntime();
-    auto pool = pool::CoPool::Create(Options({{{kSmall, true}, 2, 32}}));
+    /**
+     * 异常展开在 Win64 MSVC 下需高于 12 KiB 的栈空间（否则可能触碰保护页触发 0xC0000005），
+     * 这里统一使用 kMedium（64 KiB）覆盖池级异常隔离语义。
+     */
+    auto pool = pool::CoPool::Create(Options({{{kMedium, true}, 2, 32}}));
 
     std::atomic_int ok{0};
     for (int i = 0; i < 30; ++i) {
         if (i % 2 == 0) {
-            BOOST_CHECK(pool->Submit({kSmall, true}, [] {
+            BOOST_CHECK(pool->Submit({kMedium, true}, [] {
                 throw std::runtime_error("copool task");
             }) == pool::CoPoolSubmitStatus::Accepted);
         } else {
-            BOOST_CHECK(pool->Submit({kSmall, true}, [&ok] { ok.fetch_add(1); }) == pool::CoPoolSubmitStatus::Accepted);
+            BOOST_CHECK(
+                pool->Submit({kMedium, true}, [&ok] { ok.fetch_add(1); }) == pool::CoPoolSubmitStatus::Accepted);
         }
     }
     BOOST_REQUIRE(Await([&] { return ok.load() == 15; }));
     BOOST_REQUIRE(Await([&] { return pool->GetUnhandledExceptionCount() == 15u; }));
 
-    BOOST_CHECK(pool->Submit({kSmall, true}, [&ok] { ok.fetch_add(1); }) == pool::CoPoolSubmitStatus::Accepted);
+    BOOST_CHECK(pool->Submit({kMedium, true}, [&ok] { ok.fetch_add(1); }) == pool::CoPoolSubmitStatus::Accepted);
     BOOST_REQUIRE(Await([&] { return ok.load() == 16; }));
     pool->Release();
 }
@@ -237,10 +242,10 @@ BOOST_AUTO_TEST_CASE(exception_isolation)
 BOOST_AUTO_TEST_CASE(same_pool_dependency)
 {
     StartRuntime();
-    auto pool = pool::CoPool::Create(Options({{{kSmall, true}, 1, 2}}));
+    auto pool = pool::CoPool::Create(Options({{{kMedium, true}, 1, 2}}));
 
     std::atomic_bool rejected{false}, done{false};
-    BOOST_CHECK(pool->Submit({kSmall, true}, [&] {
+    BOOST_CHECK(pool->Submit({kMedium, true}, [&] {
         try {
             pool->Release();
         } catch (const std::logic_error&) {
@@ -255,7 +260,7 @@ BOOST_AUTO_TEST_CASE(same_pool_dependency)
      * 自等待拒绝没有任何关闭副作用：池仍接纳并执行任务。
      */
     std::atomic_bool ran{false};
-    BOOST_CHECK(pool->Submit({kSmall, true}, [&ran] { ran.store(true); }) == pool::CoPoolSubmitStatus::Accepted);
+    BOOST_CHECK(pool->Submit({kMedium, true}, [&ran] { ran.store(true); }) == pool::CoPoolSubmitStatus::Accepted);
     BOOST_REQUIRE(Await([&] { return ran.load(); }));
     pool->Release();
 }
