@@ -83,8 +83,13 @@ function Test-Sha256 {
 }
 
 function Show-LogTail {
-    param([string]$LogPath, [int]$Tail = 80)
+    param([string]$LogPath, [int]$Tail = 60)
     if (Test-Path -LiteralPath $LogPath) {
+        $errs = @(Select-String -Path $LogPath -Pattern '(?i)(failed|\berror\b|\bfatal\b|\bC\d{4}:|\bLNK\d{4}:|\bD\d{4}:|missing)' | Select-Object -First 80)
+        if ($errs.Count -gt 0) {
+            [Console]::Error.WriteLine("[prepare-boost] --- $LogPath (matched errors, first $($errs.Count)) ---")
+            $errs | ForEach-Object { [Console]::Error.WriteLine("$($_.LineNumber): $($_.Line)") }
+        }
         [Console]::Error.WriteLine("[prepare-boost] --- $LogPath (last $Tail lines) ---")
         Get-Content -LiteralPath $LogPath -Tail $Tail | ForEach-Object { [Console]::Error.WriteLine($_) }
     }
@@ -224,13 +229,17 @@ try {
     $BootstrapLog = Join-Path $Work "bootstrap.log"
     $B2Log        = Join-Path $Work "b2.log"
     $UserConfig   = Join-Path $Work "user-config.jam"
+    $NoopSetupBat = Join-Path $Work "msvc-noop-setup.bat"
     $ClCmd = Get-Command cl.exe -ErrorAction SilentlyContinue
     if (-not $ClCmd) {
         Fail "PATH 中未找到 cl.exe，请先在 MSVC x64 Developer 环境下运行本脚本" 4
     }
     $ClPathJam = $ClCmd.Source.Replace('\', '/')
-    # Boost 1.90.0 msvc.jam 最高仅识别到 14.3/14.4（留空会在 14.52 上回退为 6.0）：
-    # 对 v14.3+（含 VS 18 / MSVC 14.52）显式声明兼容的 toolset 版本 14.3。
+    $NoopSetupJam = $NoopSetupBat.Replace('\', '/')
+    "@echo off" | Set-Content -LiteralPath $NoopSetupBat -Encoding ascii
+    # Boost 1.90.0 msvc.jam 最高仅识别到 14.3/14.4（留空会在 14.52 上回退为 6.0），
+    # 且默认 <rewrite-setup-scripts>on 会重写 vcvars 并生成 msvc-setup.nup（VS 18 下易失败跳过所有目标）。
+    # 这里已由调用方激活 MSVC x64 Developer 环境，故显式关闭 setup 重写并指向空 setup 批处理。
     $MsvcToolsetVer = if ($ClPathJam -match '/MSVC/14\.1\d*\.') {
         "14.1"
     } elseif ($ClPathJam -match '/MSVC/14\.2\d*\.') {
@@ -240,7 +249,8 @@ try {
     } else {
         Fail "无法从 cl.exe 路径识别受支持的 MSVC v14x 版本: $ClPathJam" 4
     }
-    "using msvc : $MsvcToolsetVer : `"$ClPathJam`" ;" | Set-Content -LiteralPath $UserConfig -Encoding ascii
+    "using msvc : $MsvcToolsetVer : `"$ClPathJam`" : <rewrite-setup-scripts>off <setup-amd64>`"$NoopSetupJam`" ;" |
+        Set-Content -LiteralPath $UserConfig -Encoding ascii
 
     Push-Location $BoostSrc
     try {
