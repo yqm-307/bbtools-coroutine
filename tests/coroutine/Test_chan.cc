@@ -152,12 +152,12 @@ BOOST_AUTO_TEST_CASE(t_chan_1_vs_1)
 
         bbtco [&c]() {
             for (int i = 0; i < 100; ++i)
-                BOOST_ASSERT(c->Write(i) == 0);
+                BOOST_VERIFY(c->Write(i) == 0);
         };
 
         for (int i = 0; i < 100; ++i) {
             int val;
-            BOOST_ASSERT(c->Read(val) == 0);
+            BOOST_VERIFY(c->Read(val) == 0);
             count++;
         }
 
@@ -183,17 +183,17 @@ BOOST_AUTO_TEST_CASE(t_chan_1_vs_n)
         auto c = sync::Chan<int, 65535>::Create();
 
         for (int i = 0; i < 1000; ++i) {
-            bbtco [&c, i]() {
+            bbtco [c, i]() {
                 for (int i = 0; i < 100; ++i) {
                     int ret = c->Write(i);
-                    BOOST_ASSERT(ret == 0);
+                    BOOST_VERIFY(ret == 0);
                 }
             };
         }
 
         for (int i = 0; i < 1000 * 100; ++i) {
             int val;
-            BOOST_ASSERT(c->Read(val) == 0);
+            BOOST_VERIFY(c->Read(val) == 0);
             count++;
         }
 
@@ -219,15 +219,15 @@ BOOST_AUTO_TEST_CASE(t_chan_operator_overload)
         auto chan = sync::Chan<int, 65535>::Create();
         int write_val = 1;
         succ = chan << write_val;
-        BOOST_ASSERT(succ);
+        BOOST_VERIFY(succ);
 
         int val = 0;
         succ = chan >> val;
-        BOOST_ASSERT(succ);
-        BOOST_ASSERT(val == 1);
+        BOOST_VERIFY(succ);
+        BOOST_VERIFY(val == 1);
 
         int ret = chan->TryRead(val, wait_ms);
-        BOOST_ASSERT(ret != 0);
+        BOOST_VERIFY(ret != 0);
         l.Down();
     };
 
@@ -240,15 +240,15 @@ BOOST_AUTO_TEST_CASE(t_chan_operator_overload)
         auto chan = sync::Chan<int, 65535>();
         int write_val = 1;
         succ = chan << write_val;
-        BOOST_ASSERT(succ);
+        BOOST_VERIFY(succ);
 
         int read_val = 0;
         succ = chan >> read_val;
-        BOOST_ASSERT(succ);
-        BOOST_ASSERT(read_val == 1);
+        BOOST_VERIFY(succ);
+        BOOST_VERIFY(read_val == 1);
 
         int ret = chan.TryRead(read_val, wait_ms);
-        BOOST_ASSERT(ret != 0);
+        BOOST_VERIFY(ret != 0);
         l.Down();
     };
 
@@ -272,7 +272,7 @@ BOOST_AUTO_TEST_CASE(t_block_write)
     };
 
     l.Wait();
-    BOOST_ASSERT(true);
+    BOOST_VERIFY(true);
 }
 
 BOOST_AUTO_TEST_CASE(t_block_write_n)
@@ -321,7 +321,7 @@ BOOST_AUTO_TEST_CASE(t_block_write_n)
     for (int i = 0; i < nwrite; ++i) {
         auto it = results.find(i);
 
-        BOOST_ASSERT(it != results.end());
+        BOOST_VERIFY(it != results.end());
     }
 }
 
@@ -345,7 +345,7 @@ BOOST_AUTO_TEST_CASE(t_nocache_chan_1v1)
         };
 
         cond->Wait();
-        BOOST_ASSERT(!flag);
+        BOOST_VERIFY(!flag);
         l.Down();
     };
 
@@ -383,7 +383,7 @@ BOOST_AUTO_TEST_CASE(t_nocache_chan_1vn)
 
     l.Wait();
 
-    BOOST_ASSERT(ncount == nwrite_co_num);
+    BOOST_VERIFY(ncount == nwrite_co_num);
 }
 
 BOOST_AUTO_TEST_CASE(t_close)
@@ -438,7 +438,7 @@ BOOST_AUTO_TEST_CASE(t_new_basic)
             auto c = sync::Chan<std::string, 10>::Create();
             c->Write(std::string("hello"));
             std::string val;
-            BOOST_ASSERT(c->Read(val) == 0);
+            BOOST_VERIFY(c->Read(val) == 0);
             BOOST_CHECK_EQUAL(val, "hello");
         }
 
@@ -453,9 +453,9 @@ BOOST_AUTO_TEST_CASE(t_new_basic)
 
             auto c = sync::Chan<TItem, 10>::Create();
             TItem item{42, 3.14};
-            BOOST_ASSERT(c->Write(item) == 0);
+            BOOST_VERIFY(c->Write(item) == 0);
             TItem out{};
-            BOOST_ASSERT(c->Read(out) == 0);
+            BOOST_VERIFY(c->Read(out) == 0);
             BOOST_CHECK_EQUAL(out.id, 42);
             BOOST_CHECK_EQUAL(out.val, 3.14);
         }
@@ -469,7 +469,7 @@ BOOST_AUTO_TEST_CASE(t_new_basic)
             c->Write(2);
             c->Write(3);
             std::vector<int> items;
-            BOOST_ASSERT(c->ReadAll(items) == 0);
+            BOOST_VERIFY(c->ReadAll(items) == 0);
             BOOST_CHECK_EQUAL(items.size(), 3);
             BOOST_CHECK_EQUAL(items[0], 1);
         }
@@ -485,7 +485,7 @@ BOOST_AUTO_TEST_CASE(t_new_basic)
                 c->Write(20);
             };
             std::vector<int> items;
-            BOOST_ASSERT(c->ReadAll(items) == 0);
+            BOOST_VERIFY(c->ReadAll(items) == 0);
             BOOST_CHECK_EQUAL(items.size(), 2);
         }
 
@@ -497,11 +497,11 @@ BOOST_AUTO_TEST_CASE(t_new_basic)
             c->Write(1);
             c->Write(2);
             std::vector<int> items;
-            BOOST_ASSERT(c->ReadAll(items) == 0);
+            BOOST_VERIFY(c->ReadAll(items) == 0);
             BOOST_CHECK_EQUAL(items.size(), 2);
             items.clear();
             c->Write(3);
-            BOOST_ASSERT(c->ReadAll(items) == 0);
+            BOOST_VERIFY(c->ReadAll(items) == 0);
             BOOST_CHECK_EQUAL(items.size(), 1);
             BOOST_CHECK_EQUAL(items[0], 3);
         }
@@ -530,14 +530,14 @@ BOOST_AUTO_TEST_CASE(t_new_trywrite)
          */
         BOOST_CHECK_EQUAL(c->TryWrite(42), 0);
         int val = 0;
-        BOOST_ASSERT(c->Read(val) == 0);
+        BOOST_VERIFY(c->Read(val) == 0);
         BOOST_CHECK_EQUAL(val, 42);
 
         /**
          * 满队列失败
          */
         auto c1 = sync::Chan<int, 1>::Create();
-        BOOST_ASSERT(c1->Write(1) == 0);
+        BOOST_VERIFY(c1->Write(1) == 0);
         BOOST_CHECK_NE(c1->TryWrite(2), 0);
 
         /**
@@ -545,7 +545,7 @@ BOOST_AUTO_TEST_CASE(t_new_trywrite)
          */
         {
             auto c2 = sync::Chan<int, 1>::Create();
-            BOOST_ASSERT(c2->Write(1) == 0);
+            BOOST_VERIFY(c2->Write(1) == 0);
             auto t1 = bbt::core::clock::gettime<>();
             int ret = c2->TryWrite(2, 100);
             BOOST_CHECK_EQUAL(ret, 1);
@@ -557,7 +557,7 @@ BOOST_AUTO_TEST_CASE(t_new_trywrite)
          */
         {
             auto c2 = sync::Chan<int, 1>::Create();
-            BOOST_ASSERT(c2->Write(1) == 0);
+            BOOST_VERIFY(c2->Write(1) == 0);
             bbtco [c2]() {
                 bbtco_sleep(50);
                 int v;
@@ -838,8 +838,8 @@ BOOST_AUTO_TEST_CASE(t_new_concurrency)
              */
             bool both_waiting = SpinUntilCo([&arrived] { return arrived.load() == 2; }, 3000);
             BOOST_CHECK(both_waiting);
-            BOOST_ASSERT(c->Write(1) == 0);
-            BOOST_ASSERT(c->Write(2) == 0);
+            BOOST_VERIFY(c->Write(1) == 0);
+            BOOST_VERIFY(c->Write(2) == 0);
             bool both_returned = SpinUntilCo(
                 [&r1, &r2]() {
                     return r1.load(std::memory_order_acquire) != -999 && r2.load(std::memory_order_acquire) != -999;
@@ -885,9 +885,9 @@ BOOST_AUTO_TEST_CASE(t_new_concurrency)
             c->Write(1);
             c->Write(2);
             int v1, v2;
-            BOOST_ASSERT(c->Read(v1) == 0);
+            BOOST_VERIFY(c->Read(v1) == 0);
             BOOST_CHECK_EQUAL(v1, 1);
-            BOOST_ASSERT(c->Read(v2) == 0);
+            BOOST_VERIFY(c->Read(v2) == 0);
             BOOST_CHECK_EQUAL(v2, 2);
         }
 
@@ -898,11 +898,11 @@ BOOST_AUTO_TEST_CASE(t_new_concurrency)
             const int N = 50;
             auto c = sync::Chan<int, 100>::Create();
             for (int i = 0; i < N; ++i)
-                BOOST_ASSERT(c->Write(i) == 0);
+                BOOST_VERIFY(c->Write(i) == 0);
             std::set<int> result;
             for (int i = 0; i < N; ++i) {
                 int v;
-                BOOST_ASSERT(c->Read(v) == 0);
+                BOOST_VERIFY(c->Read(v) == 0);
                 result.insert(v);
             }
             BOOST_CHECK_EQUAL(result.size(), N);
@@ -948,10 +948,10 @@ BOOST_AUTO_TEST_CASE(t_new_operators)
         {
             auto c = sync::Chan<int, 100>::Create();
             for (int i = 0; i < 100; ++i)
-                BOOST_ASSERT(c->Write(i) == 0);
+                BOOST_VERIFY(c->Write(i) == 0);
             for (int i = 0; i < 100; ++i) {
                 int v;
-                BOOST_ASSERT(c->Read(v) == 0);
+                BOOST_VERIFY(c->Read(v) == 0);
                 BOOST_CHECK_EQUAL(v, i);
             }
         }
@@ -968,9 +968,9 @@ BOOST_AUTO_TEST_CASE(t_new_operators)
                 c->Write(20);
             };
             int v1, v2;
-            BOOST_ASSERT(c->Read(v1) == 0);
+            BOOST_VERIFY(c->Read(v1) == 0);
             BOOST_CHECK_EQUAL(v1, 10);
-            BOOST_ASSERT(c->Read(v2) == 0);
+            BOOST_VERIFY(c->Read(v2) == 0);
             BOOST_CHECK_EQUAL(v2, 20);
         }
         l.Down();
@@ -993,13 +993,13 @@ BOOST_AUTO_TEST_CASE(t_new_multi_writer)
         for (int w = 0; w < nwriters; ++w) {
             bbtco [c, w, n_per]() {
                 for (int i = 0; i < n_per; ++i)
-                    BOOST_ASSERT(c->Write(w * 1000 + i) == 0);
+                    BOOST_VERIFY(c->Write(w * 1000 + i) == 0);
             };
         }
         int total = nwriters * n_per;
         for (int i = 0; i < total; ++i) {
             int val;
-            BOOST_ASSERT(c->Read(val) == 0);
+            BOOST_VERIFY(c->Read(val) == 0);
             result_set.insert(val);
         }
         l.Down();
@@ -1028,9 +1028,9 @@ BOOST_AUTO_TEST_CASE(t_chan_custom_struct)
     bbtco [&l]() {
         auto c = sync::Chan<TestItem, 10>::Create();
         TestItem item{42, 3.14};
-        BOOST_ASSERT(c->Write(item) == 0);
+        BOOST_VERIFY(c->Write(item) == 0);
         TestItem out{};
-        BOOST_ASSERT(c->Read(out) == 0);
+        BOOST_VERIFY(c->Read(out) == 0);
         BOOST_CHECK_EQUAL(out.id, 42);
         BOOST_CHECK_EQUAL(out.val, 3.14);
         l.Down();
@@ -1051,7 +1051,7 @@ BOOST_AUTO_TEST_CASE(t_readall_nonempty)
         c->Write(2);
         c->Write(3);
         std::vector<int> items;
-        BOOST_ASSERT(c->ReadAll(items) == 0);
+        BOOST_VERIFY(c->ReadAll(items) == 0);
         BOOST_CHECK_EQUAL(items.size(), 3);
         BOOST_CHECK_EQUAL(items[0], 1);
         BOOST_CHECK_EQUAL(items[1], 2);
@@ -1076,7 +1076,7 @@ BOOST_AUTO_TEST_CASE(t_readall_block)
             c->Write(20);
         };
         std::vector<int> items;
-        BOOST_ASSERT(c->ReadAll(items) == 0);
+        BOOST_VERIFY(c->ReadAll(items) == 0);
         BOOST_CHECK_EQUAL(items.size(), 2);
         l.Down();
     };
@@ -1095,11 +1095,11 @@ BOOST_AUTO_TEST_CASE(t_readall_refill)
         c->Write(1);
         c->Write(2);
         std::vector<int> items;
-        BOOST_ASSERT(c->ReadAll(items) == 0);
+        BOOST_VERIFY(c->ReadAll(items) == 0);
         BOOST_CHECK_EQUAL(items.size(), 2);
         items.clear();
         c->Write(3);
-        BOOST_ASSERT(c->ReadAll(items) == 0);
+        BOOST_VERIFY(c->ReadAll(items) == 0);
         BOOST_CHECK_EQUAL(items.size(), 1);
         BOOST_CHECK_EQUAL(items[0], 3);
         l.Down();
@@ -1138,7 +1138,7 @@ BOOST_AUTO_TEST_CASE(t_trywrite_success)
         auto c = sync::Chan<int, 10>::Create();
         BOOST_CHECK_EQUAL(c->TryWrite(42), 0);
         int val = 0;
-        BOOST_ASSERT(c->Read(val) == 0);
+        BOOST_VERIFY(c->Read(val) == 0);
         BOOST_CHECK_EQUAL(val, 42);
         l.Down();
     };
@@ -1154,7 +1154,7 @@ BOOST_AUTO_TEST_CASE(t_trywrite_full)
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
         auto c = sync::Chan<int, 1>::Create();
-        BOOST_ASSERT(c->Write(1) == 0);
+        BOOST_VERIFY(c->Write(1) == 0);
         BOOST_CHECK_NE(c->TryWrite(2), 0);
         l.Down();
     };
@@ -1174,7 +1174,7 @@ BOOST_AUTO_TEST_CASE(t_trywrite_timeout)
         /**
          * 填满
          */
-        BOOST_ASSERT(c->Write(1) == 0);
+        BOOST_VERIFY(c->Write(1) == 0);
         auto t1 = bbt::core::clock::gettime<>();
         int ret = c->TryWrite(2, 100);
         auto t2 = bbt::core::clock::gettime<>();
@@ -1206,7 +1206,7 @@ BOOST_AUTO_TEST_CASE(t_trywrite_timeout_success)
         /**
          * 填满
          */
-        BOOST_ASSERT(c->Write(1) == 0);
+        BOOST_VERIFY(c->Write(1) == 0);
         bbtco [&c]() {
             bbtco_sleep(50);
             int val;
@@ -1857,13 +1857,13 @@ BOOST_AUTO_TEST_CASE(t_read_after_read)
         c->Write(1);
         c->Write(2);
         int val1, val2;
-        BOOST_ASSERT(c->Read(val1) == 0);
+        BOOST_VERIFY(c->Read(val1) == 0);
         BOOST_CHECK_EQUAL(val1, 1);
 
         /**
          * 第二个 Read 应能正常进入
          */
-        BOOST_ASSERT(c->Read(val2) == 0);
+        BOOST_VERIFY(c->Read(val2) == 0);
         BOOST_CHECK_EQUAL(val2, 2);
         l.Down();
     };
@@ -1883,7 +1883,7 @@ BOOST_AUTO_TEST_CASE(t_multi_reader_integrity)
     bbtco [&l, &r1_set, &r2_set, &total_read, N]() {
         auto c = sync::Chan<int, 100>::Create();
         for (int i = 0; i < N; ++i)
-            BOOST_ASSERT(c->Write(i) == 0);
+            BOOST_VERIFY(c->Write(i) == 0);
         bbtco [c, &r1_set, &total_read, &l, N]() {
             while (total_read.load() < N) {
                 int val;
@@ -2015,7 +2015,7 @@ BOOST_AUTO_TEST_CASE(t_shared_ptr_shift_write)
         auto c = sync::Chan<int, 10>::Create();
         BOOST_CHECK(c << 42);
         int val;
-        BOOST_ASSERT(c->Read(val) == 0);
+        BOOST_VERIFY(c->Read(val) == 0);
         BOOST_CHECK_EQUAL(val, 42);
         l.Down();
     };
@@ -2050,10 +2050,10 @@ BOOST_AUTO_TEST_CASE(t_fifo_order)
     bbtco [&l]() {
         auto c = sync::Chan<int, 100>::Create();
         for (int i = 0; i < 100; ++i)
-            BOOST_ASSERT(c->Write(i) == 0);
+            BOOST_VERIFY(c->Write(i) == 0);
         for (int i = 0; i < 100; ++i) {
             int val;
-            BOOST_ASSERT(c->Read(val) == 0);
+            BOOST_VERIFY(c->Read(val) == 0);
 
             /**
              * 严格 FIFO
@@ -2083,11 +2083,11 @@ BOOST_AUTO_TEST_CASE(t_nocache_value_match)
             c->Write(30);
         };
         int v1, v2, v3;
-        BOOST_ASSERT(c->Read(v1) == 0);
+        BOOST_VERIFY(c->Read(v1) == 0);
         BOOST_CHECK_EQUAL(v1, 10);
-        BOOST_ASSERT(c->Read(v2) == 0);
+        BOOST_VERIFY(c->Read(v2) == 0);
         BOOST_CHECK_EQUAL(v2, 20);
-        BOOST_ASSERT(c->Read(v3) == 0);
+        BOOST_VERIFY(c->Read(v3) == 0);
         BOOST_CHECK_EQUAL(v3, 30);
         l.Down();
     };
@@ -2109,7 +2109,7 @@ BOOST_AUTO_TEST_CASE(t_multi_write_integrity)
         auto c = sync::Chan<int, 65535>::Create();
         c->Write(42);
         int val;
-        BOOST_ASSERT(c->Read(val) == 0);
+        BOOST_VERIFY(c->Read(val) == 0);
         BOOST_CHECK_EQUAL(val, 42);
         l.Down();
     };

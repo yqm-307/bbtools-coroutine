@@ -102,7 +102,7 @@ BOOST_AUTO_TEST_CASE(t_rlock_block)
         bbtco [=, &succ]() {
             bbtco_sleep(50);
             rwlock->RLock();
-            BOOST_ASSERT(succ == true);
+            BOOST_VERIFY(succ == true);
             cocond->NotifyAll();
             rwlock->RUnLock();
         };
@@ -134,7 +134,7 @@ BOOST_AUTO_TEST_CASE(t_rlock_wlock_block)
         };
 
         bbtco_sleep(100);
-        BOOST_ASSERT(n == m && n == 1);
+        BOOST_VERIFY(n == m && n == 1);
         l.Down();
     };
 
@@ -154,7 +154,7 @@ BOOST_AUTO_TEST_CASE(t_rwlock_multi_co)
         bbtco_desc("reader1") [&]() {
             while (running) {
                 rwlock->RLock();
-                BOOST_ASSERT(in_writing == false);
+                BOOST_VERIFY(in_writing == false);
                 nread.fetch_add(1, std::memory_order_relaxed);
                 rwlock->RUnLock();
                 bbtco_yield;
@@ -164,7 +164,7 @@ BOOST_AUTO_TEST_CASE(t_rwlock_multi_co)
         bbtco_desc("reader2") [&]() {
             while (running) {
                 rwlock->RLock();
-                BOOST_ASSERT(in_writing == false);
+                BOOST_VERIFY(in_writing == false);
                 nread.fetch_add(1, std::memory_order_relaxed);
                 rwlock->RUnLock();
             }
@@ -272,11 +272,11 @@ BOOST_AUTO_TEST_CASE(t_try_rlock)
     bbtco_desc("main") [&]() {
         auto rwlock = bbt::co::sync::CoRWMutex::Create();
 
-        BOOST_ASSERT(rwlock->TryRLock() == 0);
+        BOOST_VERIFY(rwlock->TryRLock() == 0);
         rwlock->RUnLock();
 
         rwlock->WLock();
-        BOOST_ASSERT(rwlock->TryRLock() == -1);
+        BOOST_VERIFY(rwlock->TryRLock() == -1);
         rwlock->WUnLock();
 
         l.Down();
@@ -295,11 +295,11 @@ BOOST_AUTO_TEST_CASE(t_try_wlock)
     bbtco_desc("main") [&]() {
         auto rwlock = bbt::co::sync::CoRWMutex::Create();
 
-        BOOST_ASSERT(rwlock->TryWLock() == 0);
+        BOOST_VERIFY(rwlock->TryWLock() == 0);
         rwlock->WUnLock();
 
         rwlock->RLock();
-        BOOST_ASSERT(rwlock->TryWLock() == -1);
+        BOOST_VERIFY(rwlock->TryWLock() == -1);
         rwlock->RUnLock();
 
         l.Down();
@@ -320,10 +320,10 @@ BOOST_AUTO_TEST_CASE(t_try_rlock_timeout)
 
         rwlock->WLock();
         int ret = rwlock->TryRLock(50);
-        BOOST_ASSERT(ret == 1);
+        BOOST_VERIFY(ret == 1);
         rwlock->WUnLock();
 
-        BOOST_ASSERT(rwlock->TryRLock(100) == 0);
+        BOOST_VERIFY(rwlock->TryRLock(100) == 0);
         rwlock->RUnLock();
 
         l.Down();
@@ -344,10 +344,10 @@ BOOST_AUTO_TEST_CASE(t_try_wlock_timeout)
 
         rwlock->RLock();
         int ret = rwlock->TryWLock(50);
-        BOOST_ASSERT(ret == 1);
+        BOOST_VERIFY(ret == 1);
         rwlock->RUnLock();
 
-        BOOST_ASSERT(rwlock->TryWLock(100) == 0);
+        BOOST_VERIFY(rwlock->TryWLock(100) == 0);
         rwlock->WUnLock();
 
         l.Down();
@@ -371,7 +371,7 @@ BOOST_AUTO_TEST_CASE(t_timeout_recovery)
 
         bbtco_desc("timeout_reader") [rwlock]() {
             int ret = rwlock->TryRLock(50);
-            BOOST_ASSERT(ret == 1);
+            BOOST_VERIFY(ret == 1);
         };
 
         bbtco_sleep(100);
@@ -386,7 +386,7 @@ BOOST_AUTO_TEST_CASE(t_timeout_recovery)
         };
 
         bbtco_sleep(100);
-        BOOST_ASSERT(n == 1);
+        BOOST_VERIFY(n == 1);
         l.Down();
     };
 
@@ -416,7 +416,7 @@ BOOST_AUTO_TEST_CASE(t_try_wlock_timeout_then_wlock)
          * TryWLock 超时
          */
         int ret = rwlock->TryWLock(50);
-        BOOST_ASSERT(ret == 1);
+        BOOST_VERIFY(ret == 1);
 
         /**
          * 释放读锁后，WLock 应该可以正常获取（m_has_wait_wlock 已清除）
@@ -454,7 +454,7 @@ BOOST_AUTO_TEST_CASE(t_try_wlock_timeout_then_rlock)
          * TryWLock 超时
          */
         int ret = rwlock->TryWLock(50);
-        BOOST_ASSERT(ret == 1);
+        BOOST_VERIFY(ret == 1);
 
         rwlock->RUnLock();
 
@@ -492,7 +492,7 @@ BOOST_AUTO_TEST_CASE(t_try_wlock_multiple_timeouts)
 
         for (int i = 0; i < 5; ++i) {
             int ret = rwlock->TryWLock(20);
-            BOOST_ASSERT(ret == 1);
+            BOOST_VERIFY(ret == 1);
         }
 
         rwlock->RUnLock();
@@ -500,10 +500,10 @@ BOOST_AUTO_TEST_CASE(t_try_wlock_multiple_timeouts)
         /**
          * 释放后所有操作正常
          */
-        BOOST_ASSERT(rwlock->TryWLock() == 0);
+        BOOST_VERIFY(rwlock->TryWLock() == 0);
         rwlock->WUnLock();
 
-        BOOST_ASSERT(rwlock->TryRLock() == 0);
+        BOOST_VERIFY(rwlock->TryRLock() == 0);
         rwlock->RUnLock();
 
         BOOST_TEST(true);
@@ -533,7 +533,7 @@ BOOST_AUTO_TEST_CASE(t_rwlock_multi_co_stress)
                 while (running) {
                     rwlock->RLock();
                     active_readers.fetch_add(1);
-                    BOOST_ASSERT(in_writing == 0);
+                    BOOST_VERIFY(in_writing == 0);
                     nread.fetch_add(1);
                     active_readers.fetch_sub(1);
                     rwlock->RUnLock();
@@ -547,8 +547,8 @@ BOOST_AUTO_TEST_CASE(t_rwlock_multi_co_stress)
                 while (running) {
                     rwlock->WLock();
                     int old = in_writing.fetch_add(1);
-                    BOOST_ASSERT(old == 0);
-                    BOOST_ASSERT(active_readers == 0);
+                    BOOST_VERIFY(old == 0);
+                    BOOST_VERIFY(active_readers == 0);
                     nwrite.fetch_add(1);
                     in_writing.fetch_sub(1);
                     rwlock->WUnLock();
@@ -560,8 +560,8 @@ BOOST_AUTO_TEST_CASE(t_rwlock_multi_co_stress)
         bbtco_sleep(500);
         running = false;
         bbtco_sleep(100);
-        BOOST_ASSERT(nread > 0);
-        BOOST_ASSERT(nwrite > 0);
+        BOOST_VERIFY(nread > 0);
+        BOOST_VERIFY(nwrite > 0);
         l.Down();
     };
 
