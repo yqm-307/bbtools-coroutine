@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-20",
+  "commit": "97d7619d46346850c42ee74c62b970175b6e9463",
+  "base": "349217fda6dfb89c61b4d188ea207fbe5f0552bf",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "修复 Test_copool_router.cc exception_isolation / same_pool_dependency 在 Win64 12 KiB 栈上抛出/捕获异常的溢出风险（统一改为 kMedium 64 KiB），verdict: pass。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer 核验 CoPool.cc:685,709-744 确认栈尺寸作用于实际 worker 协程且两用例核心语义无削弱；Linux 2/2 通过（0.02s），staged clang-format 通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": "tests/coroutine/Test_copool_router.cc (+12/-7)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}
