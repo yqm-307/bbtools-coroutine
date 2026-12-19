@@ -382,6 +382,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: "编译并运行阶段 3 pollevent Windows 冒烟与核心 TU 编译校验"
+        timeout-minutes: 5
         run: |
           $out = Join-Path $env:WIN_SMOKE_DIR "phase3"
           New-Item -ItemType Directory -Path $out -Force | Out-Null
@@ -510,15 +511,19 @@ jobs:
               using namespace bbt::pollevent;
               constexpr auto kWaitBudget = std::chrono::milliseconds(2000);
               constexpr auto kDrainDuration = std::chrono::milliseconds(50);
+              auto trace = [](const char* msg) { std::cerr << "[pollevent-smoke] " << msg << std::endl; };
 
+              trace("init wsa");
               WsaGuard wsa;
               if (!wsa.ok) return 1;
 
               // EventLoop 必须先于 WsaGuard 析构
+              trace("create loop");
               auto loop = std::make_shared<EventLoop>();
               if (loop->GetEvMonotonic() <= 0 || loop->GetTime() <= 0) return 2;
 
               // 1) Timer event
+              trace("1: timer start");
               int timer_hits = 0;
               evutil_socket_t timer_fd = 0;
               auto timer_ev = loop->CreateEvent(-1, EventOpt::TIMEOUT, [&](evutil_socket_t fd, short ev, EventId) {
@@ -532,6 +537,7 @@ jobs:
               if (timer_hits != 1 || timer_fd != -1) return 4;
 
               // 2) Custom Trigger event（复用同一 EventLoop，验证 restart 路径）
+              trace("2: trigger start");
               int trigger_hits = 0;
               auto trig_ev = loop->CreateEvent(-1, EventOpt::TIMEOUT, [&](evutil_socket_t, short ev, EventId) {
                   if (ev & EV_READ) ++trigger_hits;
@@ -542,6 +548,7 @@ jobs:
               if (trigger_hits != 1) return 7;
 
               // 3) TCP loopback socket: READABLE, single delivery, no spurious timeout, dup isolation
+              trace("3: tcp setup");
               SocketGuard listener(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
               if (listener.get() == INVALID_SOCKET) return 10;
               sockaddr_in addr{};
@@ -564,6 +571,7 @@ jobs:
               evutil_socket_t got_sock = -1;
               const auto expected_sock = static_cast<evutil_socket_t>(server.get());
               {
+                  trace("3a: tcp listen");
                   auto sock_ev = loop->CreateEvent(
                       expected_sock,
                       EventOpt::READABLE | EventOpt::TIMEOUT,
@@ -589,11 +597,13 @@ jobs:
                   if (!RecvExact(server.get(), buf, 2, kWaitBudget) || buf[0] != 'h' || buf[1] != 'i') return 21;
               }
               // Even after Event destruction, original user socket remains valid
+              trace("3b: tcp post-destroy");
               if (::send(client.get(), "ok", 2, 0) != 2) return 22;
               char buf2[4]{};
               if (!RecvExact(server.get(), buf2, 2, kWaitBudget) || buf2[0] != 'o' || buf2[1] != 'k') return 23;
 
               // CancelListen(true) must close original user socket and prevent pending callback delivery
+              trace("3c: tcp cancel(true)");
               int cancelled_hits = 0;
               auto cancel_ev = loop->CreateEvent(
                   static_cast<evutil_socket_t>(server.get()),
@@ -614,6 +624,7 @@ jobs:
               if (::WSAGetLastError() != WSAENOTSOCK) return 28;
 
               // 4) UDP loopback socket wait + timeout guard + cancel + user handle liveness
+              trace("4: udp start");
               SocketGuard udp_rx(::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
               SocketGuard udp_tx(::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
               if (udp_rx.get() == INVALID_SOCKET || udp_tx.get() == INVALID_SOCKET) return 30;
@@ -650,6 +661,7 @@ jobs:
               if (!RecvExact(udp_rx.get(), ubuf, 1, kWaitBudget) || ubuf[0] != 'u') return 37;
 
               // 5) Same-round fd + timer race: both ready before pumping must deliver exactly once
+              trace("5: same-round race");
               SocketGuard race_rx(::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
               SocketGuard race_tx(::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
               if (race_rx.get() == INVALID_SOCKET || race_tx.get() == INVALID_SOCKET) return 40;
@@ -678,11 +690,16 @@ jobs:
               if (race_read + race_timeout != 1) return 45;
               race_ev->CancelListen(false);
 
-              std::cout << "pollevent windows smoke OK\n";
+              trace("teardown");
+              std::cout << "pollevent windows smoke OK" << std::endl;
               return 0;
           }
 
-          int main() { return RunPolleventSmoke(); }
+          int main() {
+              const int rc = RunPolleventSmoke();
+              std::cerr << "[pollevent-smoke] exit rc=" << rc << std::endl;
+              return rc;
+          }
           '@ | Set-Content -Path $peSrc -Encoding utf8
           & cl /nologo /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MDd /utf-8 `
             /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_WIN32_WINNT=0x0A00 /DBOOST_ALL_NO_LIB `
@@ -698,8 +715,20 @@ jobs:
             $peSrc `
             /link ws2_32.lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & (Join-Path $out "pollevent_win_smoke.exe")
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Join-Path $out "pollevent_win_smoke.exe"
+          $stdoutLog = Join-Path $out "pollevent_stdout.log"
+          $stderrLog = Join-Path $out "pollevent_stderr.log"
+          Write-Host "编译链接完成，启动 $exe（超时 30s）"
+          $proc = Start-Process -FilePath $exe -PassThru -NoNewWindow -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+          if (-not $proc.WaitForExit(30000)) {
+            $proc.Kill()
+            if (Test-Path $stdoutLog) { Write-Host "--- stdout ---"; Get-Content $stdoutLog }
+            if (Test-Path $stderrLog) { Write-Host "--- stderr ---"; Get-Content $stderrLog }
+            throw "pollevent_win_smoke.exe 运行超过 30s，已强制终止"
+          }
+          if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
+          if (Test-Path $stderrLog) { Get-Content $stderrLog }
+          if ($proc.ExitCode -ne 0) { exit $proc.ExitCode }
 
       - name: "编译并运行最小 Boost.Context fcontext 切换冒烟"
         run: |
