@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "5ad0f0e6a3eed6db3c3e37f60f088c6142b72223",
+  "base": "8be29d0b15cd1916d1760223d83ba9758a0b2467",
+  "result": "pass",
+  "reviewer": "acpx reviewer (read-only)",
+  "summary": "复核 core_win_smoke.cc 中 BBTATTR_FUNC_CTOR_HIDDEN 放置位置修复：移至默认构造函数声明前，与 CoPool.hpp/CoCond.hpp/CoMutex.hpp/CoRWMutex.hpp 仓内约定及 C++17 标准一致；g++ -std=c++17 语法检查、actionlint 与 PowerShell 语法解析零错误，verdict=pass。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "核验 8be29d0..5ad0f0e 改动：BBTATTR_FUNC_CTOR_HIDDEN 置于构造函数声明前，符合 C++17 [[deprecated]] 规则与仓内既有用法。",
+      "evidence": {
+        "reviewer": "acpx reviewer (read-only)",
+        "scope": "8be29d0b15cd1916d1760223d83ba9758a0b2467..5ad0f0e6a3eed6db3c3e37f60f088c6142b72223 (.github/workflows/windows-smoke.yml)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}
