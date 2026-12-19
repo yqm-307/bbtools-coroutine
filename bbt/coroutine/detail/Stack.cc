@@ -79,6 +79,11 @@ void Stack::_TestFailNextReleaseProtect() noexcept
 }
 #endif
 
+size_t Stack::PageSize()
+{
+    return bbt::co::detail::PageSize();
+}
+
 size_t Stack::NormalizeSize(size_t stack_size)
 {
 
