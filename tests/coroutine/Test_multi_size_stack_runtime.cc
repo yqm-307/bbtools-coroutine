@@ -12,8 +12,17 @@
  * 断言全在控制线程（主线程）做，协程内只记录观测值并 Down 计数；不在保护/小值
  * 场景执行测试框架本身（极小栈只做内存布局验证，见 Test_coroutine_stack）。
  */
+#ifndef _WIN32
 #include <unistd.h>
-
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -28,7 +37,6 @@
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/detail/Coroutine.hpp>
 #include <bbt/coroutine/detail/GlobalConfig.hpp>
-#include <bbt/coroutine/detail/Hook.hpp>
 #include <bbt/coroutine/detail/Profiler.hpp>
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>
@@ -44,11 +52,15 @@ thread_local size_t g_fail_new_size = 0;
 thread_local size_t g_skip_matching_new = 0;
 thread_local size_t g_borrowed_at_new_failure = 0;
 thread_local bbt::co::detail::StackPool* g_observed_pool = nullptr;
+thread_local bool g_record_max_new_size = false;
+thread_local size_t g_recorded_max_new_size = 0;
 
 } // namespace
 
 void* operator new(std::size_t size)
 {
+    if (g_record_max_new_size && size > g_recorded_max_new_size)
+        g_recorded_max_new_size = size;
     if (g_fail_new_size != 0 && size == g_fail_new_size) {
         if (g_skip_matching_new != 0)
             --g_skip_matching_new;
@@ -90,7 +102,13 @@ void Check(bool ok, const char* what)
 
 size_t AlignUp(size_t request)
 {
+#ifndef _WIN32
     const size_t page = static_cast<size_t>(getpagesize());
+#else
+    SYSTEM_INFO sys_info{};
+    ::GetSystemInfo(&sys_info);
+    const size_t page = static_cast<size_t>(sys_info.dwPageSize);
+#endif
     return request + ((page - request % page) % page);
 }
 
@@ -266,15 +284,28 @@ void RunDescriptionAssignFailure()
     desc[sizeof(desc) - 1] = '\0';
 
     /**
-     * 当前 libstdc++ 的长字符串按 length+1 分配。正对照保持相同 callable/栈/
-     * 注入大小，唯独不传 desc：gate 必须未被消费，排除普通构造路径同尺寸分配。
+     * 实测当前 STL 对长 std::string 的堆分配字节数（libstdc++ 为 length+1，
+     * MSVC STL 按 16 字节粒度向上取整），避免硬编码单一 STL 实现。
+     * 正对照保持相同 callable/栈/注入大小，唯独不传 desc：gate 必须未被消费。
      */
+    size_t desc_alloc_size = 0;
+    {
+        g_recorded_max_new_size = 0;
+        g_record_max_new_size = true;
+        std::string probe(desc);
+        volatile char keep = probe.empty() ? '\0' : probe[0];
+        (void)keep;
+        g_record_max_new_size = false;
+        desc_alloc_size = g_recorded_max_new_size;
+    }
+    Check(desc_alloc_size >= sizeof(desc), "measured std::string allocation covers description length");
+
     g_skip_matching_new = 0;
-    g_fail_new_size = sizeof(desc);
+    g_fail_new_size = desc_alloc_size;
     bool without_desc_succeeded = false;
     try {
         std::unique_ptr<Coroutine> control(Coroutine::Create(64 * 1024, callback, true));
-        without_desc_succeeded = control->GetStackSize() == 64 * 1024 && g_fail_new_size == sizeof(desc);
+        without_desc_succeeded = control->GetStackSize() == 64 * 1024 && g_fail_new_size == desc_alloc_size;
     } catch (const std::bad_alloc&) {
     }
     g_fail_new_size = 0;
@@ -290,9 +321,9 @@ void RunDescriptionAssignFailure()
     g_skip_matching_new = 0;
 
     /**
-     * 真实 std::string 赋值申请 length+1，不是手工在赋值前抛
+     * 真实 std::string 赋值申请实测尺寸，不是手工在赋值前抛
      */
-    g_fail_new_size = sizeof(desc);
+    g_fail_new_size = desc_alloc_size;
     try {
         std::unique_ptr<Coroutine> co(Coroutine::Create(64 * 1024, callback, true, desc));
     } catch (const std::bad_alloc&) {

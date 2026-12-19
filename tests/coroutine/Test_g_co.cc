@@ -3,7 +3,6 @@
 #include <boost/test/included/unit_test.hpp>
 #include <mutex>
 
-#include <bbt/coroutine/detail/Hook.hpp>
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/coroutine.hpp>
 

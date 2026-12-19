@@ -10,8 +10,12 @@
 #   - LABELS "<labels>" 应用于该 target 注册的每条 ctest；
 #     LABELS_<mode> "<labels>" 只覆盖该条。
 #   - TIMEOUT <n> 为默认值，TIMEOUT_<mode> 覆盖单条。
-set(Wall_Flag "-Wall -Wno-sign-compare -Wno-format -Wno-reorder -Wno-unknown-pragmas")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-rtti ${Wall_Flag}")
+if(MSVC)
+    add_compile_definitions(BOOST_ALL_NO_LIB)
+else()
+    set(Wall_Flag "-Wall -Wno-sign-compare -Wno-format -Wno-reorder -Wno-unknown-pragmas")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-rtti ${Wall_Flag}")
+endif()
 
 set(EXECUTABLE_OUTPUT_PATH ${PROJECT_BINARY_DIR}/bin/tests)
 
@@ -118,21 +122,23 @@ bbt_unit_test(Test_countdown_latch TIMEOUT 15 LABELS "unit")
 ################################################################
 # pollevent 模块（pollevent/Event、EventLoop 直测，不依赖协程 runtime）
 ################################################################
-bbt_unit_test(Test_eventloop TIMEOUT 30 LABELS "unit")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    bbt_unit_test(Test_eventloop TIMEOUT 30 LABELS "unit")
 
-# 构造回滚：fd 单次关闭与同号新对象存活。ELF interpose 需 export-dynamic。
-bbt_unit_test(Test_event_constructor_rollback
-    MODES rollback_timer_fail construct_ok
-    TIMEOUT 15 LABELS "unit"
-    EXTRA_LINK_OPTIONS "-Wl,--export-dynamic")
+    # 构造回滚：fd 单次关闭与同号新对象存活。ELF interpose 需 export-dynamic。
+    bbt_unit_test(Test_event_constructor_rollback
+        MODES rollback_timer_fail construct_ok
+        TIMEOUT 15 LABELS "unit"
+        EXTRA_LINK_OPTIONS "-Wl,--export-dynamic")
 
-# 进程退出时仍存活的 Event 不得遭注册表静态析构，正常取消/析构仍逐项回收。
-bbt_unit_test(Test_event_callback_registry_lifetime
-    MODES exit_live_event normal_reclaim cancel_reclaim
-    TIMEOUT 15 LABELS "unit")
+    # 进程退出时仍存活的 Event 不得遭注册表静态析构，正常取消/析构仍逐项回收。
+    bbt_unit_test(Test_event_callback_registry_lifetime
+        MODES exit_live_event normal_reclaim cancel_reclaim
+        TIMEOUT 15 LABELS "unit")
 
-# 监听轮次：旧完成回调、回调内重入启动/取消、取消后重启与排队回调寿命。
-bbt_unit_test(Test_event_round TIMEOUT 30 LABELS "unit")
+    # 监听轮次：旧完成回调、回调内重入启动/取消、取消后重启与排队回调寿命。
+    bbt_unit_test(Test_event_round TIMEOUT 30 LABELS "unit")
+endif()
 
 ################################################################
 # coroutine 模块：runtime / 栈 / 调度
@@ -149,13 +155,15 @@ target_compile_definitions(bbt_coroutine PUBLIC BBT_COROUTINE_STACK_TESTING)
 # 与上面同理只在 NEED_TEST 构建存在，生产构建不含该分支。
 target_compile_definitions(bbt_coroutine PUBLIC BBT_POLLEVENT_TESTING)
 
-bbt_unit_test(Test_runtime_oom
-    MODES fresh prepare tracked trigger defer
-    TIMEOUT 15 LABELS "unit"
-    EXTRA_LINK_OPTIONS "-Wl,--export-dynamic")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    bbt_unit_test(Test_runtime_oom
+        MODES fresh prepare tracked trigger defer
+        TIMEOUT 15 LABELS "unit"
+        EXTRA_LINK_OPTIONS "-Wl,--export-dynamic")
 
-# 含真实定时回收等待（m_cfg_stackpool_adjust_interval=5000ms 量级）与隔离子进程
-bbt_unit_test(Test_coroutine_stack TIMEOUT 180 LABELS "unit")
+    # 含真实定时回收等待（m_cfg_stackpool_adjust_interval=5000ms 量级）与隔离子进程
+    bbt_unit_test(Test_coroutine_stack TIMEOUT 180 LABELS "unit")
+endif()
 bbt_unit_test(Test_stack_ownership
     MODES exact_buckets auto_budget config_validation native_failures async_failures
           pending_cancel committed_cancel pending_deadline single_worker_progress
@@ -193,49 +201,51 @@ bbt_unit_test(Test_runtime_context
     MODE_ARGS "no_create:--run_test=context_no_create"
               "runtime:--run_test=context_runtime"
     TIMEOUT 20 LABELS "unit")
-# 入口用例通过 exec 独立进程观察 native main 的真实退出码；宏及 setup_runtime 各自编译。
-foreach(variant RANGE 0 7)
-    add_executable(Runtime_main_child_${variant} coroutine/runtime_main_child.cc)
-    target_compile_definitions(Runtime_main_child_${variant} PRIVATE BBT_ENTRY_VARIANT=${variant})
-    target_link_libraries(Runtime_main_child_${variant} ${MY_LIBS} ${CMAKE_DL_LIBS})
-    target_link_options(Runtime_main_child_${variant} PRIVATE -Wl,--export-dynamic)
-endforeach()
-foreach(variant RANGE 0 4)
-    add_executable(Runtime_main_args_child_${variant} coroutine/runtime_main_args_child.cc)
-    target_compile_definitions(Runtime_main_args_child_${variant} PRIVATE BBT_ARGS_VARIANT=${variant})
-    target_link_libraries(Runtime_main_args_child_${variant} ${MY_LIBS} ${CMAKE_DL_LIBS})
-    target_link_options(Runtime_main_args_child_${variant} PRIVATE -Wl,--export-dynamic)
-endforeach()
-bbt_unit_test(Test_runtime_main
-    MODES normal hook_failure start_failure submit_failure main_failure options
-          invalid_options stack_policy reentry detached macros args host_publish host_main_done
-          host_registration host_exit host_failure
-    MODE_ARGS "normal:--run_test=runtime_main/normal"
-              "hook_failure:--run_test=runtime_main/hook_failure"
-              "start_failure:--run_test=runtime_main/start_failure"
-              "submit_failure:--run_test=runtime_main/submit_failure"
-              "main_failure:--run_test=runtime_main/main_failure"
-              "options:--run_test=runtime_main/options"
-              "invalid_options:--run_test=runtime_main/invalid_options"
-              "stack_policy:--run_test=runtime_main/stack_policy"
-              "reentry:--run_test=runtime_main/reentry"
-              "detached:--run_test=runtime_main/detached"
-              "macros:--run_test=runtime_main/macros"
-              "args:--run_test=runtime_main/args"
-              "host_publish:--run_test=runtime_main/host_publish"
-              "host_main_done:--run_test=runtime_main/host_main_done"
-              "host_registration:--run_test=runtime_main/host_registration"
-              "host_exit:--run_test=runtime_main/host_exit"
-              "host_failure:--run_test=runtime_main/host_failure"
-    TIMEOUT 60 LABELS "unit;integration")
-target_compile_definitions(Test_runtime_main PRIVATE
-    BBT_ENTRY_CHILD_BASE="$<TARGET_FILE_DIR:Runtime_main_child_0>/Runtime_main_child_"
-    BBT_ARGS_CHILD_BASE="$<TARGET_FILE_DIR:Runtime_main_args_child_0>/Runtime_main_args_child_")
-add_dependencies(Test_runtime_main Runtime_main_child_0 Runtime_main_child_1 Runtime_main_child_2
-                 Runtime_main_child_3 Runtime_main_child_4 Runtime_main_child_5
-                 Runtime_main_child_6 Runtime_main_child_7
-                 Runtime_main_args_child_0 Runtime_main_args_child_1 Runtime_main_args_child_2
-                 Runtime_main_args_child_3 Runtime_main_args_child_4)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # 入口用例通过 exec 独立进程观察 native main 的真实退出码；宏及 setup_runtime 各自编译。
+    foreach(variant RANGE 0 7)
+        add_executable(Runtime_main_child_${variant} coroutine/runtime_main_child.cc)
+        target_compile_definitions(Runtime_main_child_${variant} PRIVATE BBT_ENTRY_VARIANT=${variant})
+        target_link_libraries(Runtime_main_child_${variant} ${MY_LIBS} ${CMAKE_DL_LIBS})
+        target_link_options(Runtime_main_child_${variant} PRIVATE -Wl,--export-dynamic)
+    endforeach()
+    foreach(variant RANGE 0 4)
+        add_executable(Runtime_main_args_child_${variant} coroutine/runtime_main_args_child.cc)
+        target_compile_definitions(Runtime_main_args_child_${variant} PRIVATE BBT_ARGS_VARIANT=${variant})
+        target_link_libraries(Runtime_main_args_child_${variant} ${MY_LIBS} ${CMAKE_DL_LIBS})
+        target_link_options(Runtime_main_args_child_${variant} PRIVATE -Wl,--export-dynamic)
+    endforeach()
+    bbt_unit_test(Test_runtime_main
+        MODES normal hook_failure start_failure submit_failure main_failure options
+              invalid_options stack_policy reentry detached macros args host_publish host_main_done
+              host_registration host_exit host_failure
+        MODE_ARGS "normal:--run_test=runtime_main/normal"
+                  "hook_failure:--run_test=runtime_main/hook_failure"
+                  "start_failure:--run_test=runtime_main/start_failure"
+                  "submit_failure:--run_test=runtime_main/submit_failure"
+                  "main_failure:--run_test=runtime_main/main_failure"
+                  "options:--run_test=runtime_main/options"
+                  "invalid_options:--run_test=runtime_main/invalid_options"
+                  "stack_policy:--run_test=runtime_main/stack_policy"
+                  "reentry:--run_test=runtime_main/reentry"
+                  "detached:--run_test=runtime_main/detached"
+                  "macros:--run_test=runtime_main/macros"
+                  "args:--run_test=runtime_main/args"
+                  "host_publish:--run_test=runtime_main/host_publish"
+                  "host_main_done:--run_test=runtime_main/host_main_done"
+                  "host_registration:--run_test=runtime_main/host_registration"
+                  "host_exit:--run_test=runtime_main/host_exit"
+                  "host_failure:--run_test=runtime_main/host_failure"
+        TIMEOUT 60 LABELS "unit;integration")
+    target_compile_definitions(Test_runtime_main PRIVATE
+        BBT_ENTRY_CHILD_BASE="$<TARGET_FILE_DIR:Runtime_main_child_0>/Runtime_main_child_"
+        BBT_ARGS_CHILD_BASE="$<TARGET_FILE_DIR:Runtime_main_args_child_0>/Runtime_main_args_child_")
+    add_dependencies(Test_runtime_main Runtime_main_child_0 Runtime_main_child_1 Runtime_main_child_2
+                     Runtime_main_child_3 Runtime_main_child_4 Runtime_main_child_5
+                     Runtime_main_child_6 Runtime_main_child_7
+                     Runtime_main_args_child_0 Runtime_main_args_child_1 Runtime_main_args_child_2
+                     Runtime_main_args_child_3 Runtime_main_args_child_4)
+endif()
 
 bbt_unit_test(Test_runtime_objects TIMEOUT 30 LABELS "unit")
 bbt_unit_test(Test_runtime_base_stats TIMEOUT 30 LABELS "unit;smoke")
@@ -252,60 +262,62 @@ foreach(case exception_ptr_saved_when_callback exception_callback_throw_isolated
     set_tests_properties(coroutine.exception_stop_${case} PROPERTIES TIMEOUT 10 LABELS "unit")
 endforeach()
 
-# 扩缩容配置/驱动模式各独立进程，禁止一次进程重复 Start。
-add_executable(Test_scheduler_scaling coroutine/Test_scheduler_scaling.cc)
-# 只为 scaling 可执行生成源副本：四个观察点不替换产品条件/锁/原子序。
-# 锚点必须唯一；产品代码漂移立即 configure 失败，禁止静默漏掉交错。
-set(_sc_source "${PROJECT_SOURCE_DIR}/bbt/coroutine/detail/Processer.cc")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_sc_source}")
-file(READ "${_sc_source}" _sc_probe)
-function(scaling_probe_replace anchor replacement)
-    string(REPLACE "${anchor}" "" _removed "${_sc_probe}")
-    string(LENGTH "${_sc_probe}" _old_len)
-    string(LENGTH "${_removed}" _new_len)
-    string(LENGTH "${anchor}" _anchor_len)
-    math(EXPR _difference "${_old_len} - ${_new_len}")
-    if(NOT _difference EQUAL _anchor_len)
-        message(FATAL_ERROR "Scaling probe anchor missing/non-unique: ${anchor}")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # 扩缩容配置/驱动模式各独立进程，禁止一次进程重复 Start（依赖 ELF export-dynamic 探针）。
+    add_executable(Test_scheduler_scaling coroutine/Test_scheduler_scaling.cc)
+    # 只为 scaling 可执行生成源副本：四个观察点不替换产品条件/锁/原子序。
+    # 锚点必须唯一；产品代码漂移立即 configure 失败，禁止静默漏掉交错。
+    set(_sc_source "${PROJECT_SOURCE_DIR}/bbt/coroutine/detail/Processer.cc")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_sc_source}")
+    file(READ "${_sc_source}" _sc_probe)
+    function(scaling_probe_replace anchor replacement)
+        string(REPLACE "${anchor}" "" _removed "${_sc_probe}")
+        string(LENGTH "${_sc_probe}" _old_len)
+        string(LENGTH "${_removed}" _new_len)
+        string(LENGTH "${anchor}" _anchor_len)
+        math(EXPR _difference "${_old_len} - ${_new_len}")
+        if(NOT _difference EQUAL _anchor_len)
+            message(FATAL_ERROR "Scaling probe anchor missing/non-unique: ${anchor}")
+        endif()
+        string(REPLACE "${anchor}" "${replacement}" _result "${_sc_probe}")
+        set(_sc_probe "${_result}" PARENT_SCOPE)
+    endfunction()
+    scaling_probe_replace(
+        "    m_enqueue_inflight.fetch_add(1, std::memory_order_seq_cst);"
+        "    ::ScalingAdmissionProbe(this, 1);\n    m_enqueue_inflight.fetch_add(1, std::memory_order_seq_cst);")
+    scaling_probe_replace(
+        "    const bool enqueued = m_coroutine_queue.Enqueue(\n        coroutine->m_cfs,\n        coroutine,\n        priority,"
+        "    ::ScalingAdmissionProbe(this, 2);\n    const bool enqueued = m_coroutine_queue.Enqueue(\n        coroutine->m_cfs,\n        coroutine,\n        priority,")
+    scaling_probe_replace("    _WaitEnqueueQuiescent();"
+        "    ::ScalingAdmissionProbe(this, 3);\n    _WaitEnqueueQuiescent();")
+    scaling_probe_replace("\n}\n\nbool Processer::_HasDriverOwnership()"
+        "\n    ::ScalingAdmissionProbe(this, 4);\n}\n\nbool Processer::_HasDriverOwnership()")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/Processer_scaling_probe.cc"
+        "#include <bbt/coroutine/detail/Processer.hpp>\nvoid ScalingAdmissionProbe(bbt::co::detail::Processer*, int);\n${_sc_probe}")
+    target_sources(Test_scheduler_scaling PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/Processer_scaling_probe.cc")
+    set(_sc_scheduler "${PROJECT_SOURCE_DIR}/bbt/coroutine/detail/Scheduler.cc")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_sc_scheduler}")
+    file(READ "${_sc_scheduler}" _sc_probe)
+    scaling_probe_replace(
+        "    const size_t next = m_scale_step >= remain ? m_max_num : target + m_scale_step;"
+        "    const size_t next = m_scale_step >= remain ? m_max_num : target + m_scale_step;\n    ::ScalingAutoCommitProbe();")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/Scheduler_scaling_probe.cc"
+        "void ScalingAutoCommitProbe();\n${_sc_probe}")
+    target_sources(Test_scheduler_scaling PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/Scheduler_scaling_probe.cc")
+    target_link_libraries(Test_scheduler_scaling ${MY_LIBS})
+    target_link_options(Test_scheduler_scaling PRIVATE -Wl,--export-dynamic)
+    set(_sc_modes boundaries noloop_loop_reaper noloop_manual_reaper driver_parked driver_parked_purewait auto_busy auto_queue
+        tls_thread tls_noloop self_retire pin_bound pin_failed pin_detaching outstanding_limit
+        concurrent_control auto_reverse admission_late admission_inflight rebalance_short_backlog)
+    if(PROFILE)
+        list(APPEND _sc_modes profile_cycles)
     endif()
-    string(REPLACE "${anchor}" "${replacement}" _result "${_sc_probe}")
-    set(_sc_probe "${_result}" PARENT_SCOPE)
-endfunction()
-scaling_probe_replace(
-    "    m_enqueue_inflight.fetch_add(1, std::memory_order_seq_cst);"
-    "    ::ScalingAdmissionProbe(this, 1);\n    m_enqueue_inflight.fetch_add(1, std::memory_order_seq_cst);")
-scaling_probe_replace(
-    "    const bool enqueued = m_coroutine_queue.Enqueue(\n        coroutine->m_cfs,\n        coroutine,\n        priority,"
-    "    ::ScalingAdmissionProbe(this, 2);\n    const bool enqueued = m_coroutine_queue.Enqueue(\n        coroutine->m_cfs,\n        coroutine,\n        priority,")
-scaling_probe_replace("    _WaitEnqueueQuiescent();"
-    "    ::ScalingAdmissionProbe(this, 3);\n    _WaitEnqueueQuiescent();")
-scaling_probe_replace("\n}\n\nbool Processer::_HasDriverOwnership()"
-    "\n    ::ScalingAdmissionProbe(this, 4);\n}\n\nbool Processer::_HasDriverOwnership()")
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/Processer_scaling_probe.cc"
-    "#include <bbt/coroutine/detail/Processer.hpp>\nvoid ScalingAdmissionProbe(bbt::co::detail::Processer*, int);\n${_sc_probe}")
-target_sources(Test_scheduler_scaling PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/Processer_scaling_probe.cc")
-set(_sc_scheduler "${PROJECT_SOURCE_DIR}/bbt/coroutine/detail/Scheduler.cc")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_sc_scheduler}")
-file(READ "${_sc_scheduler}" _sc_probe)
-scaling_probe_replace(
-    "    const size_t next = m_scale_step >= remain ? m_max_num : target + m_scale_step;"
-    "    const size_t next = m_scale_step >= remain ? m_max_num : target + m_scale_step;\n    ::ScalingAutoCommitProbe();")
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/Scheduler_scaling_probe.cc"
-    "void ScalingAutoCommitProbe();\n${_sc_probe}")
-target_sources(Test_scheduler_scaling PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/Scheduler_scaling_probe.cc")
-target_link_libraries(Test_scheduler_scaling ${MY_LIBS})
-target_link_options(Test_scheduler_scaling PRIVATE -Wl,--export-dynamic)
-set(_sc_modes boundaries noloop_loop_reaper noloop_manual_reaper driver_parked driver_parked_purewait auto_busy auto_queue
-    tls_thread tls_noloop self_retire pin_bound pin_failed pin_detaching outstanding_limit
-    concurrent_control auto_reverse admission_late admission_inflight rebalance_short_backlog)
-if(PROFILE)
-    list(APPEND _sc_modes profile_cycles)
+    foreach(mode IN LISTS _sc_modes)
+        add_test(NAME coroutine.scheduler_scaling_${mode} COMMAND Test_scheduler_scaling)
+        set_tests_properties(coroutine.scheduler_scaling_${mode} PROPERTIES
+            ENVIRONMENT "BBT_SCALING_MODE=${mode}" TIMEOUT 30 LABELS "unit")
+    endforeach()
 endif()
-foreach(mode IN LISTS _sc_modes)
-    add_test(NAME coroutine.scheduler_scaling_${mode} COMMAND Test_scheduler_scaling)
-    set_tests_properties(coroutine.scheduler_scaling_${mode} PROPERTIES
-        ENVIRONMENT "BBT_SCALING_MODE=${mode}" TIMEOUT 30 LABELS "unit")
-endforeach()
 
 # ELF new/pthread interpose 隔离在故障可执行；不向生产库增加测试 seam。
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -346,15 +358,19 @@ bbt_unit_test(Test_worker_tls_boundary TIMEOUT 40 LABELS "unit")
 ################################################################
 # coroutine 模块：hook / io / poller
 ################################################################
-bbt_unit_test(Test_hook LABELS "unit")
-bbt_unit_test(Test_dns_lifecycle TIMEOUT 10 LABELS "unit")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    bbt_unit_test(Test_hook LABELS "unit")
+    bbt_unit_test(Test_dns_lifecycle TIMEOUT 10 LABELS "unit")
 
-# hook 行为契约基座：不进 smoke（含 sleep(1) 级真实时序，保留给完整回归）
-bbt_unit_test(Test_hook_contract TIMEOUT 60 LABELS "unit")
+    # hook 行为契约基座：不进 smoke（含 sleep(1) 级真实时序，保留给完整回归）
+    bbt_unit_test(Test_hook_contract TIMEOUT 60 LABELS "unit")
 
-bbt_unit_test(Test_hook_blocking_fd TIMEOUT 10 LABELS "unit")
+    bbt_unit_test(Test_hook_blocking_fd TIMEOUT 10 LABELS "unit")
+endif()
 bbt_unit_test(Test_coroutine_diag TIMEOUT 15 LABELS "unit")
-bbt_unit_test(Test_hook_timeout_flags TIMEOUT 15 LABELS "unit")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    bbt_unit_test(Test_hook_timeout_flags TIMEOUT 15 LABELS "unit")
+endif()
 
 # worker stall 检测依赖真实计时阈值，与其他用例串行防干扰。
 bbt_unit_test(Test_worker_stall TIMEOUT 30 RUN_SERIAL LABELS "unit")
@@ -362,22 +378,26 @@ add_test(NAME coroutine.worker_stall_disabled COMMAND Test_worker_stall -- --sta
 set_tests_properties(coroutine.worker_stall_disabled PROPERTIES
     TIMEOUT 30 RUN_SERIAL TRUE LABELS "unit")
 
-bbt_unit_test(Test_crash_diag TIMEOUT 30 LABELS "unit")
-bbt_unit_test(Test_hook_error_matrix TIMEOUT 20 LABELS "unit")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    bbt_unit_test(Test_crash_diag TIMEOUT 30 LABELS "unit")
+    bbt_unit_test(Test_hook_error_matrix TIMEOUT 20 LABELS "unit")
 
-# FD epoch 线性化回归：close+reuse 的判别性用例
-bbt_unit_test(Test_hook_fd_epoch TIMEOUT 20 LABELS "unit")
+    # FD epoch 线性化回归：close+reuse 的判别性用例
+    bbt_unit_test(Test_hook_fd_epoch TIMEOUT 20 LABELS "unit")
 
-# 多 worker close+reuse 必须独立进程：worker 数在首次 Start 时固定，
-# 同一可执行内无法从 1 切到 4（一次初始化契约），故单列一个进程。
-bbt_unit_test(Test_hook_fd_epoch_multi TIMEOUT 20 LABELS "unit")
+    # 多 worker close+reuse 必须独立进程：worker 数在首次 Start 时固定，
+    # 同一可执行内无法从 1 切到 4（一次初始化契约），故单列一个进程。
+    bbt_unit_test(Test_hook_fd_epoch_multi TIMEOUT 20 LABELS "unit")
 
-bbt_unit_test(Test_poller LABELS "smoke;unit" TIMEOUT 60)
-bbt_unit_test(Test_eventloop_boundary TIMEOUT 10 LABELS "unit")
-bbt_unit_test(Test_copollevent_state TIMEOUT 30 LABELS "unit")
+    bbt_unit_test(Test_poller LABELS "smoke;unit" TIMEOUT 60)
+    bbt_unit_test(Test_eventloop_boundary TIMEOUT 10 LABELS "unit")
+    bbt_unit_test(Test_copollevent_state TIMEOUT 30 LABELS "unit")
+endif()
 bbt_unit_test(Test_copoller_deferred_owner TIMEOUT 15 LABELS "unit")
 bbt_unit_test(Test_eventloop_backend TIMEOUT 10 LABELS "unit")
-bbt_unit_test(Test_eventloop_contract TIMEOUT 10 LABELS "unit")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    bbt_unit_test(Test_eventloop_contract TIMEOUT 10 LABELS "unit")
+endif()
 bbt_unit_test(Test_io_executor TIMEOUT 15 LABELS "unit")
 
 ################################################################
@@ -394,7 +414,9 @@ bbt_unit_test(Test_lockguard LABELS "unit")
 bbt_unit_test(Test_rwlock_guard LABELS "unit")
 bbt_unit_test(Test_profiler LABELS "unit")
 bbt_unit_test(Test_co_rwmutex TIMEOUT 30 LABELS "unit")
-bbt_unit_test(Test_coevent LABELS "smoke;unit" TIMEOUT 60)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    bbt_unit_test(Test_coevent LABELS "smoke;unit" TIMEOUT 60)
+endif()
 bbt_unit_test(Test_copool LABELS "smoke;unit" TIMEOUT 60)
 # 尺寸路由池：混合尺寸、容量/并发有界、关闭竞争、异常隔离、自等待拒绝与单 Processer 推进
 bbt_unit_test(Test_copool_router
@@ -419,7 +441,9 @@ bbt_unit_test(Test_co_object_identity TIMEOUT 15 LABELS "unit")
 bbt_unit_test(Test_cowaiter_outcome TIMEOUT 30 LABELS "unit")
 
 # CoWaiter 组合等待最小稳定入口（单 FD interest + deadline + Notify + 取消首胜）
-bbt_unit_test(Test_combined_wait TIMEOUT 30 LABELS "unit")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    bbt_unit_test(Test_combined_wait TIMEOUT 30 LABELS "unit")
+endif()
 
 # 两个独立进程分别固定一个和两个 worker；空 MODE_ARGS 避免 worker 模式名被 Boost.Test 当成过滤器。
 bbt_unit_test(Test_co_signal
@@ -432,16 +456,18 @@ set_tests_properties(coroutine.co_signal_w2 PROPERTIES ENVIRONMENT "BBT_CO_SIGNA
 # 旧超时族接口登记失败回归（固定失败注入 _TestFailNextAwaitRegist）
 bbt_unit_test(Test_cowaiter_regist_fail TIMEOUT 30 LABELS "unit")
 
-# 同步锁等待登记失败的锁不变量、进展和返回码回归
-bbt_unit_test(Test_sync_wait_regist_fail TIMEOUT 60 LABELS "unit")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # 同步锁等待登记失败的锁不变量、进展和返回码回归
+    bbt_unit_test(Test_sync_wait_regist_fail TIMEOUT 60 LABELS "unit")
 
-# 挂起/唤醒链中诊断分配失败必须有界收口，且 await/锁/等待者保持可复用
-bbt_unit_test(Test_diagnostic_wait_oom
-    TIMEOUT 60 LABELS "unit"
-    EXTRA_LINK_OPTIONS "-Wl,--export-dynamic")
+    # 挂起/唤醒链中诊断分配失败必须有界收口，且 await/锁/等待者保持可复用
+    bbt_unit_test(Test_diagnostic_wait_oom
+        TIMEOUT 60 LABELS "unit"
+        EXTRA_LINK_OPTIONS "-Wl,--export-dynamic")
 
-# 诊断模式下真实挂起、失败重入和终态配对
-bbt_unit_test(Test_stringent_debug TIMEOUT 30 LABELS "unit")
+    # 诊断模式下真实挂起、失败重入和终态配对
+    bbt_unit_test(Test_stringent_debug TIMEOUT 30 LABELS "unit")
+endif()
 
 ################################################################
 # coroutine process-lifetime 公共迁移（coroutine 隔离实现）
@@ -456,21 +482,25 @@ bbt_unit_test(Test_cowaiter_payload TIMEOUT 30 LABELS "unit")
 # 等待代次载荷隔离：确定性交错需单 worker，单列进程固定 1 worker。
 bbt_unit_test(Test_cowaiter_payload_rounds TIMEOUT 30 LABELS "unit")
 
-# 三种 Start 模式 / 并发 Start / 进程 exit：各自独立子进程（fork）验证
-bbt_unit_test(Test_scheduler_start_modes TIMEOUT 30 LABELS "unit")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # 三种 Start 模式 / 并发 Start / 进程 exit：各自独立子进程（fork）验证
+    bbt_unit_test(Test_scheduler_start_modes TIMEOUT 30 LABELS "unit")
+endif()
 
 # 驱动模式不能在同一可执行内切换：NO_LOOP + LoopOnce 单列进程
 bbt_unit_test(Test_scheduler_noloop TIMEOUT 20 LABELS "unit")
 
-# 跨 DSO：a 构造载荷、b 读取；两侧 traits 依赖公共头的显式登记 ID
-add_library(coeventvalue_dso_a SHARED coroutine/coeventvalue_dso_a.cc)
-target_link_libraries(coeventvalue_dso_a ${MY_LIBS})
-add_library(coeventvalue_dso_b SHARED coroutine/coeventvalue_dso_b.cc)
-target_link_libraries(coeventvalue_dso_b ${MY_LIBS})
-add_executable(Test_coeventvalue_dso coroutine/Test_coeventvalue_dso.cc)
-target_link_libraries(Test_coeventvalue_dso ${MY_LIBS} coeventvalue_dso_a coeventvalue_dso_b)
-add_test(NAME coroutine.coeventvalue_dso COMMAND Test_coeventvalue_dso)
-set_tests_properties(coroutine.coeventvalue_dso PROPERTIES TIMEOUT 15 LABELS "integration")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # 跨 DSO：a 构造载荷、b 读取；两侧 traits 依赖公共头的显式登记 ID
+    add_library(coeventvalue_dso_a SHARED coroutine/coeventvalue_dso_a.cc)
+    target_link_libraries(coeventvalue_dso_a ${MY_LIBS})
+    add_library(coeventvalue_dso_b SHARED coroutine/coeventvalue_dso_b.cc)
+    target_link_libraries(coeventvalue_dso_b ${MY_LIBS})
+    add_executable(Test_coeventvalue_dso coroutine/Test_coeventvalue_dso.cc)
+    target_link_libraries(Test_coeventvalue_dso ${MY_LIBS} coeventvalue_dso_a coeventvalue_dso_b)
+    add_test(NAME coroutine.coeventvalue_dso COMMAND Test_coeventvalue_dso)
+    set_tests_properties(coroutine.coeventvalue_dso PROPERTIES TIMEOUT 15 LABELS "integration")
+endif()
 
 # 公共头逐头独立 TU：每个头单独编译一个 TU，证明头自给（不依赖伞头的包含顺序）
 set(PUBLIC_HEADER_TU_DIR ${PROJECT_BINARY_DIR}/public_header_tu)
@@ -570,46 +600,52 @@ endif()
 add_executable(Test_processer_driver coroutine/Test_processer_driver.cc)
 target_link_libraries(Test_processer_driver ${MY_LIBS})
 
-# 测试专用副本：产品源码/库没有测试分支或 hook。两个精确观察点只用于
-# 固定旧 joiner 与新绑定交错、计数实际 continue；不替换任何条件或锁操作。
-set(_pd_source "${PROJECT_SOURCE_DIR}/bbt/coroutine/detail/Processer.cc")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_pd_source}")
-file(READ "${_pd_source}" _pd_original)
-set(_pd_probe "${_pd_original}")
-set(_pd_join "    if (!leader) {")
-set(_pd_continue "        if (any_dequeued && GetExecutableNum() > 0)\n            continue;")
-foreach(_point _pd_join _pd_continue)
-    string(REPLACE "${${_point}}" "" _removed "${_pd_original}")
-    string(LENGTH "${_pd_original}" _old_len)
-    string(LENGTH "${_removed}" _new_len)
-    string(LENGTH "${${_point}}" _point_len)
-    math(EXPR _diff_len "${_old_len} - ${_new_len}")
-    if(NOT _diff_len EQUAL _point_len)
-        message(FATAL_ERROR "Processer test probe anchor is not unique: ${_point}")
-    endif()
-endforeach()
-string(REPLACE "${_pd_join}" "${_pd_join}\n        ::PDTestJoinerProbe();" _pd_probe "${_pd_probe}")
-string(REPLACE "${_pd_continue}"
-    "        if (any_dequeued && GetExecutableNum() > 0) {\n            ::PDTestContinueProbe();\n            continue;\n        }" _pd_probe "${_pd_probe}")
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/Processer_driver_probe.cc"
-    "void PDTestJoinerProbe();\nvoid PDTestContinueProbe();\n${_pd_probe}")
-add_executable(Test_processer_driver_probe coroutine/Test_processer_driver.cc
-    "${CMAKE_CURRENT_BINARY_DIR}/Processer_driver_probe.cc")
-target_compile_definitions(Test_processer_driver_probe PRIVATE BBT_PD_CONTROLLED_PROBE)
-target_link_libraries(Test_processer_driver_probe ${MY_LIBS})
-target_link_options(Test_processer_driver_probe PRIVATE -Wl,--export-dynamic)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # 测试专用副本：产品源码/库没有测试分支或 hook。两个精确观察点只用于
+    # 固定旧 joiner 与新绑定交错、计数实际 continue；不替换任何条件或锁操作。
+    set(_pd_source "${PROJECT_SOURCE_DIR}/bbt/coroutine/detail/Processer.cc")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_pd_source}")
+    file(READ "${_pd_source}" _pd_original)
+    set(_pd_probe "${_pd_original}")
+    set(_pd_join "    if (!leader) {")
+    set(_pd_continue "        if (any_dequeued && GetExecutableNum() > 0)\n            continue;")
+    foreach(_point _pd_join _pd_continue)
+        string(REPLACE "${${_point}}" "" _removed "${_pd_original}")
+        string(LENGTH "${_pd_original}" _old_len)
+        string(LENGTH "${_removed}" _new_len)
+        string(LENGTH "${${_point}}" _point_len)
+        math(EXPR _diff_len "${_old_len} - ${_new_len}")
+        if(NOT _diff_len EQUAL _point_len)
+            message(FATAL_ERROR "Processer test probe anchor is not unique: ${_point}")
+        endif()
+    endforeach()
+    string(REPLACE "${_pd_join}" "${_pd_join}\n        ::PDTestJoinerProbe();" _pd_probe "${_pd_probe}")
+    string(REPLACE "${_pd_continue}"
+        "        if (any_dequeued && GetExecutableNum() > 0) {\n            ::PDTestContinueProbe();\n            continue;\n        }" _pd_probe "${_pd_probe}")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/Processer_driver_probe.cc"
+        "void PDTestJoinerProbe();\nvoid PDTestContinueProbe();\n${_pd_probe}")
+    add_executable(Test_processer_driver_probe coroutine/Test_processer_driver.cc
+        "${CMAKE_CURRENT_BINARY_DIR}/Processer_driver_probe.cc")
+    target_compile_definitions(Test_processer_driver_probe PRIVATE BBT_PD_CONTROLLED_PROBE)
+    target_link_libraries(Test_processer_driver_probe ${MY_LIBS})
+    target_link_options(Test_processer_driver_probe PRIVATE -Wl,--export-dynamic)
+endif()
 foreach(mode
     api_boundaries tick_sequence wait_wakeup unregister_waits
     self_detach
     fail_tick_ret fail_tick_throw fail_wait_ret fail_wait_throw
     reentrancy steal_migrate no_driver_directed query_destruct_release)
     if(mode STREQUAL "self_detach" OR mode STREQUAL "tick_sequence")
-        add_test(NAME coroutine.processer_driver_${mode} COMMAND Test_processer_driver_probe)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME coroutine.processer_driver_${mode} COMMAND Test_processer_driver_probe)
+            set_tests_properties(coroutine.processer_driver_${mode}
+                PROPERTIES ENVIRONMENT "BBT_PD_MODE=${mode}" TIMEOUT 120 LABELS "unit")
+        endif()
     else()
         add_test(NAME coroutine.processer_driver_${mode} COMMAND Test_processer_driver)
+        set_tests_properties(coroutine.processer_driver_${mode}
+            PROPERTIES ENVIRONMENT "BBT_PD_MODE=${mode}" TIMEOUT 120 LABELS "unit")
     endif()
-    set_tests_properties(coroutine.processer_driver_${mode}
-        PROPERTIES ENVIRONMENT "BBT_PD_MODE=${mode}" TIMEOUT 120 LABELS "unit")
 endforeach()
 
 ################################################################

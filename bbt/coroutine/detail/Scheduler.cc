@@ -1637,6 +1637,9 @@ int Scheduler::TryWorkSteal(Processer::SPtr thief)
     return 0;
 }
 
+#ifdef _MSC_VER
+#pragma optimize("", off)
+#endif
 void Scheduler::_InitGlobalUniqInstance()
 {
 
@@ -1645,12 +1648,13 @@ void Scheduler::_InitGlobalUniqInstance()
      * poller/profiler/stackpool，避免 worker 在调度循环里首次惰性构造；g_bbt_tls_helper 是
      * thread_local，只保证 Start 所在线程有一份。局部引用用于强制求值，故关闭优化。
      */
-#pragma optimize("", off)
     BBTATTR_COMM_UNUSED auto& _init_tls_helper = g_bbt_tls_helper;
     BBTATTR_COMM_UNUSED auto& _init_poller = g_bbt_poller;
     BBTATTR_COMM_UNUSED auto& _init_profile = g_bbt_profiler;
     BBTATTR_COMM_UNUSED auto& _init_stackpool = g_bbt_stackpoll;
-#pragma optimize("", on)
 }
+#ifdef _MSC_VER
+#pragma optimize("", on)
+#endif
 
 } // namespace bbt::co::detail

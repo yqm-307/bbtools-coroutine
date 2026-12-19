@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "9cdf00ece28454ca1cd0b6efa6442c3c839e1323",
+  "base": "166f2f52776925caf96dc51ecf5b7259b8dfb843",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "补齐 Test_comutex.cc（nsec x2）与 Test_reliability.cc（niter x1）的 3 处 const int 显式值捕获（verdict: pass）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer 核验 3 处新增捕获均为作用域内 const int 按值捕获，类型安全且无副作用；本地 Linux 构建与 2/2 回归通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": "tests/coroutine/Test_comutex.cc, tests/coroutine/Test_reliability.cc (+3/-3)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}

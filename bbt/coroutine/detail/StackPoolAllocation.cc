@@ -47,7 +47,7 @@ StackRequest NormalizeRequest(StackRequest request)
 {
     request.usable_bytes = Stack::NormalizeSize(request.usable_bytes);
     if (request.protect
-        && request.usable_bytes > static_cast<size_t>(std::numeric_limits<std::ptrdiff_t>::max()) - getpagesize())
+        && request.usable_bytes > static_cast<size_t>(std::numeric_limits<std::ptrdiff_t>::max()) - Stack::PageSize())
         throw std::length_error("coroutine stack guard page size overflow");
     return request;
 }

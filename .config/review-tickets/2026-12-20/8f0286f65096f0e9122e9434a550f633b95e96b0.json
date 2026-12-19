@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-20",
+  "commit": "8f0286f65096f0e9122e9434a550f633b95e96b0",
+  "base": "9ee985268d933c91dbd168a29b8e1fe49a8b21fe",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "跨 worker 协程切换启用 MSVC /GT 并将核心 TLS 访问器改 noinline；Context.cc 拆分为按值读/写的 LoadCurThreadContext/StoreCurThreadContext（增量复核 verdict: pass）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "首审实测 GCC -O2 -S 发现返回引用的 noinline getter 仍缓存 %rbx；拆分为按值读写后复核汇编证实不再跨 jump_fcontext 保存 TLS 地址，Processer 6 个探针锚点均唯一匹配；本地 Linux 5/5 回归通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": "CMakeLists.txt, Context.cc, LocalThread.cc, Processer.cc, DriverWakeDeferral.cc (+54/-5)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      "其余低风险 TLS 访问器（Processer::_TlsHead、DriverWakeBatch、BaseStatsCounters）当前无跨迁移复用证据，留作后续观察。"
+    ]
+  }
+}

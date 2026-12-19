@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "37abacd09092c864ccf3a76454c24ba46daf14c5",
+  "base": "e41dfe7eb09702427ed4a2b89759c7332d4d7132",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "win_diag 改为唯一匹配 Release 静态 libboost_context-vc*-mt-x64-1_90.lib 并新增 sched 12288/65536 对照探针（增量复核 verdict: pass）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "首审抓出通配可能命中 Debug -gd- 静态库；修正为唯一匹配 Release 静态库且去除 PATH 修改后增量复核 PASS；actionlint 与 g++ -fsyntax-only 通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": ".github/workflows/windows-smoke.yml (+43/-5)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}

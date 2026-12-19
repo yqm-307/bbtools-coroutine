@@ -36,6 +36,11 @@ public:
      *
      * @return 不含保护页、按实测页大小向上对齐的可用字节数 U
      */
+    /**
+     * @brief 实测系统页大小（Linux sysconf(_SC_PAGESIZE)，Windows GetSystemInfo）
+     */
+    static size_t PageSize();
+
     static size_t NormalizeSize(size_t stack_size);
 
     /**

@@ -808,6 +808,30 @@ jobs:
             $proc.Dispose()
           }
 
+      - name: "编译并运行阶段 4 Windows x64 CMake + ctest 跨平台测试矩阵"
+        timeout-minutes: 20
+        run: |
+          $buildDir = Join-Path $env:WIN_SMOKE_DIR "build-full"
+          if (Test-Path $buildDir) {
+            Remove-Item -Recurse -Force $buildDir
+          }
+          cmake -S . -B $buildDir -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DNEED_TEST=ON -DNEED_BENCHMARK=OFF -DNEED_EXAMPLE=OFF `
+            "-DBOOST_ROOT=$env:BOOST_PREFIX" `
+            "-DCMAKE_PREFIX_PATH=$env:BOOST_PREFIX" `
+            -DBoost_USE_STATIC_LIBS=ON `
+            -DBoost_USE_MULTITHREADED=ON `
+            -DBoost_USE_STATIC_RUNTIME=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build $buildDir --parallel 2 -- -k 0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "=== Windows ctest 注册清单 ==="
+          ctest --test-dir $buildDir -N
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir $buildDir -j1 --timeout 30 --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: "编译并运行最小 Boost.Context fcontext 切换冒烟"
         run: |
           $out = Join-Path $env:WIN_SMOKE_DIR "fcontext"

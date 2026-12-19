@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "fb8b93232ecfcb88af8ac39f9f8561d197c74137",
+  "base": "d4190b177a68e96ccfcc083a2c92aadb08384d0d",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "修复 Test_multi_size_stack_runtime.cc STL 分配尺寸硬编码；windows-smoke.yml 加 ctest --timeout 30 及临时 win_diag 探针（增量复核 verdict: pass）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "首审抓出 StackPolicy::Auto 缺命名空间限定；修正为 bbt::co::StackPolicy::Auto 并加 fail-closed 退出码与 WaitForExit(15000) 后增量复核 PASS；本地 Linux 3/3 回归与 actionlint 通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": "tests/coroutine/Test_multi_size_stack_runtime.cc, .github/workflows/windows-smoke.yml (+135/-7)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}

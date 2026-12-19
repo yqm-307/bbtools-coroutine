@@ -165,7 +165,7 @@ void ApplyOptions(const RuntimeOptions& options)
     const auto stack =
         options.default_stack.value_or(StackRequest{config.m_cfg_stack_size, config.m_cfg_stack_protect});
     const auto usable = detail::Stack::NormalizeSize(stack.usable_bytes);
-    const auto page = static_cast<std::size_t>(getpagesize());
+    const auto page = detail::Stack::PageSize();
     const auto max_size = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max());
     if (stack.protect && usable > max_size - page)
         throw std::length_error("RuntimeMain: stack guard page size overflow");

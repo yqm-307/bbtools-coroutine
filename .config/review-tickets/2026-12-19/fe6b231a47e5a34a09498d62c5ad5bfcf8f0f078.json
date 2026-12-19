@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "fe6b231a47e5a34a09498d62c5ad5bfcf8f0f078",
+  "base": "2096c734fbd90ccbf2f57af45d7804a2eab36da6",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "修复 Win64 默认栈溢出（_WIN32 默认 64 KiB）、Boost.Test char* 指针断言越界与 Windows 时钟粒度测试，并清理临时 win_diag 探针（verdict: pass）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer 核验 GlobalConfig.hpp 对齐 BBT_TSAN_ENABLED 先例、const void* 正确修复 strcmp 越界、3000ms 上界保留停滞检测、windows-smoke.yml 探针清理干净且保留 fail-closed；本地 Linux 3/3 回归与 actionlint 通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": "GlobalConfig.hpp, Test_stack_ownership.cc, Test_ready_wakeup.cc, windows-smoke.yml (+9/-152)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      "SyntaxMacro.hpp:35 默认 12 KiB 注释留待后续文档同步（避免无谓改动 plugin.json 哈希）。"
+    ]
+  }
+}

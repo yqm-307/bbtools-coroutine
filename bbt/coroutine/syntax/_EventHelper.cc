@@ -5,7 +5,7 @@
 
 namespace bbt::co {
 
-_EventHelper::_EventHelper(int fd, short event, int ms)
+_EventHelper::_EventHelper(bbt::pollevent::evutil_socket_t fd, short event, int ms)
     : m_fd(fd)
     , m_timeout(ms)
     , m_event(event)
@@ -19,7 +19,7 @@ _EventHelper::_EventHelper(int fd, short event, int ms)
         m_arg_check_rlt = true;
 }
 
-_EventHelper::_EventHelper(int fd, short event, int ms, std::shared_ptr<pool::CoPool> pool)
+_EventHelper::_EventHelper(bbt::pollevent::evutil_socket_t fd, short event, int ms, std::shared_ptr<pool::CoPool> pool)
     : m_copool(pool)
     , m_fd(fd)
     , m_timeout(ms)
@@ -49,7 +49,7 @@ int _EventHelper::operator-(const ExtCoEventCallback& event_handle)
      * 当事件触发时，注册一个事件处理协程
      */
     m_pollevent = g_bbt_poller->CreateEvent(
-        m_fd, m_event, [pthis, event_handle](int fd, short type, bbt::pollevent::EventId eventid) {
+        m_fd, m_event, [pthis, event_handle](bbt::pollevent::evutil_socket_t fd, short type, bbt::pollevent::EventId) {
             /**
                                                  * 循环引用：helper 持有 Event，Event 持有这个回调，回调又持有 helper。
                                                  * 所以回调执行完要把 helper 里的 Event 置空，否则双方都等不到析构。

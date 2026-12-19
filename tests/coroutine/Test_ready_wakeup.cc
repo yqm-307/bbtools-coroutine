@@ -202,7 +202,13 @@ BOOST_AUTO_TEST_CASE(external_parked_progress)
     BOOST_CHECK_EQUAL(failures.load(), 0);
 
     /**
-     * 旧版约390ms；候选约140ms，保留110ms OS调度余量，不要求单次实时性。
+     * 旧版约390ms；Linux 候选约140ms，保留110ms OS调度余量，不要求单次实时性。
+     * Windows 默认系统时钟粒度约 15.625ms，128 次 sleep_for(1ms) 物理耗时约 1.6~2.0s，
+     * 故 Windows 上按默认粒度放宽到 3000ms 上界，仍可拦截真实停滞。
      */
+#ifdef _WIN32
+    BOOST_CHECK(Clock::now() - begin < std::chrono::milliseconds(3000));
+#else
     BOOST_CHECK(Clock::now() - begin < std::chrono::milliseconds(250));
+#endif
 }

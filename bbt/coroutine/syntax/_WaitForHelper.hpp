@@ -16,7 +16,7 @@ public:
     /**
      * @brief 挂起当前协程直到 fd 就绪或超时；不在协程内断言失败，等待失败抛 std::runtime_error
      */
-    explicit _WaitForHelper(int fd, short event, int ms);
+    explicit _WaitForHelper(bbt::pollevent::evutil_socket_t fd, short event, int ms);
 
     /**
      * @brief 无副作用：挂起与唤醒都已在构造里完成

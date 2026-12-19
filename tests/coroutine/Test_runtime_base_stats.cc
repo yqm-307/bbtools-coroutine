@@ -12,9 +12,19 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#ifndef _WIN32
 #include <pthread.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include <bbt/coroutine/coroutine.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>
@@ -234,6 +244,7 @@ void ExercisePool(bool routed)
     RequireDrained();
 }
 
+#ifndef _WIN32
 struct EventFd {
     const int fd = ::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 
@@ -243,6 +254,7 @@ struct EventFd {
             ::close(fd);
     }
 };
+#endif
 
 /**
  * 持锁者用独立通道等待放行，避免为待测的同步原语额外记账。
@@ -412,6 +424,7 @@ BOOST_AUTO_TEST_CASE(stack_cache_and_routed_and_legacy_pool_counters)
     ExercisePool(false);
 }
 
+#ifndef _WIN32
 BOOST_AUTO_TEST_CASE(poll_event_registration_and_waiter_outcomes_are_separate)
 {
     EnsureRuntime();
@@ -475,6 +488,7 @@ BOOST_AUTO_TEST_CASE(poll_event_registration_and_waiter_outcomes_are_separate)
     BOOST_CHECK_EQUAL(after.waiter.fd_ready_total - before.waiter.fd_ready_total, 1u);
     BOOST_CHECK_EQUAL(after.waiter.active_waiters, before.waiter.active_waiters);
 }
+#endif
 
 BOOST_AUTO_TEST_CASE(sync_fast_contended_timed_and_delivered_wakes)
 {
@@ -643,6 +657,7 @@ BOOST_AUTO_TEST_CASE(chan_and_coselect_winner_only_accounting)
     BOOST_CHECK_EQUAL(after.select_timed_out_total - before.select_timed_out_total, 1u);
 }
 
+#ifndef _WIN32
 /**
  * 原生线程首次统计发生在 pthread_key_create 析构回调中时，退出后快照不悬空且计数归档。
  */
@@ -673,3 +688,36 @@ BOOST_AUTO_TEST_CASE(late_pthread_destructor_first_stats_use_is_safe)
     for (const auto& w : sched.workers)
         BOOST_CHECK_EQUAL(w.ready_queue_size, 0u);
 }
+#else
+namespace {
+void WINAPI LateFlsStatsCallback(void* arg)
+{
+    if (arg != nullptr)
+        static_cast<sync::CoSignal*>(arg)->Notify();
+}
+} // namespace
+
+/**
+ * Windows 原生线程首次统计发生在 FlsAlloc 析构回调中时，退出后快照不悬空且计数归档。
+ */
+BOOST_AUTO_TEST_CASE(late_fls_destructor_first_stats_use_is_safe)
+{
+    EnsureRuntime();
+    const auto before = GetSyncStats();
+    const DWORD key = ::FlsAlloc(&LateFlsStatsCallback);
+    BOOST_REQUIRE_NE(key, FLS_OUT_OF_INDEXES);
+
+    sync::CoSignal signal;
+    std::thread native_thread([key, &signal] { (void)::FlsSetValue(key, &signal); });
+    native_thread.join();
+    BOOST_CHECK(::FlsFree(key) != 0);
+
+    const auto after = GetSyncStats();
+    BOOST_CHECK_GE(after.signal.notify_total, before.signal.notify_total + 1);
+    const auto sched = GetSchedulerStats();
+    BOOST_CHECK(sched.details_complete);
+    BOOST_CHECK_EQUAL(sched.ready_coroutines, sched.global_ready_queue_size);
+    for (const auto& w : sched.workers)
+        BOOST_CHECK_EQUAL(w.ready_queue_size, 0u);
+}
+#endif

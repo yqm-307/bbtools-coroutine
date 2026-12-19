@@ -1,3 +1,4 @@
+#include <atomic>
 #include <exception>
 #include <memory>
 #include <string>
@@ -28,11 +29,37 @@ void Context::_TestFailNextCreate() noexcept
 }
 #endif
 
-fcontext_t& Context::GetCurThreadContext()
+#if defined(_MSC_VER)
+#define BBT_CO_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define BBT_CO_NOINLINE __attribute__((noinline))
+#else
+#define BBT_CO_NOINLINE
+#endif
+
+BBT_CO_NOINLINE fcontext_t& Context::GetCurThreadContext()
 {
     static thread_local fcontext_t _context = nullptr;
     return _context;
 }
+
+namespace {
+
+/**
+ * 以值读/写当前线程来源上下文：禁止返回 TLS 引用，避免 GCC/MSVC 在
+ * 跨 jump_fcontext 迁移后将旧线程 TLS 地址缓存到被调者保存寄存器。
+ */
+BBT_CO_NOINLINE fcontext_t LoadCurThreadContext() noexcept
+{
+    return Context::GetCurThreadContext();
+}
+
+BBT_CO_NOINLINE void StoreCurThreadContext(fcontext_t fctx) noexcept
+{
+    Context::GetCurThreadContext() = fctx;
+}
+
+} // namespace
 
 void Context::_CoroutineMain(boost::context::detail::transfer_t transfer)
 {
@@ -46,7 +73,7 @@ void Context::_CoroutineMain(boost::context::detail::transfer_t transfer)
     /**
      * 保存来源（worker）上下文：_Yield 切回时用它，所以每次切入都要重写本线程 TLS。
      */
-    context->GetCurThreadContext() = transfer.fctx;
+    StoreCurThreadContext(transfer.fctx);
 
     /**
      * 用户主函数在本协程栈上执行。协程内任何阻塞调用都必须经 bbt::co::sync 转成挂起，
@@ -261,9 +288,10 @@ int Context::_Yield()
 #ifdef BBT_TSAN_ENABLED
     __tsan_switch_to_fiber(m_tsan_caller, 0);
 #endif
-    transfer = boost::context::detail::jump_fcontext(GetCurThreadContext(), &m_context);
+    transfer = boost::context::detail::jump_fcontext(LoadCurThreadContext(), &m_context);
 
-    GetCurThreadContext() = transfer.fctx;
+    std::atomic_signal_fence(std::memory_order_acq_rel);
+    StoreCurThreadContext(transfer.fctx);
 
     return 0;
 }

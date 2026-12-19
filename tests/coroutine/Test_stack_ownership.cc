@@ -234,7 +234,7 @@ BOOST_AUTO_TEST_CASE(auto_budget)
     auto other = pool.Acquire({kSmall, false});
     BOOST_REQUIRE(other);
     BOOST_CHECK(!other->IsProtected());
-    BOOST_CHECK_EQUAL(large->StackTop(), address);
+    BOOST_CHECK_EQUAL(static_cast<const void*>(large->StackTop()), static_cast<const void*>(address));
     BOOST_CHECK_EQUAL(large->StackBottom()[0], 63);
     BOOST_CHECK_EQUAL(pool.Observe().committed_usable_bytes, kSmall + kLarge);
     other.reset();

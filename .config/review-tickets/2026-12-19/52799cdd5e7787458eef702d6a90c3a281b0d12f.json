@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "52799cdd5e7787458eef702d6a90c3a281b0d12f",
+  "base": "2c16b7c47515257dbe27229974e73252bfbb5ec9",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "Scheduler.cc #pragma optimize 移至函数外并限定 #ifdef _MSC_VER，消除 MSVC C2156（verdict: pass）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer 核验符合 MSVC 官方规范且对 GCC/Linux 无行为影响；本地 coroutine.smoke 通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": "bbt/coroutine/detail/Scheduler.cc (+6/-2)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}

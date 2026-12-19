@@ -12,6 +12,7 @@
 #include <mutex>
 #include <vector>
 #include <bbt/core/Attribute.hpp>
+#include <bbt/pollevent/detail/Define.hpp>
 #include <bbt/coroutine/detail/interface/ICoroutine.hpp>
 #include <bbt/coroutine/detail/Context.hpp>
 #ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
@@ -155,7 +156,7 @@ public:
      * 不得对 fd 数字再发起 syscall（可能已复用为新对象）。
      * 仅协程自身线程调用。
      */
-    bool FdWaitEpochValid(int fd) const noexcept;
+    bool FdWaitEpochValid(bbt::pollevent::evutil_socket_t fd) const noexcept;
 
     /**
      * @brief 诊断现场（运行时契约观测性要求）
@@ -230,11 +231,11 @@ public:
      * @brief 同上，另加超时；超时与 custom 谁先到都算唤醒。
      */
     std::shared_ptr<CoPollEvent> RegistCustom(int key, int timeout_ms);
-    int YieldUntilFdReadable(int fd);
-    int YieldUntilFdReadable(int fd, int timeout_ms);
-    int YieldUntilFdWriteable(int fd);
-    int YieldUntilFdWriteable(int fd, int timeout_ms);
-    int YieldUntilFdEx(int fd, short events, int timeout_ms = 0);
+    int YieldUntilFdReadable(bbt::pollevent::evutil_socket_t fd);
+    int YieldUntilFdReadable(bbt::pollevent::evutil_socket_t fd, int timeout_ms);
+    int YieldUntilFdWriteable(bbt::pollevent::evutil_socket_t fd);
+    int YieldUntilFdWriteable(bbt::pollevent::evutil_socket_t fd, int timeout_ms);
+    int YieldUntilFdEx(bbt::pollevent::evutil_socket_t fd, short events, int timeout_ms = 0);
 
     /**
      * @brief 单测故障注入：置位后本进程下一次带 await 事件的
@@ -365,7 +366,7 @@ private:
      * 恢复时由 OnCoPollEvent 从消费掉的 await_event 捕获，供
      * FdWaitEpochValid 在重试 syscall 前比对；仅协程自身线程读写。
      */
-    int m_last_wait_fd{-1};
+    bbt::pollevent::evutil_socket_t m_last_wait_fd{-1};
     uint64_t m_last_wait_epoch{0};
 
     /**

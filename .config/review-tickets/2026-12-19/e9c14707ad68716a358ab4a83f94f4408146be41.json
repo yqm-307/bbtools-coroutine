@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "commit": "e9c14707ad68716a358ab4a83f94f4408146be41",
+  "base": "df7c890226b84b417289f8f0e488c6a3a72121b3",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "复用 Stack::PageSize() 替换 StackPoolAllocation.cc 与 RuntimeMain.cc 剩余 getpagesize()（verdict: pass）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer 核验无符号冲突、递归或副作用；本地 Linux 构建与 3/3 栈/入口测试通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (read-only)",
+        "scope": "Stack.hpp, Stack.cc, StackPoolAllocation.cc, RuntimeMain.cc (+12/-2)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}
