@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-28",
+  "commit": "0caf9989350d4d0e00af2a0c638c2a0a1ae022d3",
+  "base": "ae8ad7ffd127a292044b102c8c8fe2610f429384",
+  "result": "pass",
+  "reviewer": "Hermes Reviewer",
+  "summary": "第4轮定向增量复核 PASS。P1-02 已通过单一固定 Worker 守护任务消除 Lua VM 清理对二次提交的依赖；P2-01 已补齐正常及部分提交失败路径的任务完成状态检查；P2-03 已改用 lua_newuserdatauv 校验 Lua 5.4 链接兼容性。三项均已关闭，未发现新增 P0/P1，无遗留阻断项。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "四轮独立只读审查与定向复核通过，4 项 P1 与全部 P2 均已关闭，R-409 误报已分诊排除。",
+      "evidence": {
+        "reviewer": "Hermes Reviewer (acpx independent read-only review, 4 rounds)",
+        "scope": "ae8ad7ffd127..0caf9989350d (examples/CMakeLists.txt, examples/README.md, examples/lua/*)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}
