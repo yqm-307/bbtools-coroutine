@@ -31,6 +31,10 @@ public:
 
     int Priority() const noexcept { return m_priority; }
 
+    bool IsPinned() const noexcept { return m_pinned; }
+
+    void SetPinned(bool pinned) noexcept { m_pinned = pinned; }
+
 private:
     friend class CfsRunQueue;
     Coroutine* m_task{nullptr};
@@ -39,6 +43,7 @@ private:
     uint64_t m_weight{1};
     int m_priority{0};
     bool m_waiting{false};
+    bool m_pinned{false};
 };
 
 /**
@@ -75,6 +80,11 @@ public:
     CfsEntity* Take();
 
     /**
+     * 仅供窃取使用：跳过固定归属节点并有界推进下次检查游标；无固定节点时走原取头快路。
+     */
+    CfsEntity* TakeMigratable(size_t max_scan = 8);
+
+    /**
      * 只数就绪节点，不含正在运行的那个。
      */
     size_t Size() const;
@@ -84,6 +94,8 @@ private:
     Queue m_queue;
     CfsEntity* m_running{nullptr};
     double m_floor{0};
+    CfsEntity* m_steal_cursor{nullptr};
+    size_t m_pinned_count{0};
 };
 
 } // namespace bbt::co::detail

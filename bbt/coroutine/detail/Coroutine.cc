@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <bbt/core/clock/Clock.hpp>
 #include <bbt/coroutine/detail/Coroutine.hpp>
+#include <bbt/coroutine/detail/ExternalContextDetail.hpp>
 #include <bbt/coroutine/detail/StackPool.hpp>
 #include <bbt/coroutine/detail/Scheduler.hpp>
 #include <bbt/coroutine/detail/Processer.hpp>
@@ -90,35 +91,119 @@ Coroutine::Coroutine(size_t stack_size, const CoroutineCallback& co_func, bool n
 }
 
 Coroutine::Coroutine(StackLease stack, const CoroutineCallback& co_func)
-    : m_context(
-          std::move(stack),
-          [=]() {
-              try {
-                  co_func();
-                  m_yield_disposition = CoroutineYieldDisposition::FINAL;
-                  m_run_status = CoroutineStatus::CO_FINAL;
-              } catch (...) {
-
-                  /**
-                         * 无 Processer TLS 时 Context 捕不到当前协程；失败必须进入终态。
-                         */
-                  OnException();
-                  throw;
-              }
-          })
-    , m_id(_GenCoroutineId())
+    : m_id(_GenCoroutineId())
 #ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
     , m_diag_flag(0)
 #endif
+    , m_is_external(false)
 {
+    ::new (std::addressof(m_storage.native)) Context(std::move(stack), [=]() {
+        try {
+            co_func();
+            m_yield_disposition = CoroutineYieldDisposition::FINAL;
+            m_run_status = CoroutineStatus::CO_FINAL;
+        } catch (...) {
+
+            /**
+             * 无 Processer TLS 时 Context 捕不到当前协程；失败必须进入终态。
+             */
+            OnException();
+            throw;
+        }
+    });
     m_run_status = CoroutineStatus::CO_RUNNABLE;
 #ifdef BBT_COROUTINE_PROFILE
     g_bbt_profiler->OnEvent_CreateCoroutine();
 #endif
 }
 
+Coroutine::Coroutine(ExternalTag, ExternalExecutionSlot slot, std::string&& desc) noexcept
+    : m_id(_GenCoroutineId())
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+    , m_diag_flag(0)
+#endif
+    , m_is_external(true)
+    , m_desc(std::move(desc))
+{
+    ::new (std::addressof(m_storage.external)) ExternalExecutionSlot(slot);
+    if (slot.runtime != nullptr && slot.runtime->placement == ExternalPlacement::FixedWorker)
+        m_cfs.SetPinned(true);
+    m_run_status = CoroutineStatus::CO_RUNNABLE;
+#ifdef BBT_COROUTINE_PROFILE
+    g_bbt_profiler->OnEvent_CreateCoroutine();
+#endif
+}
+
+Coroutine::Ptr Coroutine::CreateExternal(ExternalExecutionSlot slot, const char* desc)
+{
+    /**
+     * 先在接管 slot 所有权前完成描述字符串分配，保证 new Coroutine 成功后无任何可能抛出的步骤，
+     * 避免异常展开导致 Coroutine 析构与调用方回滚双释放 slot.state/runtime。
+     */
+    std::string desc_str;
+    if (desc != nullptr && desc[0] != '\0')
+        desc_str.assign(desc);
+    return new Coroutine(ExternalTag{}, slot, std::move(desc_str));
+}
+
+bool Coroutine::IsFixedWorker() const noexcept
+{
+    return m_is_external && m_storage.external.runtime != nullptr
+           && m_storage.external.runtime->placement == ExternalPlacement::FixedWorker;
+}
+
+ProcesserId Coroutine::FixedWorkerId() const noexcept
+{
+    if (!IsFixedWorker())
+        return BBT_COROUTINE_INVALID_PROCESSER_ID;
+    return m_storage.external.runtime->fixed_worker_id;
+}
+
 Coroutine::~Coroutine()
 {
+    if (m_is_external) {
+        auto& ext = m_storage.external;
+        if (ext.runtime != nullptr) {
+            auto* rt = ext.runtime;
+            if (rt->active_timer)
+                g_bbt_poller->DeferDestroyEvent(std::move(rt->active_timer));
+            rt->active_wait_op.reset();
+            if (rt->control_block) {
+                std::lock_guard<std::mutex> lock(rt->control_block->mutex);
+                rt->control_block->terminal = true;
+                rt->control_block->co = nullptr;
+            }
+            if (rt->admitted && !rt->destroyed && ext.ops != nullptr && ext.state != nullptr) {
+                ScopedExecutionDomain domain(ExecutionDomain::ExternalCoroutine, this);
+                if (rt->context_constructed) {
+                    ext.ops->destroy(ext.state, rt->destroy_reason, rt->cleanup_exception);
+                } else if (ext.ops->destroy_unstarted != nullptr) {
+                    ext.ops->destroy_unstarted(ext.state);
+                }
+                rt->destroyed = true;
+            }
+            if (ext.ops != nullptr && ext.state != nullptr) {
+                if (rt->admitted) {
+                    ScopedExecutionDomain domain(ExecutionDomain::ExternalCoroutine, this);
+                    ext.ops->delete_storage(ext.state);
+                } else {
+                    ext.ops->delete_storage(ext.state);
+                }
+                ext.state = nullptr;
+            }
+            if (rt->admitted && rt->placement == ExternalPlacement::FixedWorker)
+                ExternalPinUntrackTask(rt->fixed_worker_id, rt->pin_generation);
+            delete rt;
+            ext.runtime = nullptr;
+        } else if (ext.ops != nullptr && ext.state != nullptr) {
+            ext.ops->delete_storage(ext.state);
+            ext.state = nullptr;
+        }
+        ext.~ExternalExecutionSlot();
+    } else {
+        m_storage.native.~Context();
+    }
+
     if (m_stats_scheduler != nullptr) {
         if (m_base_parked)
             m_stats_scheduler->m_base_blocked_coroutines.fetch_sub(1, std::memory_order_relaxed);
@@ -168,11 +253,13 @@ void Coroutine::Resume()
         resume_log, sizeof(resume_log), "[Coroutine::Resume] co=%llu", static_cast<unsigned long long>(GetId()));
     g_bbt_dbgp_full(resume_log);
 #endif
-    m_context.Resume();
+    ScopedExecutionDomain domain(ExecutionDomain::NativeCoroutine);
+    m_storage.native.Resume();
 }
 
 void Coroutine::Yield()
 {
+    Assert(!m_is_external);
     Assert(m_run_status == CoroutineStatus::CO_RUNNING);
     m_yield_disposition = CoroutineYieldDisposition::MANUAL;
     m_run_status = CoroutineStatus::CO_SUSPEND;
@@ -184,11 +271,12 @@ void Coroutine::Yield()
     std::snprintf(yield_log, sizeof(yield_log), "[Coroutine::Yield] co=%llu", static_cast<unsigned long long>(GetId()));
     g_bbt_dbgp_full(yield_log);
 #endif
-    m_context.Yield();
+    m_storage.native.Yield();
 }
 
 void Coroutine::_YieldArmedEvent()
 {
+    Assert(!m_is_external);
     Assert(m_run_status == CoroutineStatus::CO_RUNNING && m_await_event != nullptr);
     /**
      * 已登记的事件仍只能锁存通知；只有切回 worker 后 CommitPark 才允许发布恢复。
@@ -198,7 +286,7 @@ void Coroutine::_YieldArmedEvent()
 #ifdef BBT_COROUTINE_STRINGENT_DEBUG
     g_bbt_dbgmgr->OnEvent_YieldCo(this);
 #endif
-    m_context.Yield();
+    m_storage.native.Yield();
 }
 
 int Coroutine::YieldWithCallback(const CoroutineOnYieldCallback& cb)
@@ -245,7 +333,7 @@ int Coroutine::YieldWithCallback(const CoroutineOnYieldCallback& cb)
      */
     int ret = 0;
     try {
-        ret = m_context.YieldWithCallback(cb);
+        ret = m_storage.native.YieldWithCallback(cb);
     } catch (...) {
         _SetAwaitEvent(nullptr);
         m_yield_disposition = CoroutineYieldDisposition::MANUAL;
@@ -302,7 +390,7 @@ void Coroutine::YieldAndPushGCoQueue()
         static_cast<unsigned long long>(GetId()));
     g_bbt_dbgp_full(yieldpush_log);
 #endif
-    m_context.Yield();
+    m_storage.native.Yield();
 }
 
 CoroutineId Coroutine::GetId() const noexcept
@@ -425,62 +513,110 @@ std::shared_ptr<CoPollEvent> Coroutine::RegistCustom(int key, int timeout_ms)
     return ev;
 }
 
+namespace {
+
+enum class NativeOperationWait { Ready, Armed, Failed };
+
+} // namespace
+
+/**
+ * 计时器只经 Interrupt 请求原语仲裁，不占等待槽、不另行投递。
+ * 即使 StartListen 失败或抛出，已创建的 timer 也由调用方交回 poller。
+ */
+bool ArmOperationDeadline(
+    const std::shared_ptr<CoPollEvent>& event,
+    std::chrono::steady_clock::time_point deadline,
+    std::shared_ptr<bbt::pollevent::Event>& timer)
+{
+    const auto remaining =
+        std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+    if (remaining <= 0) {
+        event->Interrupt(POLL_EVENT_TIMEOUT);
+        return true;
+    }
+
+    timer = g_bbt_poller->CreateEvent(
+        -1, EventOpt::TIMEOUT, [weak = std::weak_ptr<CoPollEvent>(event)](int, short, bbt::pollevent::EventId) {
+            if (auto wait = weak.lock())
+                wait->Interrupt(POLL_EVENT_TIMEOUT);
+        });
+    return timer && timer->StartListen(remaining) == 0;
+}
+
 bool Coroutine::_ParkOperation(
     const std::shared_ptr<CoPollEvent>& event,
     std::chrono::steady_clock::time_point deadline,
     const std::function<bool()>& publish)
 {
-    using Clock = std::chrono::steady_clock;
     _SetAwaitEvent(event);
     if (!_RegistAwaitEvent())
         return false;
 
-    /**
-     * 定时器只提供中断，不占第二个等待槽，也不另行恢复协程。
-     */
     std::shared_ptr<bbt::pollevent::Event> timer;
-    auto disarm = [&]() {
-        event->UnRegist();
+    const auto clear_wait = [&]() {
 #ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
         _EndDiagPollWait();
 #endif
         _SetAwaitEvent(nullptr);
         m_parked_us = 0;
     };
-    bool ready = true;
-    bool park = false;
-    try {
-        if (deadline != Clock::time_point::max()) {
-            const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now()).count();
-            if (remaining <= 0) {
-                event->Interrupt(POLL_EVENT_TIMEOUT);
-            } else {
-                timer = g_bbt_poller->CreateEvent(
-                    -1,
-                    EventOpt::TIMEOUT,
-                    [weak = std::weak_ptr<CoPollEvent>(event)](int, short, bbt::pollevent::EventId) {
-                        if (auto wait = weak.lock())
-                            wait->Interrupt(POLL_EVENT_TIMEOUT);
-                    });
-                ready = timer && timer->StartListen(remaining) == 0;
-            }
-        }
-        if (ready)
-            park = publish();
-    } catch (...) {
-        disarm();
+    const auto finish_without_park = [&]() {
+        /**
+         * 原生 publish 返回 false 时由原语同步消费结果，即使它已锁存通知也无须恢复。
+         */
+        event->UnRegist();
+        clear_wait();
+    };
+    const auto revoke_after_timer_failure = [&]() {
+        /**
+         * 已登记的纯 custom 事件尚未 CommitPark：撤销失败说明首胜已 PENDING，
+         * 还没有 publish 可消费它，必须保留等待位并交给 CommitPark。
+         */
+        if (event->UnRegist() != 0)
+            return false;
+        clear_wait();
+        return true;
+    };
+    const auto retire_timer = [&]() {
         if (timer)
             g_bbt_poller->DeferDestroyEvent(std::move(timer));
-        throw;
+    };
+
+    auto wait = NativeOperationWait::Failed;
+    bool timer_ready = true;
+    if (deadline != std::chrono::steady_clock::time_point::max()) {
+        try {
+            timer_ready = ArmOperationDeadline(event, deadline, timer);
+        } catch (...) {
+            if (revoke_after_timer_failure()) {
+                retire_timer();
+                throw;
+            }
+            timer_ready = false;
+            wait = NativeOperationWait::Armed;
+        }
+        if (!timer_ready && wait != NativeOperationWait::Armed && !revoke_after_timer_failure())
+            wait = NativeOperationWait::Armed;
+    }
+    if (timer_ready) {
+        try {
+            wait = publish() ? NativeOperationWait::Armed : NativeOperationWait::Ready;
+        } catch (...) {
+            finish_without_park();
+            retire_timer();
+            throw;
+        }
     }
 
-    if (park)
+    /**
+     * 必须退出 catch 后再让出：恢复可能迁移线程，不能跨切栈持有活跃异常处理。
+     */
+    if (wait == NativeOperationWait::Armed)
         _YieldArmedEvent();
-    else
-        disarm();
-    if (timer)
-        g_bbt_poller->DeferDestroyEvent(std::move(timer));
-    return ready;
+    else if (wait == NativeOperationWait::Ready)
+        finish_without_park();
+    retire_timer();
+    return wait != NativeOperationWait::Failed;
 }
 
 int Coroutine::YieldUntilFdReadable(bbt::pollevent::evutil_socket_t fd)
@@ -780,6 +916,13 @@ void Coroutine::OnCoPollEvent(const CoPollEvent& ev, int event, int custom_key)
     const auto priority = _WaitResumePriority(resume_event);
     m_last_resume_event = resume_event;
 
+    if (bbt_unlikely(m_is_external) && m_storage.external.runtime != nullptr) {
+        if (ev.GetNotifyValue().HasValue())
+            m_storage.external.runtime->last_wake_payload = ev.GetNotifyValue();
+        else
+            m_storage.external.runtime->last_wake_payload.reset();
+    }
+
     /**
      * await_event 即将被消费清空，先把本次等待的 fd 与登记时采样的
      * 代际捕获下来——恢复后的 syscall 重试边界据此识别 close+reuse，
@@ -857,11 +1000,13 @@ bool Coroutine::FdWaitEpochValid(bbt::pollevent::evutil_socket_t fd) const noexc
 
 size_t Coroutine::GetStackSize() const noexcept
 {
-    return m_context.GetStackSize();
+    return m_is_external ? 0 : m_storage.native.GetStackSize();
 }
 
 int CoSleepMs(int ms)
 {
+    if (IsInExternalExecutionDomain())
+        return -1;
     AssertWithInfo(g_bbt_tls_coroutine_co != nullptr, "must be in coroutine context");
     if (ms <= 0)
         return -1;

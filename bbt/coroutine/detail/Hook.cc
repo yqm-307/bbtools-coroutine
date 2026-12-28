@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include <bbt/coroutine/detail/Hook.hpp>
+#include <bbt/coroutine/detail/ExternalContextDetail.hpp>
 #include <bbt/coroutine/detail/DnsResolver.hpp>
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/detail/CoPoller.hpp>
@@ -1494,6 +1495,9 @@ struct hostent* Hook_GetHostByAddr(const void* addr, socklen_t len, int type)
 
 int socket(int domain, int type, int protocol)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain())
+        return g_bbt_sys_hook_socket_func(domain, type, protocol);
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_socket_func(domain, type, protocol);
 
@@ -1502,6 +1506,11 @@ int socket(int domain, int type, int protocol)
 
 int connect(int socket, const struct sockaddr* address, socklen_t address_len)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_connect_func(socket, address, address_len);
 
@@ -1519,6 +1528,11 @@ int close(int fd)
 
 unsigned int sleep(unsigned int sec)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return sec;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_sleep_func(sec);
 
@@ -1527,6 +1541,11 @@ unsigned int sleep(unsigned int sec)
 
 ssize_t read(int fd, void* buf, size_t nbytes)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_read_func(fd, buf, nbytes);
 
@@ -1535,6 +1554,11 @@ ssize_t read(int fd, void* buf, size_t nbytes)
 
 ssize_t write(int fd, const void* buf, size_t n)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_write_func(fd, buf, n);
 
@@ -1543,6 +1567,11 @@ ssize_t write(int fd, const void* buf, size_t n)
 
 int accept(int fd, __SOCKADDR_ARG addr, socklen_t* __restrict addr_len)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_accept_func(fd, addr, addr_len);
 
@@ -1551,6 +1580,10 @@ int accept(int fd, __SOCKADDR_ARG addr, socklen_t* __restrict addr_len)
 
 ssize_t send(int fd, const void* buf, size_t len, int flags)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
 
     if (!g_bbt_tls_helper->EnableUseCo()) {
         return g_bbt_sys_hook_send_func(fd, buf, len, flags);
@@ -1561,6 +1594,10 @@ ssize_t send(int fd, const void* buf, size_t len, int flags)
 
 ssize_t recv(int fd, void* buf, size_t len, int flags)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
 
     if (!g_bbt_tls_helper->EnableUseCo()) {
         return g_bbt_sys_hook_recv_func(fd, buf, len, flags);
@@ -1571,6 +1608,11 @@ ssize_t recv(int fd, void* buf, size_t len, int flags)
 
 ssize_t sendto(int fd, const void* buf, size_t len, int flags, const struct sockaddr* dest_addr, socklen_t addrlen)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_sendto_func(fd, buf, len, flags, dest_addr, addrlen);
 
@@ -1579,6 +1621,11 @@ ssize_t sendto(int fd, const void* buf, size_t len, int flags, const struct sock
 
 ssize_t recvfrom(int fd, void* buf, size_t len, int flags, struct sockaddr* src_addr, socklen_t* addrlen)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_recvfrom_func(fd, buf, len, flags, src_addr, addrlen);
 
@@ -1587,6 +1634,11 @@ ssize_t recvfrom(int fd, void* buf, size_t len, int flags, struct sockaddr* src_
 
 ssize_t recvmsg(int fd, struct msghdr* message, int flags)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_recvmsg_func(fd, message, flags);
 
@@ -1595,6 +1647,11 @@ ssize_t recvmsg(int fd, struct msghdr* message, int flags)
 
 ssize_t sendmsg(int fd, const struct msghdr* message, int flags)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_sendmsg_func(fd, message, flags);
 
@@ -1603,6 +1660,11 @@ ssize_t sendmsg(int fd, const struct msghdr* message, int flags)
 
 ssize_t readv(int fd, const struct iovec* iov, int iovcnt)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_readv_func(fd, iov, iovcnt);
 
@@ -1611,6 +1673,11 @@ ssize_t readv(int fd, const struct iovec* iov, int iovcnt)
 
 ssize_t writev(int fd, const struct iovec* iov, int iovcnt)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_writev_func(fd, iov, iovcnt);
 
@@ -1619,6 +1686,11 @@ ssize_t writev(int fd, const struct iovec* iov, int iovcnt)
 
 int accept4(int fd, __SOCKADDR_ARG addr, socklen_t* __restrict addr_len, int flags)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo()) {
         if (g_bbt_sys_hook_accept4_func)
             return g_bbt_sys_hook_accept4_func(fd, addr, addr_len, flags);
@@ -1639,6 +1711,11 @@ int accept4(int fd, __SOCKADDR_ARG addr, socklen_t* __restrict addr_len, int fla
 
 int usleep(useconds_t usec)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_usleep_func(usec);
 
@@ -1647,6 +1724,11 @@ int usleep(useconds_t usec)
 
 int nanosleep(const struct timespec* req, struct timespec* rem)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_nanosleep_func(req, rem);
 
@@ -1655,6 +1737,10 @@ int nanosleep(const struct timespec* req, struct timespec* rem)
 
 int clock_nanosleep(clockid_t clock_id, int flags, const struct timespec* req, struct timespec* rem)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        return EOPNOTSUPP;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_clock_nanosleep_func(clock_id, flags, req, rem);
 
@@ -1663,6 +1749,11 @@ int clock_nanosleep(clockid_t clock_id, int flags, const struct timespec* req, s
 
 int poll(struct pollfd* fds, nfds_t nfds, int timeout_ms)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_poll_func(fds, nfds, timeout_ms);
 
@@ -1671,6 +1762,11 @@ int poll(struct pollfd* fds, nfds_t nfds, int timeout_ms)
 
 int select(int nfds, fd_set* read_fds, fd_set* write_fds, fd_set* except_fds, struct timeval* timeout)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_select_func(nfds, read_fds, write_fds, except_fds, timeout);
 
@@ -1685,6 +1781,10 @@ int pselect(
     const struct timespec* timeout,
     const sigset_t* sigmask)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
 
     /**
      * 非协程直通原函数（含 sigmask 语义）
@@ -1697,6 +1797,9 @@ int pselect(
 
 int getaddrinfo(const char* node, const char* service, const struct addrinfo* req, struct addrinfo** res)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain())
+        return EAI_FAIL;
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_getaddrinfo_func(node, service, req, res);
 
@@ -1706,6 +1809,9 @@ int getaddrinfo(const char* node, const char* service, const struct addrinfo* re
 int getnameinfo(
     const struct sockaddr* sa, socklen_t salen, char* host, socklen_t hostlen, char* serv, socklen_t servlen, int flags)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain())
+        return EAI_FAIL;
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_getnameinfo_func(sa, salen, host, hostlen, serv, servlen, flags);
 
@@ -1714,6 +1820,11 @@ int getnameinfo(
 
 struct hostent* gethostbyname(const char* name)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        h_errno = NO_RECOVERY;
+        return nullptr;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_gethostbyname_func(name);
 
@@ -1722,6 +1833,11 @@ struct hostent* gethostbyname(const char* name)
 
 struct hostent* gethostbyaddr(const void* addr, socklen_t len, int type)
 {
+    if (bbt::co::detail::IsInExternalExecutionDomain()) {
+        h_errno = NO_RECOVERY;
+        return nullptr;
+    }
+
     if (!g_bbt_tls_helper->EnableUseCo())
         return g_bbt_sys_hook_gethostbyaddr_func(addr, len, type);
 

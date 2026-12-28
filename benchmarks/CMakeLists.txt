@@ -24,6 +24,12 @@ target_link_libraries(benchmark_coroutine ${MY_LIBS})
 add_executable(benchmark_pure_wait benchmark_pure_wait.cc)
 target_link_libraries(benchmark_pure_wait ${MY_LIBS})
 
+# R9 专项仅显式执行，不替换现有 CI 与其基准。
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(benchmark_native_paths benchmark_native_paths.cc)
+    target_link_libraries(benchmark_native_paths ${MY_LIBS})
+endif()
+
 add_executable(benchmark_copool benchmark_copool.cc)
 target_link_libraries(benchmark_copool ${MY_LIBS})
 

@@ -1,7 +1,9 @@
 #include <bbt/coroutine/sync/CoSignal.hpp>
 #include <limits>
+#include <bbt/coroutine/ExternalSync.hpp>
 #include <bbt/coroutine/detail/CoPollEvent.hpp>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
+#include <bbt/coroutine/detail/ExternalContextDetail.hpp>
 #include <bbt/coroutine/detail/LocalThread.hpp>
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/diagnostic/detail/SyncWaitDiagnostics.hpp>
@@ -123,7 +125,11 @@ WaitStatus CoSignal::Wait(const WaitOptions& options)
         RecordBaseStat(BaseStatsCounter::SignalFailed);
         throw;
     }
-    _Unsubscribe(*entry);
+    /**
+     * 计时准备失败前的首胜仍可恢复本轮；此时未发布订阅。
+     */
+    if (entry)
+        _Unsubscribe(*entry);
     const auto event = co->GetLastResumeEvent();
     if (event & detail::POLL_EVENT_CANCELLED) {
         RecordBaseStat(BaseStatsCounter::SignalCancelled);
@@ -168,3 +174,130 @@ void CoSignal::_Unsubscribe(Registration& entry) noexcept
 }
 
 } // namespace bbt::co::sync
+
+namespace bbt::co {
+
+namespace detail {
+
+class ExternalSyncAccess::SignalWaitOp final : public ExternalWaitOp {
+public:
+    SignalWaitOp(sync::CoSignal::SPtr signal, WaitOptions options) noexcept
+        : m_signal(std::move(signal))
+        , m_deadline(options.deadline)
+    {
+    }
+
+    ~SignalWaitOp() override { CleanupSubscription(); }
+
+    ExternalFastOutcome TryFastComplete(Coroutine& co, ExternalResumeInput& out_input) override
+    {
+        RecordBaseStat(BaseStatsCounter::SignalWait);
+        if (!m_signal) {
+            RecordBaseStat(BaseStatsCounter::SignalFailed);
+            out_input.reason = ExternalResumeReason::WaitFailed;
+            out_input.error_code = -1;
+            return ExternalFastOutcome::Failed;
+        }
+        if (co.IsCancelRequested()) {
+            RecordBaseStat(BaseStatsCounter::SignalCancelled);
+            out_input.reason = ExternalResumeReason::WaitCancelled;
+            out_input.wake_events = POLL_EVENT_CANCELLED;
+            return ExternalFastOutcome::Completed;
+        }
+        if (m_deadline != Deadline::max()) {
+            const auto now = std::chrono::steady_clock::now();
+            if (m_deadline <= now) {
+                RecordBaseStat(BaseStatsCounter::SignalTimedOut);
+                out_input.reason = ExternalResumeReason::WaitTimedOut;
+                out_input.wake_events = POLL_EVENT_TIMEOUT;
+                return ExternalFastOutcome::Completed;
+            }
+            const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(m_deadline - now).count();
+            if (remaining >= std::numeric_limits<int>::max())
+                m_deadline = Deadline::max();
+        }
+        if (m_signal->m_notified.load(std::memory_order_acquire)) {
+            RecordBaseStat(BaseStatsCounter::SignalFastCompleted);
+            RecordBaseStat(BaseStatsCounter::SignalCompleted);
+            out_input.reason = ExternalResumeReason::WaitCompleted;
+            out_input.wake_events = POLL_EVENT_CUSTOM;
+            return ExternalFastOutcome::Completed;
+        }
+        return ExternalFastOutcome::NeedWait;
+    }
+
+    std::shared_ptr<CoPollEvent>
+    CreateEvent(Coroutine& co, std::chrono::steady_clock::time_point& out_deadline) override
+    {
+        out_deadline = m_deadline;
+        return MakeCustomEvent<sync::CoSignal::Registration>(co);
+    }
+
+    ExternalPublishOutcome Publish(Coroutine&, const std::shared_ptr<CoPollEvent>& event, ExternalResumeInput&) override
+    {
+        auto reg = std::static_pointer_cast<sync::CoSignal::Registration>(event);
+        if (m_signal->_Subscribe(reg)) {
+            m_entry = std::move(reg);
+            m_active_gauge = true;
+            RecordBaseStat(BaseStatsCounter::SignalActive, 1);
+        } else {
+            /**
+             * 与原生 CoSignal::Wait 同口径：刚在锁前被广播，锁存 CUSTOM；
+             * 若取消/超时已先胜 PENDING，Trigger 返回 -1 不改写首胜。
+             */
+            event->Trigger(POLL_EVENT_CUSTOM);
+        }
+        return ExternalPublishOutcome::Armed;
+    }
+
+    void OnDisarm(Coroutine&) noexcept override
+    {
+        CleanupSubscription();
+        RecordBaseStat(BaseStatsCounter::SignalFailed);
+    }
+
+    ExternalWakeStep
+    OnWake(Coroutine&, int resume_events, std::optional<CoEventValue>, ExternalResumeInput& out_input) override
+    {
+        CleanupSubscription();
+        out_input.wake_events = resume_events;
+        if (resume_events & POLL_EVENT_CANCELLED) {
+            RecordBaseStat(BaseStatsCounter::SignalCancelled);
+            out_input.reason = ExternalResumeReason::WaitCancelled;
+        } else if (resume_events & POLL_EVENT_TIMEOUT) {
+            RecordBaseStat(BaseStatsCounter::SignalTimedOut);
+            out_input.reason = ExternalResumeReason::WaitTimedOut;
+        } else {
+            RecordBaseStat(BaseStatsCounter::SignalCompleted);
+            out_input.reason = ExternalResumeReason::WaitCompleted;
+        }
+        return ExternalWakeStep::Deliver;
+    }
+
+private:
+    void CleanupSubscription() noexcept
+    {
+        if (m_entry && m_signal)
+            m_signal->_Unsubscribe(*m_entry);
+        m_entry.reset();
+        if (m_active_gauge) {
+            m_active_gauge = false;
+            RecordBaseStat(BaseStatsCounter::SignalActive, -1);
+        }
+    }
+
+    sync::CoSignal::SPtr m_signal;
+    Deadline m_deadline;
+    std::shared_ptr<sync::CoSignal::Registration> m_entry;
+    bool m_active_gauge{false};
+};
+
+} // namespace detail
+
+ExternalWaitRequest ExternalWaitSignal(sync::CoSignal::SPtr signal, const WaitOptions& options)
+{
+    return detail::ExternalSubmitHooks::MakeWaitRequest(
+        std::make_unique<detail::ExternalSyncAccess::SignalWaitOp>(std::move(signal), options));
+}
+
+} // namespace bbt::co

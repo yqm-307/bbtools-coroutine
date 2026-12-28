@@ -133,6 +133,7 @@ private:
 
 template <class TItem, int Max> class ChannelCore : public std::enable_shared_from_this<ChannelCore<TItem, Max>> {
     friend class CoSelect;
+    friend struct detail::ExternalSyncAccess;
     static_assert(Max >= 0, "Channel capacity must be non-negative");
     enum class State { Pending, Matched, Completed, Failed, Closed, Cancelled, TimedOut, Unavailable };
     enum class Attempt { Done, Prepare, Arm, Register, Park };
@@ -196,6 +197,8 @@ public:
 
     int Send(const TItem& item, Mode mode, int timeout = 0)
     try {
+        if (detail::IsInExternalExecutionDomain() && mode != Mode::Immediate)
+            return Result(State::Unavailable);
         auto* co = CurrentCoroutine();
         {
             std::lock_guard<std::mutex> lock(m_mutex);
@@ -238,6 +241,8 @@ public:
 
     template <class Deliver> int Receive(Deliver deliver, Mode mode, int timeout = 0, bool all = false)
     try {
+        if (detail::IsInExternalExecutionDomain() && mode != Mode::Immediate)
+            return Result(State::Unavailable);
         /**
          * 缓冲即时读用栈 Operation；未命中时在 Admit 内结算，命中时在锁外交付后结算。
          */
@@ -821,6 +826,23 @@ private:
             receiver.state = state;
             if (state == State::Completed)
                 _RecordResultLocked(false, state, receiver.blocked);
+            if (sender)
+                sender->state = state;
+        }
+        if (sender)
+            Signal(sender, detail::POLL_EVENT_CUSTOM);
+    }
+
+    void FinishExternal(Operation& receiver, State state) noexcept
+    {
+        auto sender = receiver.sender;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+#ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
+            receiver.diag_wait.End();
+#endif
+            receiver.state = state;
+            _RecordResultLocked(false, state, receiver.blocked);
             if (sender)
                 sender->state = state;
         }
