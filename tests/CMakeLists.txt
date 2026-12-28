@@ -508,45 +508,6 @@ endif()
 # 驱动模式不能在同一可执行内切换：NO_LOOP + LoopOnce 单列进程
 bbt_unit_test(Test_scheduler_noloop TIMEOUT 20 LABELS "unit")
 
-# 外部执行体阶段 2 验证（零 Lua 依赖；每模式独立进程满足一次 Start 契约）
-set(_ext_ctx_modes cfs_queue pre_start lifecycle_single domain_isolation fixed_worker_steal shrink_competition
-    wait_protocol mode_thread mode_noloop)
-set(_ext_ctx_mode_args
-    "cfs_queue:--run_test=external_context/cfs_queue"
-    "pre_start:--run_test=external_context/pre_start"
-    "lifecycle_single:--run_test=external_context/lifecycle_single"
-    "domain_isolation:--run_test=external_context/domain_isolation"
-    "fixed_worker_steal:--run_test=external_context/fixed_worker_steal"
-    "shrink_competition:--run_test=external_context/shrink_competition"
-    "wait_protocol:--run_test=external_context/wait_protocol"
-    "mode_thread:--run_test=external_context/mode_thread"
-    "mode_noloop:--run_test=external_context/mode_noloop")
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    list(APPEND _ext_ctx_modes mode_loop)
-    list(APPEND _ext_ctx_mode_args "mode_loop:--run_test=external_context/mode_loop")
-endif()
-bbt_unit_test(Test_external_context
-    MODES ${_ext_ctx_modes}
-    MODE_ARGS ${_ext_ctx_mode_args}
-    TIMEOUT 45 LABELS "unit;integration")
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_options(Test_external_context PRIVATE "-Wl,--export-dynamic")
-endif()
-
-# 外部执行体共享四类同步原语验证（零 Lua 依赖；每模式独立进程满足一次 Start 契约）
-bbt_unit_test(Test_external_sync
-    MODES signal_w1 signal_w2 mutex_contention chan_zero chan_buffered select_interop
-    MODE_ARGS "signal_w1:--run_test=external_sync/signal_w1"
-              "signal_w2:--run_test=external_sync/signal_w2"
-              "mutex_contention:--run_test=external_sync/mutex_contention"
-              "chan_zero:--run_test=external_sync/chan_zero"
-              "chan_buffered:--run_test=external_sync/chan_buffered"
-              "select_interop:--run_test=external_sync/select_interop"
-    TIMEOUT 45 LABELS "unit;integration")
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_options(Test_external_sync PRIVATE "-Wl,--export-dynamic")
-endif()
-
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # 跨 DSO：a 构造载荷、b 读取；两侧 traits 依赖公共头的显式登记 ID
     add_library(coeventvalue_dso_a SHARED coroutine/coeventvalue_dso_a.cc)
@@ -583,8 +544,6 @@ set(BBT_PUBLIC_HEADERS
     bbt/coroutine/object/MemberBase.hpp
     bbt/coroutine/pool/CoPool.hpp
     bbt/coroutine/detail/Scheduler.hpp
-    bbt/coroutine/ExternalContext.hpp
-    bbt/coroutine/ExternalSync.hpp
     bbt/coroutine/coroutine.hpp
 )
 set(BBT_PUBLIC_HEADER_TUS "")
@@ -739,101 +698,4 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux"
         ENVIRONMENT "STACK_BUDGET_TEST_ROOT=${PROJECT_BINARY_DIR}/stack_budget_python;STACK_BUDGET_TEST_COMPILER=${CMAKE_CXX_COMPILER}")
 else()
     message(STATUS "coroutine.stack_budget_static: UNSUPPORTED compiler/platform (runtime tests unchanged)")
-endif()
-
-################################################################
-# 可选真实 Lua 5.4.9 外部协程集成测试与混合负载基准（默认关闭，不自动探测）
-################################################################
-option(BBT_ENABLE_LUA_TESTS "Build real Lua 5.4.9 external-coroutine integration tests" OFF)
-set(BBT_LUA_INCLUDE_DIR "" CACHE PATH "Path to real C Lua 5.4.9 header directory")
-set(BBT_LUA_LIBRARY "" CACHE FILEPATH "Path to real C Lua 5.4.9 static library")
-
-if(BBT_ENABLE_LUA_TESTS)
-    if(NOT BBT_LUA_INCLUDE_DIR OR NOT IS_DIRECTORY "${BBT_LUA_INCLUDE_DIR}")
-        message(FATAL_ERROR
-            "BBT_ENABLE_LUA_TESTS=ON requires BBT_LUA_INCLUDE_DIR pointing to an existing Lua 5.4.9 header directory")
-    endif()
-    foreach(_lua_hdr lua.h lauxlib.h lualib.h)
-        if(NOT EXISTS "${BBT_LUA_INCLUDE_DIR}/${_lua_hdr}")
-            message(FATAL_ERROR
-                "BBT_ENABLE_LUA_TESTS=ON: missing required header ${_lua_hdr} in BBT_LUA_INCLUDE_DIR=${BBT_LUA_INCLUDE_DIR}")
-        endif()
-    endforeach()
-    if(NOT BBT_LUA_LIBRARY OR NOT EXISTS "${BBT_LUA_LIBRARY}" OR IS_DIRECTORY "${BBT_LUA_LIBRARY}")
-        message(FATAL_ERROR
-            "BBT_ENABLE_LUA_TESTS=ON requires BBT_LUA_LIBRARY pointing to an existing Lua 5.4.9 library file")
-    endif()
-
-    file(READ "${BBT_LUA_INCLUDE_DIR}/lua.h" _bbt_lua_header_text)
-    if(NOT _bbt_lua_header_text MATCHES "#define[ \t]+LUA_VERSION_NUM[ \t]+504"
-       OR NOT _bbt_lua_header_text MATCHES "#define[ \t]+LUA_VERSION_RELEASE[ \t]+\"9\""
-       OR NOT (_bbt_lua_header_text MATCHES "#define[ \t]+LUA_VERSION_RELEASE_NUM[ \t]+\\(LUA_VERSION_NUM \\* 100 \\+ 9\\)"
-               OR _bbt_lua_header_text MATCHES "#define[ \t]+LUA_VERSION_RELEASE_NUM[ \t]+50409"))
-        message(FATAL_ERROR
-            "BBT_ENABLE_LUA_TESTS=ON requires real Lua 5.4.9 headers (LUA_VERSION_NUM=504, release 9) in ${BBT_LUA_INCLUDE_DIR}/lua.h")
-    endif()
-
-    set(_bbt_lua_extra_libs "${BBT_LUA_LIBRARY}" ${CMAKE_DL_LIBS})
-    if(UNIX)
-        list(APPEND _bbt_lua_extra_libs m)
-    endif()
-
-    # 配置期真实编译并链接最小探针：校验 Lua 5.4.9 头文件版本宏及所需 Lua 5.4 C API 符号的链接兼容性，
-    # 拒绝空归档、非 Lua 静态库或缺失核心符号的制品；静态库本体的精确补丁版本由所提供制品来源保证。
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-        "${BBT_LUA_INCLUDE_DIR}/lua.h"
-        "${BBT_LUA_LIBRARY}")
-    set(_bbt_lua_probe_dir "${PROJECT_BINARY_DIR}/lua_probe")
-    file(MAKE_DIRECTORY "${_bbt_lua_probe_dir}")
-    set(_bbt_lua_probe_src "${_bbt_lua_probe_dir}/lua_link_probe.cc")
-    file(WRITE "${_bbt_lua_probe_src}"
-        "extern \"C\" {\n"
-        "#include <lauxlib.h>\n"
-        "#include <lua.h>\n"
-        "#include <lualib.h>\n"
-        "}\n"
-        "static_assert(LUA_VERSION_NUM == 504 && LUA_VERSION_RELEASE_NUM == 50409,\n"
-        "              \"BBT_ENABLE_LUA_TESTS requires real Lua 5.4.9 headers\");\n"
-        "int main() {\n"
-        "    volatile auto p_newstate = &lua_newstate;\n"
-        "    volatile auto p_resume = &lua_resume;\n"
-        "    volatile auto p_yieldk = &lua_yieldk;\n"
-        "    volatile auto p_closethread = &lua_closethread;\n"
-        "    volatile auto p_openlibs = &luaL_openlibs;\n"
-        "    const lua_Number ver = lua_version(nullptr);\n"
-        "    return (p_newstate && p_resume && p_yieldk && p_closethread && p_openlibs && ver > 0) ? 0 : 1;\n"
-        "}\n")
-    unset(_bbt_lua_probe_ok CACHE)
-    try_compile(_bbt_lua_probe_ok
-        "${_bbt_lua_probe_dir}/build"
-        "${_bbt_lua_probe_src}"
-        CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${BBT_LUA_INCLUDE_DIR}"
-        LINK_LIBRARIES ${_bbt_lua_extra_libs}
-        CXX_STANDARD 17
-        CXX_STANDARD_REQUIRED ON
-        OUTPUT_VARIABLE _bbt_lua_probe_out)
-    if(NOT _bbt_lua_probe_ok)
-        message(FATAL_ERROR
-            "BBT_ENABLE_LUA_TESTS=ON: Lua 5.4.9 compile+link probe failed for "
-            "BBT_LUA_INCLUDE_DIR=${BBT_LUA_INCLUDE_DIR}, BBT_LUA_LIBRARY=${BBT_LUA_LIBRARY}:\n${_bbt_lua_probe_out}")
-    endif()
-
-    add_executable(Test_lua_external_integration lua/Test_lua_external_integration.cc)
-    target_include_directories(Test_lua_external_integration PRIVATE "${BBT_LUA_INCLUDE_DIR}")
-    target_link_libraries(Test_lua_external_integration PRIVATE ${MY_LIBS} ${_bbt_lua_extra_libs})
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        target_link_options(Test_lua_external_integration PRIVATE "-Wl,--export-dynamic")
-    endif()
-
-    foreach(_lua_mode vm_mutex_signal chan_select_interop shutdown_and_faults teardown_registry_faults)
-        add_test(NAME coroutine.lua_external_${_lua_mode}
-            COMMAND Test_lua_external_integration "--run_test=lua_external/${_lua_mode}")
-        set_tests_properties(coroutine.lua_external_${_lua_mode} PROPERTIES
-            TIMEOUT 60
-            LABELS "integration")
-    endforeach()
-
-    add_executable(Bench_lua_mixed_load lua/Bench_lua_mixed_load.cc)
-    target_include_directories(Bench_lua_mixed_load PRIVATE "${BBT_LUA_INCLUDE_DIR}")
-    target_link_libraries(Bench_lua_mixed_load PRIVATE ${MY_LIBS} ${_bbt_lua_extra_libs})
 endif()

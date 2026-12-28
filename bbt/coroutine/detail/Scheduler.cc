@@ -16,7 +16,6 @@
 #include <bbt/core/clock/Clock.hpp>
 #include <bbt/core/Attribute.hpp>
 #include <bbt/coroutine/detail/Scheduler.hpp>
-#include <bbt/coroutine/detail/ExternalContextDetail.hpp>
 #include <bbt/coroutine/detail/Processer.hpp>
 #include <bbt/coroutine/detail/CoPoller.hpp>
 #include <bbt/coroutine/detail/DriverWakeDeferral.hpp>
@@ -249,93 +248,6 @@ void Scheduler::RegistCoroutineTaskOn(
 #endif
 }
 
-bool Scheduler::_SubmitExternalCoroutine(
-    const ExternalTaskOptions& options, std::unique_ptr<Coroutine> coroutine, std::string& out_error)
-{
-    m_base_submitted_total.fetch_add(1, std::memory_order_relaxed);
-    Processer::SPtr admitted;
-    bool tracked_pin = false;
-    try {
-        if (!IsInitialized()) {
-            out_error = "scheduler not initialized";
-            m_base_rejected_total.fetch_add(1, std::memory_order_relaxed);
-            return false;
-        }
-
-        coroutine->m_stats_scheduler = this;
-        m_base_live_coroutines.fetch_add(1, std::memory_order_relaxed);
-
-        if (options.placement == ExternalPlacement::FixedWorker) {
-            const auto& token = options.worker_pin;
-            std::lock_guard<std::mutex> lifecycle_lock(m_lifecycle_mutex);
-            Processer::SPtr proc;
-            {
-                std::lock_guard<std::mutex> map_lock(m_processer_map_mutex);
-                auto it = m_processer_map.find(token.worker_id);
-                if (it != m_processer_map.end())
-                    proc = it->second;
-            }
-            if (proc == nullptr) {
-                out_error = "fixed target worker is not active";
-                m_base_rejected_total.fetch_add(1, std::memory_order_relaxed);
-                return false;
-            }
-            if (!ExternalPinValidateAndTrackTaskLocked(token)) {
-                out_error = "invalid or released worker pin token";
-                m_base_rejected_total.fetch_add(1, std::memory_order_relaxed);
-                return false;
-            }
-            tracked_pin = true;
-            coroutine->m_storage.external.runtime->admitted = true;
-            admitted = AdmitFirstSubmit(m_global_queue_mutex, coroutine, [&](Coroutine::Ptr co) {
-                return proc->AddCoroutineTask(CO_PRIORITY_NORMAL, co) ? std::move(proc) : nullptr;
-            });
-            if (admitted == nullptr) {
-                coroutine->m_storage.external.runtime->admitted = false;
-                ExternalPinUntrackTask(token.worker_id, token.generation);
-                tracked_pin = false;
-                out_error = "fixed target worker rejected admission";
-                m_base_rejected_total.fetch_add(1, std::memory_order_relaxed);
-                return false;
-            }
-        } else {
-            coroutine->m_storage.external.runtime->admitted = true;
-            admitted = AdmitFirstSubmit(m_global_queue_mutex, coroutine, [&](Coroutine::Ptr co) {
-                return _LoadBlance2Proc(CO_PRIORITY_NORMAL, co);
-            });
-            if (admitted == nullptr) {
-                coroutine->m_storage.external.runtime->admitted = false;
-                out_error = "scheduler rejected external coroutine task";
-                m_base_rejected_total.fetch_add(1, std::memory_order_relaxed);
-                return false;
-            }
-        }
-    } catch (const std::exception& ex) {
-        if (coroutine != nullptr && coroutine->m_storage.external.runtime != nullptr)
-            coroutine->m_storage.external.runtime->admitted = false;
-        if (tracked_pin)
-            ExternalPinUntrackTask(options.worker_pin.worker_id, options.worker_pin.generation);
-        out_error = ex.what();
-        m_base_rejected_total.fetch_add(1, std::memory_order_relaxed);
-        return false;
-    } catch (...) {
-        if (coroutine != nullptr && coroutine->m_storage.external.runtime != nullptr)
-            coroutine->m_storage.external.runtime->admitted = false;
-        if (tracked_pin)
-            ExternalPinUntrackTask(options.worker_pin.worker_id, options.worker_pin.generation);
-        out_error = "unknown error admitting external coroutine";
-        m_base_rejected_total.fetch_add(1, std::memory_order_relaxed);
-        return false;
-    }
-
-    m_base_admitted_total.fetch_add(1, std::memory_order_relaxed);
-    admitted->_WakeDriver();
-#ifdef BBT_COROUTINE_PROFILE
-    g_bbt_profiler->OnEvent_RegistCoroutine();
-#endif
-    return true;
-}
-
 std::vector<ProcesserId> Scheduler::GetWorkerProcesserIds()
 {
     if (!IsInitialized())
@@ -423,7 +335,7 @@ ProcesserDriverStatus Scheduler::UnregisterProcesserDriver(const ProcesserDriver
      * 文——同步解绑要等 callback lease 归零，在这些上下文等待等于等
      * 自己。持该代 lease 的线程在 Processer 内部按同代身份再查一次。
      */
-    if ((g_bbt_tls_helper->EnableUseCo() && g_bbt_tls_coroutine_co != nullptr) || IsInExternalExecutionDomain())
+    if (g_bbt_tls_helper->EnableUseCo() && g_bbt_tls_coroutine_co != nullptr)
         return ProcesserDriverStatus::SelfDetach;
     auto local_proc = Processer::TryGetLocalProcesser();
     if (local_proc != nullptr && local_proc->GetId() == token.m_processer_id)
@@ -654,28 +566,10 @@ void Scheduler::OnActiveCoroutine(CoroutinePriority priority, Coroutine::Ptr cor
     AssertWithInfo(coroutine != nullptr, "coroutine is nullptr!");
 
     /**
-     * 固定归属任务只能回到其所属 Worker 的本地队列；严禁退回全局队列或落在其它线程。
-     */
-    auto local_processer = Processer::TryGetLocalProcesser();
-    if (bbt_unlikely(coroutine->IsFixedWorker())) {
-        const ProcesserId owner_id = coroutine->FixedWorkerId();
-        if (local_processer != nullptr && local_processer->GetId() == owner_id) {
-            if (!local_processer->_EnqueueAdmitted(priority, coroutine, false))
-                std::terminate();
-            return;
-        }
-        auto owner = _FindActiveProcesser(owner_id);
-        if (owner == nullptr || !owner->_EnqueueAdmitted(priority, coroutine, true))
-            std::terminate();
-        if (!DriverWakeBatch::Defer(owner_id))
-            owner->_WakeDriver();
-        return;
-    }
-
-    /**
      * 当前 worker 的 admission 成功时就地入队，避免唤醒任务绕行 global；
      * notify=false 保持当前 worker 的通知语义，关闭 admission 仍回退 global。
      */
+    auto local_processer = Processer::TryGetLocalProcesser();
     if (local_processer != nullptr && local_processer->_EnqueueAdmitted(priority, coroutine, false))
         return;
 
@@ -1229,7 +1123,7 @@ ProcesserResizeResult
 Scheduler::_CommitShrinkLocked(size_t need, size_t target, std::vector<Processer::SPtr>& out_notify)
 {
 
-    /**
+    /*
      * 缩容提交：先挑候选（Active 且无 driver 归属），构造好新 map/snapshot 再一次性
      * 提交。DriverBound/SelfRetire/Busy 三个拒绝码都在改动 map/snapshot/target 之前返回。
      */
@@ -1239,16 +1133,13 @@ Scheduler::_CommitShrinkLocked(size_t need, size_t target, std::vector<Processer
     std::lock_guard<std::mutex> lock(m_processer_map_mutex);
     const ProcesserList& active = *m_active_snapshot;
 
-    /**
-     * 候选必须 active 且没有 Bound/Failed/Detaching 的 driver 归属，也没有外部归属绑定；
-     * 先按 driver 归属判定 DriverBound（不把驱动拒绝误报为外部绑定），再排除外部绑定，
-     * 仅因外部绑定不足时返回既有 Busy 并记录 ExternalPin 受限原因。
+    /*
+     * 候选必须 active 且没有 Bound/Failed/Detaching 的 driver 归属；
+     * slot 非空即 pin，直到同代解绑真正清槽。
      */
-    std::vector<Processer::SPtr> no_driver_candidates;
     std::vector<Processer::SPtr> candidates;
     std::vector<Processer::SPtr> selected;
     try {
-        no_driver_candidates.reserve(active.size());
         candidates.reserve(active.size());
         for (const auto& proc : active) {
             if (proc == nullptr)
@@ -1257,21 +1148,11 @@ Scheduler::_CommitShrinkLocked(size_t need, size_t target, std::vector<Processer
                 continue;
             if (proc->_HasDriverOwnership())
                 continue;
-            no_driver_candidates.push_back(proc);
-            if (ExternalPinHasWorkerPinnedLocked(proc->GetId()))
-                continue;
             candidates.push_back(proc);
         }
 
-        if (no_driver_candidates.size() < need) {
-            ExternalPinSetLastShrinkRestriction(ExternalShrinkRestriction::DriverBound);
+        if (candidates.size() < need)
             return ProcesserResizeResult::DriverBound;
-        }
-
-        if (candidates.size() < need) {
-            ExternalPinSetLastShrinkRestriction(ExternalShrinkRestriction::ExternalPin);
-            return ProcesserResizeResult::Busy;
-        }
 
         /**
          * worker 上下文调用时，若必须退役自身，返回 SelfRetire 且无副作用；
@@ -1285,16 +1166,11 @@ Scheduler::_CommitShrinkLocked(size_t need, size_t target, std::vector<Processer
                 continue;
             selected.push_back(proc);
         }
-        if (selected.size() < need) {
-            ExternalPinSetLastShrinkRestriction(ExternalShrinkRestriction::SelfRetire);
+        if (selected.size() < need)
             return ProcesserResizeResult::SelfRetire;
-        }
 
-        if (_CountOutstandingRetireLocked() + need > kMaxOutstandingRetire) {
-            ExternalPinSetLastShrinkRestriction(ExternalShrinkRestriction::RetireLimit);
+        if (_CountOutstandingRetireLocked() + need > kMaxOutstandingRetire)
             return ProcesserResizeResult::Busy;
-        }
-        ExternalPinSetLastShrinkRestriction(ExternalShrinkRestriction::None);
 
         /**
          * 先构造新 map/snapshot（仍可抛），再一次性提交；失败无副作用。
