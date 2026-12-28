@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-28",
+  "commit": "691b8d73b6fdf97a1b6af9c28ef4fcfbc976018e",
+  "base": "65da45e885c77ad9445d3d45abd8b0cdc89f59a1",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "BBT-2 外部协程统一调度、固定 Worker 归属、共享四类同步原语与可选真实 Lua 5.4.9 消费端（40 文件，4 个提交 c74f8bc..691b8d7）：经 acpx:reviewer (Astra) 四轮独立只读审查闭环后最终签字 APPROVE_WITH_NITS（0 P0 / 0 P1 / 0 P2，2 条非阻断 NIT）；提交前仅用 scripts/ci/format_cpp.py 对 6 个新增 C++ 文件做了纯排版格式化并通过 16/16 聚焦复测。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer (Astra，独立只读会话 bbt2-astra-final) 四轮审改闭环：Round 1 (NEEDS_FIX: 2 P0, 6 P1, 8 P2, 2 P3) -> Round 2 核心 bbt/ 获 APPROVE_WITH_NITS 且首轮两项 P0 及全部核心阻断 CLOSED，Lua 宿主检出 1 P0 + 3 P1 + 5 P2 -> Round 3 核销 8/9 项（0 新 P0），对新引入的 PendingTeardownRegistry 提出 2 P1 + 1 P2 -> Round 4 全部核销并签署 APPROVE_WITH_NITS（0 P0 / 0 P1 / 0 P2）。本地多配置 QA（23/23 公开头、5/5 冻结旧 ELF 回放、1,606/1,606 基线符号零删改、behavior/strict/single-flag/stack、三配置真实 Lua 5.4.9 4/4 + 混跑基准、5/5 fail-closed CMake 负测）与 format_cpp.py / check_docs.py / git diff --check 均通过。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (Astra, read-only, 4 rounds)",
+        "scope": "65da45e885c77ad9445d3d45abd8b0cdc89f59a1..691b8d73b6fdf97a1b6af9c28ef4fcfbc976018e (40 files: bbt/coroutine 25, tests 9, benchmarks 3, docs 3; +21011/-100)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      "Astra Round 4 NIT-01（非阻断）：tests/lua/Test_lua_external_integration.cc 屏障测试在 BOOST_REQUIRE 提前失败时可改用作用域 RAII 守卫保证线程放行与 join，并记录 wait_for 是否超时。",
+      "Astra Round 4 NIT-02（非阻断）：OOM 注入测试覆盖普通 C++ operator new/new[]，不等价于拦截进程全部 malloc/realloc 或 Lua 自定义分配器；已在本地验收报告中显式限定。",
+      "非代码验收范围与待 CI/决策确认项：(1) WSL2 下 R9 原生 38 格 ±5% A/A 为 INCONCLUSIVE，本地官方 CI 性能门禁 exit 0 但 comutex 触发非阻断 WARN（-7.37%、lock_avg_us 0.2->0.5us）；(2) Windows x64 MSVC 交由本 PR 远端 windows-smoke CI 实测；(3) 存量 coroutine.diagnostic_wait_oom 保持 PRE_EXISTING_BASELINE_FAIL 原样不篡改。"
+    ]
+  }
+}
