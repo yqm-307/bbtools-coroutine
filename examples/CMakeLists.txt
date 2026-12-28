@@ -41,6 +41,89 @@ else()
     message(STATUS "mysqlclient 未找到，跳过 co_with_mysql 示例")
 endif()
 
+# Lua 5.4 为可选外部依赖：支持显式传入 BBT_LUA_INCLUDE_DIR/BBT_LUA_LIBRARY，
+# 未显式传入时自动探测并校验头文件版本与 Lua 5.4 C API 链接兼容性，缺失则跳过。
+unset(_EXAMPLE_LUA_INCLUDE_DIR)
+unset(_EXAMPLE_LUA_LIBRARY)
+if (BBT_LUA_INCLUDE_DIR)
+    set(_EXAMPLE_LUA_INCLUDE_DIR "${BBT_LUA_INCLUDE_DIR}")
+else()
+    unset(_EXAMPLE_LUA_FOUND_INCLUDE_DIR CACHE)
+    find_path(_EXAMPLE_LUA_FOUND_INCLUDE_DIR lua.h PATH_SUFFIXES lua5.4 lua54)
+    if (_EXAMPLE_LUA_FOUND_INCLUDE_DIR)
+        set(_EXAMPLE_LUA_INCLUDE_DIR "${_EXAMPLE_LUA_FOUND_INCLUDE_DIR}")
+    endif()
+endif()
+if (BBT_LUA_LIBRARY)
+    set(_EXAMPLE_LUA_LIBRARY "${BBT_LUA_LIBRARY}")
+else()
+    unset(_EXAMPLE_LUA_FOUND_LIBRARY CACHE)
+    find_library(_EXAMPLE_LUA_FOUND_LIBRARY NAMES lua5.4 lua54 lua)
+    if (_EXAMPLE_LUA_FOUND_LIBRARY)
+        set(_EXAMPLE_LUA_LIBRARY "${_EXAMPLE_LUA_FOUND_LIBRARY}")
+    endif()
+endif()
+
+set(_EXAMPLE_LUA_READY FALSE)
+if (_EXAMPLE_LUA_INCLUDE_DIR AND _EXAMPLE_LUA_LIBRARY
+    AND EXISTS "${_EXAMPLE_LUA_INCLUDE_DIR}/lua.h"
+    AND EXISTS "${_EXAMPLE_LUA_INCLUDE_DIR}/lauxlib.h"
+    AND EXISTS "${_EXAMPLE_LUA_INCLUDE_DIR}/lualib.h"
+    AND EXISTS "${_EXAMPLE_LUA_LIBRARY}"
+    AND NOT IS_DIRECTORY "${_EXAMPLE_LUA_LIBRARY}")
+    file(READ "${_EXAMPLE_LUA_INCLUDE_DIR}/lua.h" _example_lua_hdr)
+    if (_example_lua_hdr MATCHES "#define[ \t]+LUA_VERSION_NUM[ \t]+504")
+        set(_EXAMPLE_LUA_EXTRA_LIBS "${_EXAMPLE_LUA_LIBRARY}" ${CMAKE_DL_LIBS})
+        if (UNIX)
+            list(APPEND _EXAMPLE_LUA_EXTRA_LIBS m)
+        endif()
+        set(_example_lua_probe_dir "${PROJECT_BINARY_DIR}/example_lua_probe")
+        file(MAKE_DIRECTORY "${_example_lua_probe_dir}")
+        set(_example_lua_probe_src "${_example_lua_probe_dir}/probe.cc")
+        file(WRITE "${_example_lua_probe_src}"
+            "extern \"C\" {\n"
+            "#include <lauxlib.h>\n"
+            "#include <lua.h>\n"
+            "#include <lualib.h>\n"
+            "}\n"
+            "static_assert(LUA_VERSION_NUM == 504, \"Lua 5.4 required\");\n"
+            "int main() {\n"
+            "    volatile auto p1 = &luaL_newstate;\n"
+            "    volatile auto p2 = &lua_resume;\n"
+            "    volatile auto p3 = &lua_yieldk;\n"
+            "    volatile auto p4 = &lua_newuserdatauv;\n"
+            "    volatile auto p5 = &luaL_openlibs;\n"
+            "    return (p1 && p2 && p3 && p4 && p5) ? 0 : 1;\n"
+            "}\n")
+        unset(_EXAMPLE_LUA_PROBE_OK CACHE)
+        try_compile(_EXAMPLE_LUA_PROBE_OK
+            "${_example_lua_probe_dir}/build"
+            "${_example_lua_probe_src}"
+            CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${_EXAMPLE_LUA_INCLUDE_DIR}"
+            LINK_LIBRARIES ${_EXAMPLE_LUA_EXTRA_LIBS}
+            CXX_STANDARD 17
+            CXX_STANDARD_REQUIRED ON)
+        if (_EXAMPLE_LUA_PROBE_OK)
+            set(_EXAMPLE_LUA_READY TRUE)
+        endif()
+    endif()
+endif()
+if (_EXAMPLE_LUA_READY)
+    add_executable(lua_pure lua/pure_lua.cc lua/MiniLuaHost.cc)
+    target_include_directories(lua_pure PRIVATE "${_EXAMPLE_LUA_INCLUDE_DIR}")
+    target_link_libraries(lua_pure ${MY_LIBS} ${_EXAMPLE_LUA_EXTRA_LIBS})
+
+    add_executable(lua_cpp_mixed lua/lua_cpp_mixed.cc lua/MiniLuaHost.cc)
+    target_include_directories(lua_cpp_mixed PRIVATE "${_EXAMPLE_LUA_INCLUDE_DIR}")
+    target_link_libraries(lua_cpp_mixed ${MY_LIBS} ${_EXAMPLE_LUA_EXTRA_LIBS})
+
+    add_executable(lua_sync lua/lua_sync.cc lua/MiniLuaHost.cc)
+    target_include_directories(lua_sync PRIVATE "${_EXAMPLE_LUA_INCLUDE_DIR}")
+    target_link_libraries(lua_sync ${MY_LIBS} ${_EXAMPLE_LUA_EXTRA_LIBS})
+else()
+    message(STATUS "Lua 5.4 未找到或不兼容，跳过 lua_pure / lua_cpp_mixed / lua_sync 示例")
+endif()
+
 if (NEED_TEST)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     # Echo 段是必跑验收：无条件注册、必须 PASS（不设 SKIP_RETURN_CODE），
