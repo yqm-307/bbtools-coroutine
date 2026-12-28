@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-28",
+  "commit": "82670cda612f034a3a6425b238570bea30ac696e",
+  "base": "5cd1e3c9e28c16e02a436511077ddb415eb6882a",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "PR #494 远端 CI 修复提交 82670cd（2 文件：scripts/checks/plugin.json 与 tests/coroutine/Test_external_sync.cc，未改任何 bbt/ 产品源码）：经 acpx:reviewer (Astra) 增量只读审查签字 APPROVE（0 P0 / 0 P1 / 0 P2 / 0 NIT）。独立核验 17 个契约头与 plugin.py 磁盘 SHA-256 全部一致，并通过 Linux/Stringent/Win32 三路条件预处理对比确认观测窗口、OOM 注入与非 Linux 桩语义等价。本地 CI 等价复验通过 coroutine_safety_check（4/4 TU, 0 findings/gaps）、scripts/checks/tests（38/38）、CI 脚本自测（12/12 + 367/367）及 17/17 外部协程聚焦测试。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer (Astra，单轮同步只读审查) 核验 5cd1e3c..82670cd 结论 APPROVE（0 P0 / 0 P1 / 0 P2 / 0 NIT）：确认 plugin.json 仅同步前序已审 4 个契约头摘要（未削弱或绕过检查逻辑），Test_external_sync.cc 3 处 static constexpr 与跨平台 PostAdmitAllocWatch 桩完整移除宏内预处理指令且保持 Linux 观测/OOM/断言强度不变；Windows MSVC 实编交由本 PR 远端 Windows Smoke CI 实测。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (Astra, read-only incremental review)",
+        "scope": "5cd1e3c9e28c16e02a436511077ddb415eb6882a..82670cda612f034a3a6425b238570bea30ac696e (2 files: scripts/checks/plugin.json, tests/coroutine/Test_external_sync.cc; +21/-40)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      "验证边界：Windows MSVC C3493/C2121 修复已通过源码与 _WIN32 条件预处理独立核验，实际 Windows 编译与 ctest 矩阵结果以本次推送后远端 Windows Smoke CI 实测为准。"
+    ]
+  }
+}
