@@ -37,17 +37,17 @@ using Clock = std::chrono::steady_clock;
 
 namespace {
 
+struct PostAdmitAllocSnapshot {
+    int allocs{0};
+    int oom_hits{0};
+};
+
 #if defined(__linux__)
 /* 仅在测试观测窗口内统计或拦截当前线程堆分配，其余用例与线程零干预。 */
 inline thread_local bool tl_alloc_watch_armed = false;
 inline thread_local int tl_alloc_watch_count = 0;
 inline thread_local int tl_alloc_fail_on = 0;
 inline thread_local int tl_alloc_oom_hits = 0;
-
-struct PostAdmitAllocSnapshot {
-    int allocs{0};
-    int oom_hits{0};
-};
 
 void ArmPostAdmitAllocWatch(int fail_on_ordinal) noexcept
 {
@@ -69,6 +69,15 @@ constexpr int kPostAdmitExpectedWorkerAllocs =
 #else
     0;
 #endif
+#else
+inline void ArmPostAdmitAllocWatch(int) noexcept {}
+
+inline PostAdmitAllocSnapshot DisarmPostAdmitAllocWatch() noexcept
+{
+    return PostAdmitAllocSnapshot{};
+}
+
+constexpr int kPostAdmitExpectedWorkerAllocs = 0;
 #endif
 
 template <class Predicate> bool WaitUntil(Predicate&& pred, std::chrono::milliseconds budget = 5000ms)
@@ -758,7 +767,7 @@ BOOST_AUTO_TEST_CASE(mutex_contention)
      * 3. 跨 Worker 真实竞争：Worker B 的 C++ 协程与固定在 Worker A 的两个外部协程
      *    跨让出竞争同一 CoMutex，校验严格互斥与物理线程分离。
      */
-    constexpr int kRoundsPerActor = 24;
+    static constexpr int kRoundsPerActor = 24;
     std::atomic<int> in_cs{0};
     std::atomic<int> overlap_detected{0};
     std::atomic<int> total_entries{0};
@@ -1213,7 +1222,7 @@ BOOST_AUTO_TEST_CASE(chan_zero)
      */
     auto ch_req = Chan<int, 0>::Create();
     auto ch_rsp = Chan<std::string, 0>::Create();
-    constexpr int kRounds = 24;
+    static constexpr int kRounds = 24;
     std::atomic<std::thread::id> cpp_tid{};
     std::atomic<std::thread::id> ext_tid{};
     std::atomic<bool> cpp_rr_ok{false};
@@ -1667,7 +1676,7 @@ BOOST_AUTO_TEST_CASE(chan_buffered)
      */
     auto ch1 = Chan<int, 1>::Create();
     auto ch64 = Chan<int, 64>::Create();
-    constexpr int kCount = 48;
+    static constexpr int kCount = 48;
     std::atomic<std::thread::id> cpp_tid{};
     std::atomic<std::thread::id> ext_tid{};
     std::atomic<bool> cpp_ok{false};
@@ -1888,20 +1897,13 @@ BOOST_AUTO_TEST_CASE(chan_buffered)
                                               const ExternalResumeInput& in) {
                     if (in.reason == ExternalResumeReason::FirstRun) {
                         auto req = ExternalWaitChanWrite(ch_pre, 777);
-#if defined(__linux__)
                         /* 构造期已完成结果载体分配；快路 ChanAdmit->PopulateResult 期间绝不触发新分配。 */
                         ArmPostAdmitAllocWatch(kPostAdmitExpectedWorkerAllocs + 1);
-#endif
                         return ExternalAction::Wait(std::move(req));
                     }
-#if defined(__linux__)
                     const auto snap = DisarmPostAdmitAllocWatch();
                     fast_allocs.store(snap.allocs, std::memory_order_release);
                     fast_oom_hits.store(snap.oom_hits, std::memory_order_release);
-#else
-                    fast_allocs.store(0, std::memory_order_release);
-                    fast_oom_hits.store(0, std::memory_order_release);
-#endif
                     auto* wr = in.wait_result.TryGet<ExternalChannelWriteResult>();
                     const bool wrong_null = in.wait_result.TryGet<ExternalMutexLease>() == nullptr
                                             && in.wait_result.TryGet<ExternalSelectResult>() == nullptr;
@@ -1930,14 +1932,9 @@ BOOST_AUTO_TEST_CASE(chan_buffered)
                                                         const ExternalResumeInput& in) {
                               if (in.reason == ExternalResumeReason::FirstRun)
                                   return ExternalAction::Wait(ExternalWaitChanWrite(ch_pre, 888));
-#if defined(__linux__)
                               const auto snap = DisarmPostAdmitAllocWatch();
                               parked_allocs.store(snap.allocs, std::memory_order_release);
                               parked_oom_hits.store(snap.oom_hits, std::memory_order_release);
-#else
-                              parked_allocs.store(0, std::memory_order_release);
-                              parked_oom_hits.store(0, std::memory_order_release);
-#endif
                               auto* wr = in.wait_result.TryGet<ExternalChannelWriteResult>();
                               parked_status.store(wr ? static_cast<int>(wr->status) : -2, std::memory_order_release);
                               return ExternalAction::Complete();
@@ -1956,9 +1953,7 @@ BOOST_AUTO_TEST_CASE(chan_buffered)
                               },
                               [&blocker_done](ExternalDestroyReason) {
                                   blocker_done.store(true, std::memory_order_release);
-#if defined(__linux__)
                                   ArmPostAdmitAllocWatch(kPostAdmitExpectedWorkerAllocs + 1);
-#endif
                               }))
                           .ok);
         BOOST_REQUIRE(gate->WaitEntered());
@@ -2603,14 +2598,9 @@ BOOST_AUTO_TEST_CASE(select_interop)
                                       b.CaseRead(sel_pre_idle).CaseWrite(sel_pre_w, 9191);
                                       return ExternalAction::Wait(b.BuildWaitRequest());
                                   }
-#if defined(__linux__)
                                   const auto snap = DisarmPostAdmitAllocWatch();
                                   sw_allocs.store(snap.allocs, std::memory_order_release);
                                   sw_oom_hits.store(snap.oom_hits, std::memory_order_release);
-#else
-                                  sw_allocs.store(0, std::memory_order_release);
-                                  sw_oom_hits.store(0, std::memory_order_release);
-#endif
                                   auto* sr = in.wait_result.TryGet<ExternalSelectResult>();
                                   const bool tags_ok =
                                       in.wait_result.TryGet<ExternalMutexLease>() == nullptr
@@ -2636,9 +2626,7 @@ BOOST_AUTO_TEST_CASE(select_interop)
                               },
                               [&blocker_w_done](ExternalDestroyReason) {
                                   blocker_w_done.store(true, std::memory_order_release);
-#if defined(__linux__)
                                   ArmPostAdmitAllocWatch(kPostAdmitExpectedWorkerAllocs + 1);
-#endif
                               }))
                           .ok);
         BOOST_REQUIRE(gate_w->WaitEntered());
@@ -2678,14 +2666,9 @@ BOOST_AUTO_TEST_CASE(select_interop)
                         b.CaseRead(sel_pre_idle).CaseRead(sel_pre_r);
                         return ExternalAction::Wait(b.BuildWaitRequest());
                     }
-#if defined(__linux__)
                     const auto snap = DisarmPostAdmitAllocWatch();
                     sr_allocs.store(snap.allocs, std::memory_order_release);
                     sr_oom_hits.store(snap.oom_hits, std::memory_order_release);
-#else
-                    sr_allocs.store(0, std::memory_order_release);
-                    sr_oom_hits.store(0, std::memory_order_release);
-#endif
                     auto* sr = in.wait_result.TryGet<ExternalSelectResult>();
                     if (sr && sr->status == ExternalSelectStatus::Selected && sr->has_value && sr->index == 1) {
                         auto* del = sr->delivery.TryGet<ExternalChannelDelivery<int, 0>>();
@@ -2711,9 +2694,7 @@ BOOST_AUTO_TEST_CASE(select_interop)
                               },
                               [&blocker_r_done](ExternalDestroyReason) {
                                   blocker_r_done.store(true, std::memory_order_release);
-#if defined(__linux__)
                                   ArmPostAdmitAllocWatch(kPostAdmitExpectedWorkerAllocs + 1);
-#endif
                               }))
                           .ok);
         BOOST_REQUIRE(gate_r->WaitEntered());
