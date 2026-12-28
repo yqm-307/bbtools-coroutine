@@ -22,9 +22,15 @@
 #include <bbt/coroutine/detail/Coroutine.hpp>
 #include <bbt/coroutine/object/CoRuntimeOnly.hpp>
 
+namespace bbt::co {
+struct ExternalWorkerPinToken;
+struct ExternalTaskOptions;
+} // namespace bbt::co
+
 namespace bbt::co::detail {
 
 struct ProcesserScalingBounds;
+struct ExternalSubmitHooks;
 
 /**
  * @brief 调度器
@@ -137,6 +143,7 @@ public:
     friend class Processer;
     friend class DriverWakeBatch;
     friend class DriverWakeDeferral;
+    friend struct ExternalSubmitHooks;
     typedef std::unique_ptr<Scheduler> UPtr;
     ~Scheduler();
 
@@ -421,6 +428,11 @@ protected:
      * worker 就绪后、进入运行循环前发布初始化完成标志
      */
     void _PublishInitialized();
+
+    bool _SubmitExternalCoroutine(
+        const ExternalTaskOptions& options, std::unique_ptr<Coroutine> coroutine, std::string& out_error);
+    int _AcquireExternalWorkerPin(ProcesserId target, ExternalWorkerPinToken& out_token) noexcept;
+    int _ReleaseExternalWorkerPin(const ExternalWorkerPinToken& token) noexcept;
 
     /**
      * 一拍运行时推进：自动采样 + reaper + poll 事件派发 + stall 扫描 + 栈池维护。

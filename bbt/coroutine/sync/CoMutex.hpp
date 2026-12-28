@@ -15,6 +15,10 @@ class ScopedLockWait;
 }
 #endif
 
+namespace bbt::co::detail {
+struct ExternalSyncAccess;
+} // namespace bbt::co::detail
+
 namespace bbt::co::sync {
 
 /**
@@ -87,6 +91,7 @@ protected:
     void _OnUnLocked();
 
 private:
+    friend struct detail::ExternalSyncAccess;
 #ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
     void _RecordContention(diagnostics::detail::ScopedLockWait& wait) noexcept;
     void _PublishDiagHolder() noexcept;

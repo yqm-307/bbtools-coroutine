@@ -12,6 +12,9 @@ namespace bbt::co {
  */
 _WaitForHelper::_WaitForHelper(bbt::pollevent::evutil_socket_t fd, short event, int ms)
 {
+    if (detail::IsInExternalExecutionDomain())
+        throw std::logic_error("bbtco_wait_for requires native coroutine context");
+
     AssertWithInfo(g_bbt_tls_coroutine_co != nullptr, "must be in coroutine context");
 
     if (g_bbt_tls_coroutine_co->YieldUntilFdEx(fd, event, ms) != 0)

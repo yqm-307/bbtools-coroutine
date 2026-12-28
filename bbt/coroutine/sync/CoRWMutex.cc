@@ -122,6 +122,10 @@ CoRWMutex::~CoRWMutex()
 
 int CoRWMutex::RLock()
 {
+    if (detail::IsInExternalExecutionDomain()) {
+        RecordBaseStat(Counter::RWMutexReadFailed);
+        return -1;
+    }
 
     /**
      * 挂起回调里登记读阻塞并放锁；唤醒后重取锁复查并计数。
@@ -203,6 +207,10 @@ int CoRWMutex::RLock()
 
 int CoRWMutex::WLock()
 {
+    if (detail::IsInExternalExecutionDomain()) {
+        RecordBaseStat(Counter::RWMutexWriteFailed);
+        return -1;
+    }
 
     /**
      * 挂起回调里登记写者责任并放锁；唤醒后结清责任、重取锁复查。
@@ -276,6 +284,8 @@ int CoRWMutex::WLock()
 
 int CoRWMutex::RUnLock()
 {
+    if (detail::IsInExternalExecutionDomain())
+        return -1;
     _SysLock();
     RecordBaseStat(Counter::RWMutexReadUnlocked);
 
@@ -302,6 +312,8 @@ int CoRWMutex::RUnLock()
 
 int CoRWMutex::WUnLock()
 {
+    if (detail::IsInExternalExecutionDomain())
+        return -1;
     _SysLock();
     RecordBaseStat(Counter::RWMutexWriteUnlocked);
 
@@ -332,6 +344,10 @@ int CoRWMutex::WUnLock()
 
 int CoRWMutex::TryRLock()
 {
+    if (detail::IsInExternalExecutionDomain()) {
+        RecordBaseStat(Counter::RWMutexReadFailed);
+        return -1;
+    }
 
     /**
      * 非挂起路径，可整体覆盖
@@ -361,6 +377,10 @@ int CoRWMutex::TryRLock()
 
 int CoRWMutex::TryRLock(int ms)
 {
+    if (detail::IsInExternalExecutionDomain()) {
+        RecordBaseStat(Counter::RWMutexReadFailed);
+        return -1;
+    }
 #ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
     diagnostics::detail::ScopedLockWait logical_wait;
 #endif
@@ -458,6 +478,10 @@ int CoRWMutex::TryRLock(int ms)
 
 int CoRWMutex::TryWLock()
 {
+    if (detail::IsInExternalExecutionDomain()) {
+        RecordBaseStat(Counter::RWMutexWriteFailed);
+        return -1;
+    }
     _SysLock();
     if (m_status != CORWMUTEX_FREE) {
 #ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
@@ -478,6 +502,10 @@ int CoRWMutex::TryWLock()
 
 int CoRWMutex::TryWLock(int ms)
 {
+    if (detail::IsInExternalExecutionDomain()) {
+        RecordBaseStat(Counter::RWMutexWriteFailed);
+        return -1;
+    }
 #ifdef BBT_COROUTINE_ENABLE_DIAGNOSTICS
     diagnostics::detail::ScopedLockWait logical_wait;
 #endif

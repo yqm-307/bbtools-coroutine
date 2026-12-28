@@ -9,6 +9,10 @@
 #include <mutex>
 #include <bbt/coroutine/sync/WaitTypes.hpp>
 
+namespace bbt::co::detail {
+struct ExternalSyncAccess;
+} // namespace bbt::co::detail
+
 namespace bbt::co::sync {
 
 /**
@@ -44,6 +48,7 @@ public:
     WaitStatus Wait(const WaitOptions& options = {});
 
 private:
+    friend struct detail::ExternalSyncAccess;
     struct Registration;
 
     bool _Subscribe(const std::shared_ptr<Registration>& entry) noexcept;

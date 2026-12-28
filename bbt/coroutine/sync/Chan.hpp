@@ -13,6 +13,10 @@
 #include <bbt/coroutine/sync/interface/IChan.hpp>
 #include <bbt/coroutine/sync/CoWaiter.hpp>
 
+namespace bbt::co::detail {
+struct ExternalSyncAccess;
+} // namespace bbt::co::detail
+
 namespace bbt::co::sync {
 
 template <class TItem, int Max> class ChannelCore;
@@ -135,6 +139,7 @@ public:
 
 private:
     friend class CoSelect;
+    friend struct detail::ExternalSyncAccess;
     using Core = ChannelCore<TItem, Max>;
     const std::shared_ptr<Core> m_core;
 };
@@ -182,6 +187,7 @@ public:
 
 private:
     friend class CoSelect;
+    friend struct detail::ExternalSyncAccess;
     using Core = ChannelCore<TItem, 0>;
     const std::shared_ptr<Core> m_core;
 };
