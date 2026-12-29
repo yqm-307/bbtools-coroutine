@@ -142,26 +142,6 @@ BOOST_AUTO_TEST_CASE(t_try_lock)
  */
 
 /**
- * Lock → UnLock → Lock 正常重入
- */
-BOOST_AUTO_TEST_CASE(t_reentry_lock_unlock_lock)
-{
-    auto mutex = CoMutex::Create();
-    bbt::core::thread::CountDownLatch l{1};
-
-    bbtco [mutex, &l]() {
-        mutex->Lock();
-        mutex->UnLock();
-        mutex->Lock();
-        BOOST_TEST(true);
-        mutex->UnLock();
-        l.Down();
-    };
-
-    l.Wait();
-}
-
-/**
  * 多次 Lock/UnLock 循环
  */
 BOOST_AUTO_TEST_CASE(t_reentry_lock_unlock_loop)

@@ -19,7 +19,10 @@ BOOST_AUTO_TEST_SUITE(EventLoopContractTest)
 BOOST_AUTO_TEST_CASE(t_timer)
 {
     std::atomic_int n{0};
-    auto event = CoPollEvent::Create(1, [&](auto, int, int) { n++; });
+    auto event = CoPollEvent::Create(1, [&](auto, int flags, int) {
+        n++;
+        BOOST_CHECK_EQUAL(flags, bbt::pollevent::EventOpt::TIMEOUT);
+    });
 
     BOOST_REQUIRE_EQUAL(event->InitFdEvent(-1, bbt::pollevent::EventOpt::TIMEOUT, 40), 0);
     BOOST_REQUIRE_EQUAL(event->Regist(), 0);
@@ -40,7 +43,10 @@ BOOST_AUTO_TEST_CASE(t_fd)
     BOOST_REQUIRE_EQUAL(::pipe(fds), 0);
 
     std::atomic_int n{0};
-    auto event = CoPollEvent::Create(1, [&](auto, int, int) { n++; });
+    auto event = CoPollEvent::Create(1, [&](auto, int flags, int) {
+        n++;
+        BOOST_CHECK_EQUAL(flags, bbt::pollevent::EventOpt::READABLE);
+    });
 
     BOOST_REQUIRE_EQUAL(event->InitFdEvent(fds[0], bbt::pollevent::EventOpt::READABLE, 500), 0);
     BOOST_REQUIRE_EQUAL(event->Regist(), 0);
@@ -61,22 +67,6 @@ BOOST_AUTO_TEST_CASE(t_fd)
     fds[0] = -1;
     ::close(fds[1]);
     fds[1] = -1;
-}
-
-BOOST_AUTO_TEST_CASE(t_wakeup)
-{
-    std::atomic_int n{0};
-    auto event = CoPollEvent::Create(1, [&](auto, int flags, int) {
-        n++;
-        BOOST_CHECK_EQUAL(flags, POLL_EVENT_CUSTOM);
-    });
-
-    BOOST_REQUIRE_EQUAL(event->InitCustomEvent(POLL_EVENT_CUSTOM_COND, nullptr), 0);
-    BOOST_REQUIRE_EQUAL(event->Regist(), 0);
-    BOOST_REQUIRE_EQUAL(event->CommitPark(), false);
-    BOOST_REQUIRE_EQUAL(CoPoller::GetInstance()->NotifyCustomEvent(event), 0);
-    BOOST_CHECK_EQUAL(n.load(), 1);
-    event->UnRegist();
 }
 
 BOOST_AUTO_TEST_SUITE_END()

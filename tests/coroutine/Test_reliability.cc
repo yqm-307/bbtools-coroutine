@@ -278,52 +278,6 @@ BOOST_AUTO_TEST_CASE(t_DL_03_loop_nonblock_no_hang)
 
 /**
  * ============================================================================
- * DL-04 [P1]: CoCond 调度饿死 — 大量 waiter 无 yield 点重入 Wait()
- *
- * ⚠️ 此陷阱需要 ~19min 全模块疲劳测试才能复现。
- *    验证方法：全模块压测，每模块 ops 线性增长 + errors 不持续上升。
- *    当前状态：分进程模块隔离模式规避了饥饿传播。scheduler 层饿死仍待修。
- * ============================================================================
- */
-
-BOOST_AUTO_TEST_CASE(t_DL_04_cocond_starvation)
-{
-    BOOST_TEST_MESSAGE("[DL-04] CoCond scheduling starvation: REQUIRES 1h fatigue test with unified_stress");
-    BOOST_TEST_MESSAGE("[DL-04] Verification: all 6 modules ops linearly growing, errors not rising continuously");
-    BOOST_TEST_MESSAGE("[DL-04] Mitigation: per-process module isolation (run_parallel_stress.sh)");
-    BOOST_TEST_MESSAGE("[DL-04] Status: scheduler-level starvation still open");
-
-    /**
-     * 文档化通过
-     */
-    BOOST_TEST(true);
-}
-
-/**
- * ============================================================================
- * UAF-01 [P0]: ASIO Event 延迟销毁 — Event 在协程对象析构后才被 dispatch
- *
- * ⚠️ 此陷阱需要 ASAN 编译 + 10min 疲劳测试。
- *    验证命令：cmake -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined" + unified_stress
- *    当前状态：CoPoller::DeferDestroyEvent 延迟销毁机制已防御。
- * ============================================================================
- */
-
-BOOST_AUTO_TEST_CASE(t_UAF_01_asio_event_delayed_destroy)
-{
-    BOOST_TEST_MESSAGE("[UAF-01] ASIO Event delayed destroy: REQUIRES ASAN build + 10min fatigue test");
-    BOOST_TEST_MESSAGE(
-        "[UAF-01] Command: ASAN_OPTIONS=detect_leaks=0:halt_on_error=0 ./unified_stress --module=comutex 600 0 0");
-    BOOST_TEST_MESSAGE("[UAF-01] Defense: CoPoller::DeferDestroyEvent — destroy deferred to Scheduler thread");
-
-    /**
-     * 文档化通过
-     */
-    BOOST_TEST(true);
-}
-
-/**
- * ============================================================================
  * UAF-02 [P0]: 跨 await 栈引用悬空
  *
  * 陷阱：协程持有栈对象引用 → yield → 栈帧销毁 → resume 访问悬空引用。
@@ -674,63 +628,6 @@ BOOST_AUTO_TEST_CASE(t_DR_02_chan_cas_in_lock)
 
 /**
  * ============================================================================
- * DR-03 [P1]: vector<atomic_int> resize — std::atomic 不可拷贝/移动
- *
- * 📋 编译时约束：std::atomic<T> 无 copy/move 构造，resize() 触发编译错误。
- *    替代方案：std::unique_ptr<std::atomic_int[]>。
- *    验证：Code review checklist 已包含。
- * ============================================================================
- */
-
-BOOST_AUTO_TEST_CASE(t_DR_03_vector_atomic_resize)
-{
-    BOOST_TEST_MESSAGE("[DR-03] vector<atomic_int> resize: COMPILE-TIME CHECK only");
-    BOOST_TEST_MESSAGE("[DR-03] std::atomic is non-copyable/non-movable — resize() fails at compile time");
-    BOOST_TEST_MESSAGE("[DR-03] Fix: use std::unique_ptr<std::atomic_int[]> instead");
-    BOOST_TEST_MESSAGE("[DR-03] Code review: grep for 'vector.*atomic' — should return empty");
-    BOOST_TEST(true);
-}
-
-/**
- * ============================================================================
- * DR-04 [P1]: PROFILE 模式 Profiler::ProfileInfo() 重入锁
- *
- * 📋 历史已知问题（已失效）：旧的 Scheduler::Stop() 持 mutex 调 ProfileInfo() 会自锁；
- *    该入口已删除，本注记仅存档，不再适用于当前运行时。
- *    仅在 Test_smoke + PROFILE=ON 时触发。单元测试使用 PROFILE=OFF 规避。
- *    影响面小，不阻塞发布。
- * ============================================================================
- */
-
-BOOST_AUTO_TEST_CASE(t_DR_04_profile_reentrant_lock)
-{
-    BOOST_TEST_MESSAGE("[DR-04] PROFILE mode Profiler re-entrant lock: KNOWN ISSUE");
-    BOOST_TEST_MESSAGE("[DR-04] Trigger: Test_smoke + PROFILE=ON only");
-    BOOST_TEST_MESSAGE("[DR-04] Mitigation: unit tests use PROFILE=OFF; stress tests unaffected");
-    BOOST_TEST(true);
-}
-
-/**
- * ============================================================================
- * ML-01 [P0]: 长运行协程累积 — 协程未正确回收导致的堆泄漏
- *
- * ⚠️ 此陷阱需要 1h 疲劳测试 + RSS 监控。
- *    验证方法：1h unified_stress，RSS 增长 < 100MB/h 且趋势平稳。
- *    当前状态：所有历史 1h 测试 RSS 均平稳，无已知泄漏。
- * ============================================================================
- */
-
-BOOST_AUTO_TEST_CASE(t_ML_01_memory_leak)
-{
-    BOOST_TEST_MESSAGE("[ML-01] Memory leak: REQUIRES 1h fatigue test with RSS monitoring");
-    BOOST_TEST_MESSAGE(
-        "[ML-01] Command: FATIGUE_INTERVAL=60 ./unified_stress 3600 & monitor RSS via /proc/<pid>/status");
-    BOOST_TEST_MESSAGE("[ML-01] Threshold: RSS growth < 100MB/h and trend flattening");
-    BOOST_TEST(true);
-}
-
-/**
- * ============================================================================
  * ML-02 [P1]: CoPool 任务泄漏 — Submit 后任务未执行完毕但已丢失引用
  *
  * 验证：提交 N 个任务，检查 completed / tasks 比率。比率 < 0.95 指示泄漏。
@@ -777,23 +674,6 @@ BOOST_AUTO_TEST_CASE(t_ML_02_copool_task_leak)
 
 /**
  * ============================================================================
- * ML-03 [P1]: Chan 缓冲泄漏 — 写入后无读者消费，缓冲区累积
- *
- * ⚠️ 此陷阱需要疲劳测试验证。chan_writes - chan_reads 应接近 cap。
- *    当前状态：Chan 缓冲区上限由 cap 限制，不会无限累积。
- * ============================================================================
- */
-
-BOOST_AUTO_TEST_CASE(t_ML_03_chan_buffer_leak)
-{
-    BOOST_TEST_MESSAGE("[ML-03] Chan buffer leak: REQUIRES fatigue test verification");
-    BOOST_TEST_MESSAGE("[ML-03] Check: chan_writes - chan_reads ≈ cap (1000) in fatigue test output");
-    BOOST_TEST_MESSAGE("[ML-03] Chan buffer bounded by cap — no unbounded accumulation possible");
-    BOOST_TEST(true);
-}
-
-/**
- * ============================================================================
  * UB-01 [P1]: Processer dangling pointer — delete m_running_coroutine 后未置 nullptr
  *
  * 防御性修复：delete 后置 nullptr。验证：创建+销毁协程循环，无 crash。
@@ -834,24 +714,6 @@ BOOST_AUTO_TEST_CASE(t_UB_01_dangling_pointer)
     BOOST_TEST(created.load() == n_cycles);
     BOOST_TEST(destroyed.load() == n_cycles);
     BOOST_TEST_MESSAGE("[UB-01] created=" << created.load() << " destroyed=" << destroyed.load());
-}
-
-/**
- * ============================================================================
- * UB-02 [P0]: shared_ptr 在 lockfree queue — boost::lockfree::queue<shared_ptr<T>>
- *               违反 has_trivial_assign 要求
- *
- * 📋 已修复：CoCond 改用 std::queue<std::shared_ptr<CoWaiter>> + std::mutex。
- *    验证：Code review 禁止 lockfree::queue<shared_ptr<T>>。
- * ============================================================================
- */
-
-BOOST_AUTO_TEST_CASE(t_UB_02_lockfree_shared_ptr)
-{
-    BOOST_TEST_MESSAGE("[UB-02] shared_ptr in lockfree queue: FIXED");
-    BOOST_TEST_MESSAGE("[UB-02] CoCond now uses std::queue<std::shared_ptr<CoWaiter>> + std::mutex");
-    BOOST_TEST_MESSAGE("[UB-02] Code review rule: never use boost::lockfree::queue<shared_ptr<T>>");
-    BOOST_TEST(true);
 }
 
 /**
@@ -1093,32 +955,5 @@ BOOST_AUTO_TEST_CASE(t_EX_02_chan_close_raii_guard)
         "[EX-02] writes=" << state->write_results.load() << " reads=" << state->read_results.load()
                           << " drained=" << drained << " close_errors=" << state->close_errors.load());
 }
-
-/**
- * ============================================================================
- * EX-03 [P1]: 协程异常不传播 — 协程内异常是否被正确捕获
- *
- * ✅ Test_coroutine_exception.cc 已覆盖：
- *    - t_coroutine_throw_without_handler: 异常被 m_ext_coevent_exception_callback 捕获
- *    - 协程状态正确变为 CO_FINAL
- *    覆盖率 >90%。
- * ============================================================================
- */
-
-BOOST_AUTO_TEST_CASE(t_EX_03_coroutine_exception)
-{
-    BOOST_TEST_MESSAGE("[EX-03] Coroutine exception: COVERED by Test_coroutine_exception.cc");
-    BOOST_TEST_MESSAGE("[EX-03] Tests: t_coroutine_throw_without_handler — exception captured");
-    BOOST_TEST_MESSAGE("[EX-03] Status: coroutine exceptions properly caught, status transitions to CO_FINAL");
-    BOOST_TEST(true);
-}
-
-/**
- * ============================================================================
- * Suite 级别：停止 scheduler
- * ============================================================================
- */
-
-BOOST_AUTO_TEST_CASE(t_scheduler_stop) {}
 
 BOOST_AUTO_TEST_SUITE_END()

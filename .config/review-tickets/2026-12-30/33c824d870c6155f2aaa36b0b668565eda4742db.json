@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-30",
+  "commit": "33c824d870c6155f2aaa36b0b668565eda4742db",
+  "base": "1d7840be468a08e25de2e35f35551ec06b131218",
+  "result": "pass",
+  "reviewer": "engineer",
+  "summary": "据 bbt/t_c1231075 评论 419（run 257）登记非作者独立只读审查，未发现阻断项。受审冻结补丁与本代码提交相对基线的完整差异逐字节一致；仅五个测试源，不改运行时、注册或门禁。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "审查者核对了删项覆盖承接、两组 FD 超时反例、实际可读与定时器正例、同配置 CTest 注册及 QA 实跑。最终 Linux 聚焦 9/9、全量 167/167，无跳过。",
+      "evidence": {
+        "reviewer": "engineer",
+        "scope": "bbt/t_c1231075 评论 419、t_8a6fd6b9 交接；完整差异 SHA-256 4229df241baacc7335e3e329b68e54bdc0f5887634f36549b19a2b99394f6219。审查者未参与编写或执行测试，核对归档的实跑与反例，未复跑。提交后 review_prep 覆盖五个 C++ 测试文件，零机器候选；条件预处理词法覆盖不全、可选 clang-tidy 未跑，不替代此前的人工审查。"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      {
+        "rule_id": "R-604",
+        "priority": "P2",
+        "path": "tests/coroutine/Test_chan.cc",
+        "line": 1212,
+        "summary": "既有承接用例中，后续 Read 非零仅记录，旧重复副本同样如此；本次未削弱原有断言，也不声称覆盖读取状态重置契约。"
+      },
+      {
+        "rule_id": "R-605",
+        "priority": "P2",
+        "path": "tests/coroutine/Test_scheduler_scaling_failures.cc",
+        "line": 207,
+        "summary": "首轮本地全量的扩容失败回收用例出现一次线程计数未达预期；最终候选全量同项通过，但该用例及运行时均未改，原因未确认。"
+      }
+    ]
+  }
+}

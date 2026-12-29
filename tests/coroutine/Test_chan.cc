@@ -461,20 +461,6 @@ BOOST_AUTO_TEST_CASE(t_new_basic)
         }
 
         /**
-         * ReadAll 非空
-         */
-        {
-            auto c = sync::Chan<int, 10>::Create();
-            c->Write(1);
-            c->Write(2);
-            c->Write(3);
-            std::vector<int> items;
-            BOOST_VERIFY(c->ReadAll(items) == 0);
-            BOOST_CHECK_EQUAL(items.size(), 3);
-            BOOST_CHECK_EQUAL(items[0], 1);
-        }
-
-        /**
          * ReadAll 阻塞等待
          */
         {
@@ -489,89 +475,34 @@ BOOST_AUTO_TEST_CASE(t_new_basic)
             BOOST_CHECK_EQUAL(items.size(), 2);
         }
 
-        /**
-         * ReadAll 读空后再写入
-         */
-        {
-            auto c = sync::Chan<int, 10>::Create();
-            c->Write(1);
-            c->Write(2);
-            std::vector<int> items;
-            BOOST_VERIFY(c->ReadAll(items) == 0);
-            BOOST_CHECK_EQUAL(items.size(), 2);
-            items.clear();
-            c->Write(3);
-            BOOST_VERIFY(c->ReadAll(items) == 0);
-            BOOST_CHECK_EQUAL(items.size(), 1);
-            BOOST_CHECK_EQUAL(items[0], 3);
-        }
         l.Down();
     };
     l.Wait();
-
-    /**
-     * Chan<0> ReadAll 不可访问 (protected 继承)
-     */
-    BOOST_TEST_MESSAGE("Chan<0> ReadAll/TryWrite/TryRead inaccessible via protected inheritance");
 }
 
 /**
- * 组2: TryWrite 全部场景
+ * TryWrite 等待独立持有 Chan 的读者腾出空间
  */
 BOOST_AUTO_TEST_CASE(t_new_trywrite)
 {
     BOOST_TEST_MESSAGE("enter t_new_trywrite");
     bbt::core::thread::CountDownLatch l{1};
     bbtco [&l]() {
-        auto c = sync::Chan<int, 10>::Create();
-
-        /**
-         * 成功
-         */
-        BOOST_CHECK_EQUAL(c->TryWrite(42), 0);
-        int val = 0;
-        BOOST_VERIFY(c->Read(val) == 0);
-        BOOST_CHECK_EQUAL(val, 42);
-
-        /**
-         * 满队列失败
-         */
-        auto c1 = sync::Chan<int, 1>::Create();
-        BOOST_VERIFY(c1->Write(1) == 0);
-        BOOST_CHECK_NE(c1->TryWrite(2), 0);
-
-        /**
-         * 超时
-         */
-        {
-            auto c2 = sync::Chan<int, 1>::Create();
-            BOOST_VERIFY(c2->Write(1) == 0);
-            auto t1 = bbt::core::clock::gettime<>();
-            int ret = c2->TryWrite(2, 100);
-            BOOST_CHECK_EQUAL(ret, 1);
-            BOOST_CHECK(bbt::core::clock::gettime<>() - t1 >= 90);
-        }
-
-        /**
-         * 超时被消费后成功
-         */
-        {
-            auto c2 = sync::Chan<int, 1>::Create();
-            BOOST_VERIFY(c2->Write(1) == 0);
-            bbtco [c2]() {
-                bbtco_sleep(50);
-                int v;
-                c2->Read(v);
-            };
-            BOOST_CHECK_EQUAL(c2->TryWrite(2, 500), 0);
-        }
+        auto c = sync::Chan<int, 1>::Create();
+        BOOST_VERIFY(c->Write(1) == 0);
+        bbtco [c]() {
+            bbtco_sleep(50);
+            int v;
+            c->Read(v);
+        };
+        BOOST_CHECK_EQUAL(c->TryWrite(2, 500), 0);
         l.Down();
     };
     l.Wait();
 }
 
 /**
- * 组3: TryRead 全部场景 + m_is_reading 缺陷暴露
+ * TryRead 读空后再次读取；独立持有 Chan 的写者在期限内交付
  */
 BOOST_AUTO_TEST_CASE(t_new_tryread)
 {
@@ -594,16 +525,6 @@ BOOST_AUTO_TEST_CASE(t_new_tryread)
         BOOST_CHECK_NE(c->TryRead(val), 0);
 
         /**
-         * 超时
-         */
-        {
-            auto tc = sync::Chan<int, 10>::Create();
-            int v2 = 0;
-            int ret = tc->TryRead(v2, 100);
-            BOOST_CHECK_NE(ret, 0);
-        }
-
-        /**
          * 超时期间写入后成功 (使用独立 Chan)
          */
         {
@@ -618,35 +539,6 @@ BOOST_AUTO_TEST_CASE(t_new_tryread)
             BOOST_CHECK_EQUAL(v3, 99);
         }
 
-        /**
-         * ⚠️ m_is_reading 泄露: TryRead 成功后 Read 应可用
-         */
-        {
-            auto c2 = sync::Chan<int, 10>::Create();
-            c2->Write(1);
-            int tv = 0;
-            BOOST_REQUIRE(c2->TryRead(tv) == 0);
-            c2->Write(2);
-            int ret = c2->Read(tv);
-            BOOST_TEST_MESSAGE("TryRead leak: Read after TryRead ret=" << ret << " (expect 0, !=0=leak)");
-            if (ret == 0)
-                BOOST_CHECK_EQUAL(tv, 2);
-        }
-
-        /**
-         * ⚠️ m_is_reading 泄露: TryRead(timeout) 后 Read 应可用
-         */
-        {
-            auto c2 = sync::Chan<int, 10>::Create();
-            int tv = 0;
-            BOOST_CHECK_NE(c2->TryRead(tv, 100), 0);
-            c2->Write(42);
-            int ret = c2->Read(tv);
-            BOOST_TEST_MESSAGE(
-                "TryRead timeout leak: Read after TryRead(timeout) ret=" << ret << " (expect 0, !=0=leak)");
-            if (ret == 0)
-                BOOST_CHECK_EQUAL(tv, 42);
-        }
         l.Down();
     };
     l.Wait();
@@ -1108,20 +1000,6 @@ BOOST_AUTO_TEST_CASE(t_readall_refill)
 }
 
 /**
- * 1.6 无缓冲 Chan ReadAll 行为（protected 继承导致 ReadAll 不可访问）
- */
-BOOST_AUTO_TEST_CASE(t_nocache_readall)
-{
-    BOOST_TEST_MESSAGE("enter t_nocache_readall");
-
-    /**
-     * Chan<T,0> 通过 protected 继承 Chan<T,1>，ReadAll 不可从外部访问
-     */
-    BOOST_TEST_MESSAGE("Chan<0> ReadAll is inaccessible via protected inheritance");
-    BOOST_CHECK(true);
-}
-
-/**
  * ================================================================
  * 新增测试: 2.TryWrite 系列
  * ================================================================
@@ -1221,20 +1099,6 @@ BOOST_AUTO_TEST_CASE(t_trywrite_timeout_success)
         l.Down();
     };
     l.Wait();
-}
-
-/**
- * 2.5 无缓冲 Chan TryWrite 行为（protected 继承导致不可访问）
- */
-BOOST_AUTO_TEST_CASE(t_nocache_trywrite)
-{
-    BOOST_TEST_MESSAGE("enter t_nocache_trywrite");
-
-    /**
-     * Chan<T,0> 通过 protected 继承 Chan<T,1>，TryWrite 不可从外部访问
-     */
-    BOOST_TEST_MESSAGE("Chan<0> TryWrite is inaccessible via protected inheritance");
-    BOOST_CHECK(true);
 }
 
 /**
@@ -1386,20 +1250,6 @@ BOOST_AUTO_TEST_CASE(t_tryread_timeout_m_is_reading)
         l.Down();
     };
     l.Wait();
-}
-
-/**
- * 3.7 无缓冲 Chan TryRead 行为（protected 继承导致不可访问）
- */
-BOOST_AUTO_TEST_CASE(t_nocache_tryread)
-{
-    BOOST_TEST_MESSAGE("enter t_nocache_tryread");
-
-    /**
-     * Chan<T,0> 通过 protected 继承 Chan<T,1>，TryRead 不可从外部访问
-     */
-    BOOST_TEST_MESSAGE("Chan<0> TryRead is inaccessible via protected inheritance");
-    BOOST_CHECK(true);
 }
 
 /**
@@ -3073,7 +2923,6 @@ struct UboThrowOnAssign {
 /**
  * 行为：零缓冲 TryWrite 没有等待接收者时必须返回 -2，且元素不得被保存。
  * 抓错：TryWrite 落进隐藏缓冲/容量一基类队列，返回 0 并留下元素。
- * 现有覆盖：t_nocache_trywrite 只断言 true，没有检查返回值与残留数据。
  * 入口：Chan<T,0>::TryWrite / TryRead。
  */
 BOOST_AUTO_TEST_CASE(t_ubo_trywrite_requires_waiting_receiver)
