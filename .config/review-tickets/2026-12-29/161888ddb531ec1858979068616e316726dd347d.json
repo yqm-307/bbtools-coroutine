@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-29",
+  "commit": "161888ddb531ec1858979068616e316726dd347d",
+  "base": "f64b9353ab5a5d8601c8f8f7da7a9ca3abbad363",
+  "result": "pass",
+  "reviewer": "reviewer",
+  "summary": "工程据 bbt/t_d887f7b4 评论 402、403（run 251）登记非作者的独立只读技术审查：冻结补丁通过，P0/P1 均为 0。工程核验受审完整补丁与本代码提交相对基线的完整差异逐字节一致；此登记不代表 PR 验收或合并授权。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "独审核对两个删项、覆盖承接、错误掩码定向反例、实际选测路径及 QA 两相 Linux 实跑归档。Windows 静态计数和反例链接依赖文件的勘误不改变删项判断。",
+      "evidence": {
+        "reviewer": "reviewer",
+        "scope": "bbt/t_d887f7b4 评论 402、403：基线至代码提交的完整差异仅两份 C++ 测试源纯删 35 行，冻结补丁 SHA-256 e21b82bd5501f25484bd4c90faf257117e9f6a03503423a96a955a71dfc8433e。审查者核验实跑证据，未重编、重跑或验证远端 CI。提交后工程另跑 review_prep.py，报告 2 个文件、0 条发现；其可选 clang-tidy 未运行。"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      {
+        "rule_id": "R-605",
+        "priority": "P2",
+        "path": "tests/CMakeLists.txt",
+        "line": 503,
+        "summary": "盘点报告 Windows 静态选集为 89→89（7 项带 smoke 标签），不计仅 Linux 注册的 scheduler_start_modes；不是 Windows 实跑。"
+      },
+      {
+        "rule_id": "R-003",
+        "priority": "P3",
+        "path": "evidence/wakeup-oracle.py",
+        "line": 44,
+        "summary": "卡片附件内的反例探针未重定向链接依赖文件；输出与正式测试二进制分离，未观察到二进制被替换。此路径不入仓。"
+      }
+    ]
+  }
+}
