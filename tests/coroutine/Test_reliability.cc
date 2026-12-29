@@ -1096,25 +1096,6 @@ BOOST_AUTO_TEST_CASE(t_EX_02_chan_close_raii_guard)
 
 /**
  * ============================================================================
- * EX-03 [P1]: 协程异常不传播 — 协程内异常是否被正确捕获
- *
- * ✅ Test_coroutine_exception.cc 已覆盖：
- *    - t_coroutine_throw_without_handler: 异常被 m_ext_coevent_exception_callback 捕获
- *    - 协程状态正确变为 CO_FINAL
- *    覆盖率 >90%。
- * ============================================================================
- */
-
-BOOST_AUTO_TEST_CASE(t_EX_03_coroutine_exception)
-{
-    BOOST_TEST_MESSAGE("[EX-03] Coroutine exception: COVERED by Test_coroutine_exception.cc");
-    BOOST_TEST_MESSAGE("[EX-03] Tests: t_coroutine_throw_without_handler — exception captured");
-    BOOST_TEST_MESSAGE("[EX-03] Status: coroutine exceptions properly caught, status transitions to CO_FINAL");
-    BOOST_TEST(true);
-}
-
-/**
- * ============================================================================
  * Suite 级别：停止 scheduler
  * ============================================================================
  */
