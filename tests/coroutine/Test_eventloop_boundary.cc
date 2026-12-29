@@ -25,7 +25,10 @@ BOOST_AUTO_TEST_CASE(t_timer)
 {
     std::atomic_int n{0};
     auto co = Coroutine::Create(4096, []() {});
-    auto event = CoPollEvent::Create(co->GetId(), [&](auto, int, int) { n++; });
+    auto event = CoPollEvent::Create(co->GetId(), [&](auto, int flags, int) {
+        n++;
+        BOOST_CHECK_EQUAL(flags, bbt::pollevent::EventOpt::TIMEOUT);
+    });
 
     BOOST_REQUIRE_EQUAL(event->InitFdEvent(-1, bbt::pollevent::EventOpt::TIMEOUT, 40), 0);
     BOOST_REQUIRE_EQUAL(event->Regist(), 0);
@@ -47,7 +50,10 @@ BOOST_AUTO_TEST_CASE(t_fd)
 
     std::atomic_int n{0};
     auto co = Coroutine::Create(4096, []() {});
-    auto event = CoPollEvent::Create(co->GetId(), [&](auto, int, int) { n++; });
+    auto event = CoPollEvent::Create(co->GetId(), [&](auto, int flags, int) {
+        n++;
+        BOOST_CHECK_EQUAL(flags, bbt::pollevent::EventOpt::READABLE);
+    });
 
     BOOST_REQUIRE_EQUAL(event->InitFdEvent(fds[0], bbt::pollevent::EventOpt::READABLE, 500), 0);
     BOOST_REQUIRE_EQUAL(event->Regist(), 0);
