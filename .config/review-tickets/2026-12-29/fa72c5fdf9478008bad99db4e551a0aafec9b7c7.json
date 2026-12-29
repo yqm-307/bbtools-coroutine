@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-29",
+  "commit": "fa72c5fdf9478008bad99db4e551a0aafec9b7c7",
+  "base": "f64b9353ab5a5d8601c8f8f7da7a9ca3abbad363",
+  "result": "pass",
+  "reviewer": "reviewer",
+  "summary": "工程据 bbt/t_9aa18f39 评论 379 登记未参与实现的 reviewer（run 243）的独立只读审查结果：冻结 Tick 测试补丁通过，无新增阻断项。工程核对受审冻结差异与本代码提交相对基线的完整差异逐字节一致。本票据不代替 PR 验收或合并批准。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "核对回调认领、令牌发布、返回值写入与完成闩顺序、5 秒等待及失败清理；检查四种受控交错以及本地原用例、聚焦和冒烟日志。邻近 Co 超时后的存量寿命风险未复现，非本次回归。",
+      "evidence": {
+        "reviewer": "reviewer",
+        "scope": "bbt/t_9aa18f39 评论 379（run 243），基线至本代码提交的完整变更仅含 Test_processer_driver.cc 的 CaseSelfDetach Tick 子段；冻结补丁 SHA-256 1f4ab3dbdf38c66417b7d087ca5187a6d5736271ebcc76564edb06253b9f2f4c。审查者核对日志，未自行重编、复跑或验证 PR CI。"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      {
+        "rule_id": "R-205",
+        "priority": "P3",
+        "path": "tests/coroutine/Test_processer_driver.cc",
+        "line": 1467,
+        "summary": "局部状态旁可说明认领、结果发布及回调退出三者的区别；扩展该状态时宜封装发布顺序。亦见 R-305；无需为此改动当前候选。"
+      }
+    ]
+  }
+}
