@@ -158,11 +158,6 @@ inline int CoSelect::Run()
         }
     } outcome;
 
-    if (detail::IsInExternalExecutionDomain()) {
-        outcome.Settle(detail::BaseStatsCounter::SelectFailed);
-        return -1;
-    }
-
     auto* co = g_bbt_tls_helper->EnableUseCo() ? g_bbt_tls_coroutine_co : nullptr;
     if (co && co->IsCancelRequested()) {
         outcome.Settle(detail::BaseStatsCounter::SelectCancelled);

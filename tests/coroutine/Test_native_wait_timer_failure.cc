@@ -152,7 +152,13 @@ int main()
 {
     g_bbt_coroutine_config->m_cfg_static_thread_num = 1;
     Event::SetTestHook(&OnEventHook);
-    g_scheduler->Start();
+
+    /**
+     * Keep the worker running but hold the poll driver until after the failed
+     * wait returns. A direct timer destructor would otherwise look like a drain.
+     */
+    g_scheduler->Start(SCHE_START_OPT_SCHE_NO_LOOP);
+
     const auto loop = g_bbt_poller->GetEventLoop();
     for (auto fault : {Fault::CreateNull, Fault::CreateOOM, Fault::StartError, Fault::StartThrow}) {
         for (bool cancel : {false, true}) {
@@ -182,6 +188,9 @@ int main()
                 ++returned;
             };
             Await([&] { return returned.load() != 0; }, "failed wait returned");
+            if (fault == Fault::StartError || fault == Fault::StartThrow)
+                Require(!row.timer.expired(), "timer survived worker return until poll driver");
+            g_scheduler->LoopOnce();
             Await(
                 [&] {
                     return GetSchedulerStats().completed_total == sched.completed_total + 1
@@ -243,6 +252,8 @@ int main()
         read_done.store(true);
     };
     Await([&] { return read_done.load(); }, "cancelled channel read returned");
+    Require(!chan_fault.timer.expired(), "channel timer survived worker return until poll driver");
+    g_scheduler->LoopOnce();
     Await(
         [&] {
             return GetSchedulerStats().completed_total == sched.completed_total + 1
@@ -253,7 +264,9 @@ int main()
     Require(
         chan_fault.hits == 1 && chan_fault.registered_before_fault == poll.custom_registered_total + 1,
         "channel registered before failure");
-    Require(result == -2 && value == 117 && chan.Stats().recv_waiters == 0, "no channel delivery or subscriber");
+    const auto chan_after = chan.Stats();
+    Require(result == -2 && value == 117 && chan_after.recv_waiters == 0, "no channel delivery or subscriber");
+    Require(chan_after.recv_blocked_total == 0, "failed timer did not publish a channel receive");
     Require(GetChanSelectStats().chan.cancelled_total == chan_stats.cancelled_total + 1, "channel cancel counted once");
     Require(GetWaitStats().poll_event.cancelled_total == poll.cancelled_total + 1, "channel cancel delivered once");
     std::fprintf(stderr, "channel cancel row passed\n");

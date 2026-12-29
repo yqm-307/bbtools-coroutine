@@ -45,9 +45,4 @@ private:
     volatile bool m_coroutineSchedulingEnabled{false};
 };
 
-/**
- * @brief 只读查询当前线程是否正处于外部执行体切片内；用于执行域隔离与原生挂起接口拒绝。
- */
-bool IsInExternalExecutionDomain() noexcept;
-
 } // namespace bbt::co::detail

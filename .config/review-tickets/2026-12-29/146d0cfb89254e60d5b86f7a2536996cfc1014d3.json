@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-29",
+  "commit": "146d0cfb89254e60d5b86f7a2536996cfc1014d3",
+  "base": "96c30df994e8f3ab023f40abedfa047a6cef2a55",
+  "result": "pass",
+  "reviewer": "reviewer",
+  "summary": "独立只读技术审查通过（bbt/t_110e2553，run 226，审查者未参与实现或测试修改）。完整审查 43 个文件：外部执行域、固定 worker、专用窃取和共享同步、Lua、Hook 适配及相关构建文档接线已撤回；原生等待首胜、失败清理、延迟回收及三组回归保留。未发现阻断缺陷或新增公共设计空白；一项测试注释语言偏差不阻断。旧 strict diagnostic_wait_oom 在候选和原生基线均同型超时，不计通过。审查为只读，不替代 QA 实跑或远端 CI。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "独立复核完整 43 文件回滚、原生等待调用链、注入判据、短基准独立性及安全头指纹，未发现阻断缺陷；新增测试注释语言 P3，旧 strict 超时另记。",
+      "evidence": {
+        "reviewer": "reviewer",
+        "scope": "96c30df994e8f3ab023f40abedfa047a6cef2a55..146d0cfb89254e60d5b86f7a2536996cfc1014d3 全差异，bbt/t_110e2553 run 226；65da45e885c77ad9445d3d45abd8b0cdc89f59a1 仅作原生分类对照"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      {
+        "rule_id": "R-305",
+        "priority": "P3",
+        "path": "tests/coroutine/Test_native_wait_timer_failure.cc",
+        "line": 157,
+        "summary": "新增 NO_LOOP 时序说明使用英文，偏离本仓中文源码注释约定；不影响断言或运行语义。"
+      }
+    ]
+  }
+}

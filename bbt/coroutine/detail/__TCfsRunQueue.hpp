@@ -35,8 +35,6 @@ inline bool CfsRunQueue::Enqueue(CfsEntity& entity, Coroutine* task, int priorit
      * upper_bound 保证相同虚拟服务量按到达顺序选择，无序号回绕。
      */
     m_queue.insert_before(m_queue.upper_bound(entity), entity);
-    if (entity.m_pinned)
-        ++m_pinned_count;
     return true;
 }
 
@@ -45,15 +43,8 @@ inline CfsEntity* CfsRunQueue::Pick()
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_running != nullptr || m_queue.empty())
         return nullptr;
-    auto it = m_queue.begin();
-    m_running = &*it;
-    if (m_steal_cursor == m_running) {
-        auto next = std::next(it);
-        m_steal_cursor = next == m_queue.end() ? nullptr : &*next;
-    }
-    if (m_running->m_pinned)
-        --m_pinned_count;
-    m_queue.erase(it);
+    m_running = &*m_queue.begin();
+    m_queue.erase(m_queue.begin());
     return m_running;
 }
 
@@ -85,66 +76,10 @@ inline CfsEntity* CfsRunQueue::Take()
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_queue.empty())
         return nullptr;
-    auto it = m_queue.begin();
-    auto* entity = &*it;
-    if (m_steal_cursor == entity) {
-        auto next = std::next(it);
-        m_steal_cursor = next == m_queue.end() ? nullptr : &*next;
-    }
-    if (entity->m_pinned)
-        --m_pinned_count;
-    m_queue.erase(it);
+    auto* entity = &*m_queue.begin();
+    m_queue.erase(m_queue.begin());
     entity->m_vruntime -= m_floor;
     return entity;
-}
-
-inline CfsEntity* CfsRunQueue::TakeMigratable(size_t max_scan)
-{
-    std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_queue.empty())
-        return nullptr;
-
-    /**
-     * 无固定节点时走原取头快路，零额外扫描开销。
-     */
-    if (m_pinned_count == 0) {
-        auto it = m_queue.begin();
-        auto* entity = &*it;
-        if (m_steal_cursor == entity) {
-            auto next = std::next(it);
-            m_steal_cursor = next == m_queue.end() ? nullptr : &*next;
-        }
-        m_queue.erase(it);
-        entity->m_vruntime -= m_floor;
-        return entity;
-    }
-
-    if (m_pinned_count >= m_queue.size())
-        return nullptr;
-
-    const size_t limit = std::max<size_t>(1, max_scan);
-    auto start = m_steal_cursor != nullptr ? m_queue.iterator_to(*m_steal_cursor) : m_queue.begin();
-    auto it = start;
-    for (size_t scanned = 0; scanned < limit; ++scanned) {
-        if (it == m_queue.end())
-            it = m_queue.begin();
-        if (!it->m_pinned) {
-            auto* entity = &*it;
-            auto next = std::next(it);
-            m_steal_cursor = next == m_queue.end() ? nullptr : &*next;
-            m_queue.erase(it);
-            entity->m_vruntime -= m_floor;
-            return entity;
-        }
-        ++it;
-        if (it == m_queue.end())
-            it = m_queue.begin();
-        if (it == start)
-            break;
-    }
-
-    m_steal_cursor = it == m_queue.end() ? nullptr : &*it;
-    return nullptr;
 }
 
 inline size_t CfsRunQueue::Size() const

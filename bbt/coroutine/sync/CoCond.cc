@@ -103,10 +103,6 @@ detail::CoroutineOnYieldCallback CoCond::_MakeEnqueueCallback(const CoWaiter::SP
 int CoCond::Wait()
 try {
     RecordBaseStat(Counter::CondWait);
-    if (detail::IsInExternalExecutionDomain()) {
-        RecordBaseStat(Counter::CondFailed);
-        return -1;
-    }
     auto waiter = CoWaiter::Create();
     const auto enqueue = _MakeEnqueueCallback(waiter);
     detail::ScopedBaseStatsGauge active(Counter::CondActive);
@@ -120,10 +116,6 @@ try {
 int CoCond::WaitFor(int ms)
 try {
     RecordBaseStat(Counter::CondWait);
-    if (detail::IsInExternalExecutionDomain()) {
-        RecordBaseStat(Counter::CondFailed);
-        return -1;
-    }
     auto waiter = CoWaiter::Create();
     const auto enqueue = _MakeEnqueueCallback(waiter);
     detail::ScopedBaseStatsGauge active(Counter::CondActive);

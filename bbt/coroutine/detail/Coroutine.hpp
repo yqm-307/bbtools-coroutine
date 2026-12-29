@@ -28,36 +28,9 @@ class CoWaiter;
 class CoMutex;
 } // namespace bbt::co::sync
 
-namespace bbt::co {
-class ExternalCancelToken;
-} // namespace bbt::co
-
 namespace bbt::co::detail {
 
 class Scheduler;
-struct ExternalOps;
-struct ExternalRuntimeData;
-
-/**
- * @brief Coroutine 互斥存储中的外部执行体描述（仅外部任务占用，体积小于 Context）。
- */
-struct ExternalExecutionSlot {
-    void* state{nullptr};
-    const ExternalOps* ops{nullptr};
-    ExternalRuntimeData* runtime{nullptr};
-};
-
-union ExecutionStorage {
-    Context native;
-    ExternalExecutionSlot external;
-
-    ExecutionStorage() noexcept {}
-
-    ~ExecutionStorage() noexcept {}
-};
-
-static_assert(sizeof(ExecutionStorage) == sizeof(Context), "ExecutionStorage must match Context size");
-static_assert(alignof(ExecutionStorage) == alignof(Context), "ExecutionStorage must match Context alignment");
 
 enum FollowEventStatus {
     DEFAULT = 0,
@@ -98,23 +71,10 @@ public:
     friend class bbt::co::sync::CoMutex;
     friend class Scheduler;
     friend class Processer;
-    friend struct ExternalSubmitHooks;
-    friend struct ExternalWaitOp;
-    friend class bbt::co::ExternalCancelToken;
 
     Coroutine(size_t stack_size, const CoroutineCallback& co_func, bool need_protect);
     Coroutine(StackLease stack, const CoroutineCallback& co_func);
     virtual ~Coroutine();
-
-    /**
-     * @brief 创建外部执行体协程：不向 StackPool 借栈，复用同一调度身份、CFS 节点与等待位。
-     */
-    static Ptr CreateExternal(ExternalExecutionSlot slot, const char* desc = nullptr);
-
-    bool IsExternal() const noexcept { return m_is_external; }
-
-    bool IsFixedWorker() const noexcept;
-    ProcesserId FixedWorkerId() const noexcept;
 
     /**
      * @brief 创建协程并分配 id；不启动、不入队。@p stack_size 为请求字节数，@p desc 为 nullptr 或空串都按未命名处理。
@@ -185,10 +145,7 @@ public:
      * 已让出或终态）；无同步的并发读禁止。PARTIAL 观测样本，不是栈用量
      * 上下界。
      */
-    StackBudgetSample GetStackBudgetSample() const noexcept
-    {
-        return m_is_external ? StackBudgetSample{} : m_storage.native.GetStackBudgetSample();
-    }
+    StackBudgetSample GetStackBudgetSample() const noexcept { return m_context.GetStackBudgetSample(); }
 #endif
 
     /**
@@ -306,17 +263,6 @@ protected:
     static CoroutineId _GenCoroutineId();
 
 private:
-    struct ExternalTag {};
-
-    Coroutine(ExternalTag, ExternalExecutionSlot slot, std::string&& desc) noexcept;
-
-    /**
-     * 外部执行体单次调度切片入口（仅 Processer::_Run 在所属 Worker 原生栈上调用）。
-     */
-    void _RunExternalSlice(ProcesserId worker_id);
-    bool _ArmExternalWaitOp(ProcesserId worker_id);
-    void _FinalizeExternal(ProcesserId worker_id) noexcept;
-
     /**
      * 调度侧在 CommitPark 前注册 await 事件；此时外部触发不能清槽。
      * 先做取消预检与单测注入，注册失败则清 await、回滚 disposition。
@@ -362,7 +308,7 @@ private:
      * CFS 节点，随本对象生灭
      */
     CfsEntity m_cfs;
-    ExecutionStorage m_storage;
+    Context m_context;
     const CoroutineId m_id{BBT_COROUTINE_INVALID_COROUTINE_ID};
 
     /**
@@ -401,7 +347,6 @@ private:
     /* 仅首投绑定，独立驱动的 Coroutine 不计入调度器存量。 */
     Scheduler* m_stats_scheduler{nullptr};
     bool m_base_parked{false};
-    bool m_is_external{false};
 
     /* 只有持有协程执行权的 worker 读写，首次 Resume 不算迁移。 */
     ProcesserId m_last_processer_id{BBT_COROUTINE_INVALID_PROCESSER_ID};

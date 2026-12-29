@@ -681,93 +681,6 @@ CoObjectStats GetCoObjectStats(std::string_view kind) noexcept;
 
 尚未创建调度器或全局栈池时，相应查询返回带时间戳的零计数。调度器、栈池或路由池的明细分配失败时，仍返回总数，对应的 `workers`、`buckets` 或 `classes` 为空。
 
-## 15. 外部执行体接入（`ExternalContext.hpp`）
-
-显式包含 `<bbt/coroutine/ExternalContext.hpp>` 使用；不改变既有有栈 C++ 协程调用，默认核心构建不引入脚本语言依赖。
-
-| 接口 | 描述 |
-| --- | --- |
-| `AcquireExternalWorkerPin(target, out_token)` / `ReleaseExternalWorkerPin(token)` | 在与缩容互斥的线性化点获取/释放固定 Worker 同代归属凭证；多域可共享同一 Worker，归属生效或在途固定任务未排空期间缩容跳过该 Worker（候选不足返回 `ProcesserResizeResult::Busy`，`GetLastShrinkRestriction()` 返回 `ExternalShrinkRestriction::ExternalPin`）。 |
-| `GetExternalWorkerPinCount(target)` / `GetLastShrinkRestriction()` | 查询指定 Worker 生效归属计数及最近一次缩容受限原因。 |
-| `IsInExternalCoroutineContext()` / `IsOnSchedulerWorkerThread()` | 查询当前线程是否处于外部执行体切片域、或位于任意调度器 Worker 线程（同步阻塞等待目标 Worker 的宿主入口如 VM 创建/关闭须先确认返回 `false`）。 |
-| `SubmitExternalTask(options, context)` / `SubmitExternalTaskFactory(options, factory)` | 提交返回式外部执行体或跨线程构造配方（拒绝 `CoRuntimeOnly` 类型）；不申请原生协程栈。`ExternalTaskOptions` 指定 `ExternalPlacement::AnyWorker` 或 `FixedWorker` + `worker_pin` 及可选终态观察回调 `on_complete`。 |
-| `ExternalAction::Ready()` / `Wait(req)` / `Complete()` / `Fail(msg, ex)` | 外部 `Resume(const ExternalResumeInput&)` 的单次返回动作。 |
-| `ExternalCancelToken` | 弱引用取消凭证；`RequestCancel()` 在锁外中断当前等待，不延寿外部状态或 VM。 |
-| `ExternalWait::SleepFor(dur)` / `SleepUntil(deadline)` | 定时睡眠等待请求；自然到点交付 `WaitCompleted`，取消交付 `WaitCancelled`。 |
-| `ExternalWait::OneShot(out_handle, deadline)` | 单轮一次性唤醒请求；`ExternalOneShotHandle::Notify([value])` 线程安全且绑定单轮，轮次结束后迟到通知返回非零且不会唤醒后续轮次。 |
-
-### 共享四类同步原语（`ExternalSync.hpp`）
-
-显式包含 `<bbt/coroutine/ExternalSync.hpp>`，与原生 `CoSignal`、`CoMutex`、`Chan<T, 0/N>`、`CoSelect` 操作同一批实例：
-
-| 接口 | 描述 |
-| --- | --- |
-| `ExternalWaitSignal(signal, options)` | 外部等待共享 `CoSignal`；通知直接调用 `signal->Notify()`。 |
-| `TryLockExternalMutex(mutex, out_lease)` / `ExternalWaitMutexLock(mutex)` / `ExternalWaitMutexTryLock(mutex, deadline)` | 外部立即、阻塞与限时获取共享 `CoMutex`，获锁返回绑定任务与代次的 `ExternalMutexLease`；`lease.Unlock()` 校验所属协程，析构自动一次性释放。 |
-| `TryReadExternalChan(ch)` / `TryWriteExternalChan(ch, item)` / `ExternalWaitChanRead(ch)` / `ExternalWaitChanTryRead(ch, ms)` / `ExternalWaitChanWrite(ch, item)` / `ExternalWaitChanTryWrite(ch, item, ms)` | 外部操作共享 `Chan<T, 0/N>`；读结果携带一次性 `ExternalChannelDelivery<T, Max>`，转换成功后调用 `Confirm()`，失败调用 `Fail()`（未确认析构自动 `Fail()`）。 |
-| `ExternalSelectBuilder` | 每次调用独占的多路选择构造器（`.CaseRead(ch)` / `.CaseWrite(ch, val)` / `.CaseTimeout(ms)` / `.Default()` / `.BuildWaitRequest()`），交付 `ExternalSelectResult`（含原始 `index`、`closed`、`has_value` 及 `delivery`）。 |
-
-### 独立接入示例与生命周期要点
-
-```cpp
-#include <bbt/coroutine/ExternalContext.hpp>
-#include <bbt/coroutine/ExternalSync.hpp>
-
-struct MyExternalTask {
-    bbt::co::sync::CoMutex::SPtr mtx;
-    bbt::co::sync::Chan<int, 0>::SPtr ch;
-    bbt::co::ExternalMutexLease held_lease;
-    int step{0};
-
-    bbt::co::ExternalAction Resume(const bbt::co::ExternalResumeInput& in) {
-        if (step == 0) {
-            ++step;
-            return bbt::co::ExternalAction::Wait(bbt::co::ExternalWaitMutexLock(mtx));
-        }
-        if (step == 1) {
-            if (in.reason != bbt::co::ExternalResumeReason::WaitCompleted)
-                return bbt::co::ExternalAction::Fail("mutex wait failed");
-            auto* lease = in.wait_result.TryGet<bbt::co::ExternalMutexLease>();
-            if (!lease || !lease->Valid())
-                return bbt::co::ExternalAction::Fail("missing lease");
-            held_lease = std::move(*lease);  // 跨切片持锁须移出 wait_result
-            ++step;
-            return bbt::co::ExternalAction::Wait(bbt::co::ExternalWaitChanRead(ch));
-        }
-        if (auto* res = in.wait_result.TryGet<bbt::co::ExternalChannelReadResult<int, 0>>()) {
-            if (res->status == bbt::co::ExternalChannelStatus::Ok && res->delivery) {
-                int v = res->delivery->TakeValue();  // 仅移出值，尚未结算回执
-                (void)v;
-                res->delivery->Confirm();            // 转换成功后显式结算成功回执
-            }
-        }
-        (void)held_lease.Unlock();  // 未显式 Unlock 时在析构或任务终态前自动释放一次
-        return bbt::co::ExternalAction::Complete();
-    }
-
-    void Destroy(bbt::co::ExternalDestroyReason) noexcept { held_lease = {}; }
-};
-```
-
-- **`ExternalResumeInput::wait_result` 借用寿命**：仅覆盖本次 `Resume(input)` 调用。运行时在 `Resume` 返回（含抛异常）后立即清空 `wait_result` 与 `payload`，再进入下一轮 `Wait` 或 `Destroy` / `on_complete`；未移走的 `ExternalMutexLease` 立即释放，未确认的 `ExternalChannelDelivery` 立即自动 `Fail()`。
-- **`ExternalMutexLease` 移动与释放**：move-only；显式 `Unlock()` 校验调用协程（错协程返回 `WrongCoroutine`、重复释放返回 `AlreadyReleased`）；跨切片持锁应保存在外部任务状态中，并在 `Destroy` / 域关闭时确定性释放（不依赖脚本 GC）。
-- **`ExternalChannelDelivery` 责任区分**：`ValueRef()` / `TakeValue()` 只读取或移出值，不结算回执；转换成功后必须调用 `Confirm()`，转换失败调用 `Fail()`（未确认析构自动 `Fail()`）。零缓冲写者按 `Confirm` / `Fail` 收到成功或失败，已接纳的缓冲写不受读端失败反判。
-- **等待建立与取消失败映射**：`ExternalResumeReason` 区分 `FirstRun`、`Yielded`、`WaitCompleted`、`WaitTimedOut`、`WaitCancelled`、`WaitFailed`。消费方应先检查 `input.reason`，再检查 `input.wait_result.TryGet<T>()` 是否非空：原语正常生成的失败结果可在 `wait_result` 中携带 `ExternalChannelStatus::Failed` 或 `ExternalSelectStatus::Failed`，而通用等待建立异常（如 `TryFastComplete` / `CreateEvent` 抛异常或 OOM）通过 `reason = WaitFailed`、`error_code` 与 `error_exception` 交付，`wait_result` 可为空；空句柄或无效等待请求不会使任务卡死。
-- **跨线程与宿主调用域前置**：`LuaVmDomain::Create`、`RunOnOwner`（跨 Worker）、`WaitClosed` 等可能阻塞等待目标 Worker 的宿主入口，只能在非调度器 Worker 线程（`!IsOnSchedulerWorkerThread()`）调用；在所属 Worker 上仅允许异步关闭或就地非阻塞收口。
-- **跨动态库（DSO）边界**：固定非模板结果类型（`ExternalMutexLease`、`ExternalChannelWriteResult`、`ExternalSelectResult`）通过 `libbbt_coroutine.so` 导出符号识别类型标签，可跨动态库/隐藏可见性边界安全 `TryGet`；头模板结果类型（`ExternalChannelReadResult<T, Max>`、`ExternalChannelDelivery<T, Max>`）跨 DSO 传递时要求构造方与读取方位于同一模块或开启符号合并可见性。
-
-### 可选 Lua 5.4.9 消费端样例与构建方式
-
-核心库默认构建不探测、不下载、不链接 Lua。`tests/lua/LuaCoroutineHost.hpp` 仅通过上述公开头文件（不引用 `detail/`）提供真实 C Lua 5.4.9 的 `FixedWorker` 宿主适配样例，默认关闭；需要运行真实 Lua 集成验证时显式传入 CMake 参数（配置期校验 Lua 5.4.9 头文件版本宏及所需 Lua 5.4 C API 符号的编译链接兼容性，缺失或链接不兼容时配置失败；静态库本体的精确补丁版本由所提供制品来源保证）：
-
-```bash
-cmake -S . -B build-lua -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release -DNEED_TEST=ON \
-  -DBBT_ENABLE_LUA_TESTS=ON \
-  -DBBT_LUA_INCLUDE_DIR=/path/to/lua-5.4.9 \
-  -DBBT_LUA_LIBRARY=/path/to/liblua54.a
-```
-
 ---
 
 ## 附录 A. 速查表
@@ -819,4 +732,3 @@ cmake -S . -B build-lua -G Ninja \
 | `g_scheduler->Start(opt)` | runtime 内部使用的启动入口；成功后再调用抛 `std::logic_error`。应用不直接调用，由 `BBTCO_MAIN*` 代劳 | 仅测试/内部 |
 | `g_scheduler->LoopOnce()` | 单次调度循环（仅 `NO_LOOP` 模式，用于手动驱动/测试） | 手动模式循环调用 |
 | `g_scheduler->IsInitialized()` | 运行时是否已完成初始化（进程寿命内恒为 true） | 注册任务前检查 |
-| `ExternalContext.hpp` / `ExternalSync.hpp` | 外部执行体归属、提交、等待与共享四类同步原语（详见 §15） | 可选引入，核心零脚本依赖 |

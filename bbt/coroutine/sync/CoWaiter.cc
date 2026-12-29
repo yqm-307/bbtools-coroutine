@@ -90,8 +90,6 @@ CoWaiter::~CoWaiter() {}
 int CoWaiter::_WaitCustom(const detail::CoroutineOnYieldCallback& cb)
 try {
     RecordBaseStat(Counter::WaiterWait);
-    if (detail::IsInExternalExecutionDomain())
-        return RecordEarlyWaitResult(-1, Counter::WaiterFailed);
     AssertWithInfo(g_bbt_tls_helper->EnableUseCo(), "not in coroutine!");
     auto* coroutine = g_bbt_tls_coroutine_co;
     AssertWithInfo(coroutine != nullptr, "current coroutine is nullptr!");
@@ -291,8 +289,6 @@ int CoWaiter::WaitWithCallback(const detail::CoroutineOnYieldCallback& cb)
 int CoWaiter::WaitWithTimeout(int ms)
 try {
     RecordBaseStat(Counter::WaiterWait);
-    if (detail::IsInExternalExecutionDomain())
-        return RecordEarlyWaitResult(-1, Counter::WaiterFailed);
     AssertWithInfo(g_bbt_tls_helper->EnableUseCo(), "not in coroutine!");
     auto* coroutine = g_bbt_tls_coroutine_co;
     AssertWithInfo(coroutine != nullptr, "current coroutine is nullptr!");
@@ -354,8 +350,6 @@ try {
 int CoWaiter::WaitWithTimeoutAndCallback(int ms, const detail::CoroutineOnYieldCallback& cb)
 try {
     RecordBaseStat(Counter::WaiterWait);
-    if (detail::IsInExternalExecutionDomain())
-        return RecordEarlyWaitResult(-1, Counter::WaiterFailed);
     AssertWithInfo(g_bbt_tls_helper->EnableUseCo(), "not in coroutine!");
     auto* coroutine = g_bbt_tls_coroutine_co;
     AssertWithInfo(coroutine != nullptr, "current coroutine is nullptr!");

@@ -24,13 +24,7 @@ bool Coroutine::_WaitForOperation(
     std::chrono::steady_clock::time_point deadline, std::function<bool(short)> on_interrupt, Publish&& publish)
 {
     const auto event = _CreateCustomWait<Event>(std::move(on_interrupt));
-    if (!event)
-        return false;
-
-    /**
-     * 发布只在本调用的原生协程栈上执行；事件不保存这个借用闭包。
-     */
-    return _ParkOperation(event, deadline, [&publish, &event] { return publish(event); });
+    return event && _ParkOperation(event, deadline, [&] { return publish(event); });
 }
 
 } // namespace bbt::co::detail
