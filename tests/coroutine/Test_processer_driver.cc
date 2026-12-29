@@ -1463,28 +1463,30 @@ void CaseSelfDetach()
      */
     auto st = std::make_shared<FakeState>();
     auto drv = std::make_shared<FakeDriver>(st);
-    std::atomic<ProcesserDriverStatus> tick_ret{ProcesserDriverStatus::Ok};
-    auto tick_once = std::make_shared<std::atomic_bool>(true);
 
-    struct TokenHolder2 {
+    struct TickDetachState {
         ProcesserDriverToken t{};
         std::atomic_bool ready{false};
+        std::atomic_bool once{true};
+        std::atomic<ProcesserDriverStatus> result{ProcesserDriverStatus::Ok};
+        bbt::core::thread::CountDownLatch done{1};
     };
 
-    auto holder2 = std::make_shared<TokenHolder2>();
-    st->on_before = [&, tick_once, holder2] {
-        if (!holder2->ready.load(std::memory_order_acquire))
+    auto tick = std::make_shared<TickDetachState>();
+    st->on_before = [&sche, tick] {
+        if (!tick->ready.load(std::memory_order_acquire))
             return;
-        if (!tick_once->exchange(false))
+        if (!tick->once.exchange(false))
             return;
-        tick_ret = sche.UnregisterProcesserDriver(holder2->t);
+        tick->result = sche.UnregisterProcesserDriver(tick->t);
+        tick->done.Down();
     };
     ProcesserDriverToken tok{};
     PD_REQUIRE(Register(sche, ids[0], drv, tok) == ProcesserDriverStatus::Ok);
-    holder2->t = tok;
-    holder2->ready.store(true, std::memory_order_release);
-    BOOST_TEST(WaitUntil([&] { return !tick_once->load(); }));
-    BOOST_TEST(tick_ret.load() == ProcesserDriverStatus::SelfDetach);
+    tick->t = tok;
+    tick->ready.store(true, std::memory_order_release);
+    PD_REQUIRE(LatchWait(tick->done));
+    BOOST_TEST(tick->result.load() == ProcesserDriverStatus::SelfDetach);
 
     std::atomic<ProcesserDriverStatus> co_ret{ProcesserDriverStatus::Ok};
     bbt::core::thread::CountDownLatch co_done{1};
