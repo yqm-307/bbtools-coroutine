@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-30",
+  "commit": "ad2b199be9ff13faa3a5274940be491eb0292ee1",
+  "base": "1f3b88dc6005be9bb0610e24d2684e4e6d32b23f",
+  "result": "pass",
+  "reviewer": "acpx:reviewer",
+  "summary": "独立只读审查 APPROVE（0 P0 / 0 P1 / 0 P2 / 0 NIT）：.gitignore 新增 .vscode/ 规则尾斜杠语义正确、注释简洁准确，两端提交树与索引均无 .vscode/ 下已跟踪文件，未新增受版本控制顶层目录且未放宽 new-root 规则，无误忽略或无关改动。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "acpx:reviewer 单轮独立只读审查结论 APPROVE（0 P0 / 0 P1 / 0 P2 / 0 NIT）；实测 git check-ignore 命中与负例均符合预期，核对 AGENTS.md、.config/lint.toml 与 review.md 相关条目一致。",
+      "evidence": {
+        "reviewer": "acpx:reviewer (independent read-only review)",
+        "scope": "1f3b88dc6005be9bb0610e24d2684e4e6d32b23f..ad2b199be9ff13faa3a5274940be491eb0292ee1 (.gitignore)"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}
