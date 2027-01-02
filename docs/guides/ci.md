@@ -11,7 +11,7 @@ workflow 文件本身是权威定义，本文不复制其步骤，只给门禁�
 |---|---|
 | `.github/workflows/ci.yml` | 普通 CI 入口（workflow 名 `CI`）：`pull_request`/`push` 到 `main` 时运行 `changes → docs-check → build-test（smoke + 必要 focused）→ perf-regression → result`（perf-regression 仅 perf 位为真时跑） |
 | `.github/workflows/ci.yml 的 docs-check job` | 文档类路径上的轻量快速反馈（<5min：空格 diff 检查 + 密钥扫描，fail-closed） |
-| `.github/workflows/memcheck.yml` | 内存检测：每周五 17:30（UTC+8）定时 + `workflow_dispatch`，跑在 `arc-s4-memcheck` |
+| `.github/workflows/memcheck.yml` | 内存检测：每周五 17:30（UTC+8）定时 + `workflow_dispatch`，跑在 hosted `ubuntu-24.04`（原 `arc-s4-memcheck` 连续排队超时已迁回 hosted） |
 | `.github/workflows/release.yml` | 发布 Gate：`workflow_dispatch` 触发，Release 构建 + 全量 CTest + 真实客户端验收 + 性能 Gate + 可配置时长压测 + 基线写入 |
 | `.github/workflows/docs.yml` | API 文档导出：main 上 `CI` 成功后（`workflow_run`）构建并发布 Pages，相关 PR 只构建报告；见 §10 |
 | `scripts/docs/` | 文档导出入口 `build_docs.sh`、`Doxyfile`、AI 版转换 `export_ai_docs.py`、模块配置 `modules.json`（见 §10） |
@@ -46,12 +46,16 @@ workflow 文件本身是权威定义，本文不复制其步骤，只给门禁�
 | `CMakeLists.txt`（任意目录） | code |
 | `*.cmake`、`*.py` | code |
 | `.github/workflows/**` | code |
-| `docs/` 前缀、`*.md`/图片/`*.txt`、`LICENSE` 等根目录文书 | doc |
-| 其余（源码、脚本、锁文件等） | code |
+| `docs/` 前缀、`*.md`/图片/`*.txt`、`LICENSE` 等根目录文书及 `.gitignore`/`.gitattributes`/`.editorconfig`/`.clang-format-ignore` | doc |
+| 其余（源码、脚本、锁文件、`.clang-format`、`.gitmodules` 等） | code |
 
 变更集判定：**全部路径为 doc → `docs-only`**；含任一 code 路径 → `code`；空集或分类器
 非 ok（diff 失败/未知 revision/超预算：>3000 文件或 >60KB JSON，整集回退不裁剪假子集）
 → `unknown`，保守执行全部。只有 `docs-only` 允许跳过编译与单测。
+
+**safety_plugin_tests 触发位**：真实源码安全检查 `coroutine_safety_check` 在 `build-test` 每次必跑；
+`scripts/checks/tests`（38 项 `clangd` 插件自测）仅在触及 `scripts/checks/**`、`scripts/ci/prepare_safety_check.sh`、
+`cmake/CoSafetyCheck.cmake`、`third-party/bbtools-pub`、`CMakeLists.txt`、`.github/workflows/ci.yml` 或 `unknown`/空集时执行。
 
 **perf 触发位**（`perf` 输出，`true`/`false`）——只有会影响性能测量结论的改动才触发
 性能回归检查（方案 D4）：
@@ -99,10 +103,11 @@ hosted `ubuntu-24.04`，`timeout-minutes: 75`：
    私有前缀（hosted 预装 Boost 版本不同），经 `BOOST_ROOT`/`CMAKE_PREFIX_PATH`/
    `LD_LIBRARY_PATH` 传入后续步骤；
 2. **编译**：`cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DNEED_TEST=ON -DNEED_BENCHMARK=ON
-   -DNEED_EXAMPLE=ON`（普通 PR 编译全部 examples；依赖外部服务的示例只编译不运行），
+   -DNEED_EXAMPLE=ON`（普通 PR 编译全部 examples 与 `coroutine_safety_check` 真实源码检查），
    固定 `JOBS=3`；
 3. **自测**：`python3 scripts/test_release_gate.py` +
-   `python3 -m unittest discover -s scripts/ci -p 'test_*.py'`；
+   `python3 -m unittest discover -s scripts/ci -p 'test_*.py'`；仅当 `safety_plugin_tests != 'false'` 时
+   加跑 `scripts/checks/tests`（38 项插件自测）；
 4. **smoke 测试集**：`run_test_profile.sh --build-dir "$BUILD_DIR" --profile smoke
    --timeout 120 --require-count 1`（step 10min）：`-L smoke` 选集非空 → ctest 实跑 →
    JUnit 校验注册集=实跑集，skipped/failure/error 一律判红；普通 CI 不自动重试；
@@ -112,14 +117,16 @@ hosted `ubuntu-24.04`，`timeout-minutes: 75`：
    `bbt/`/`tests/` 未覆盖路径、diff 状态非 ok 一律回退 `.` 全量；docs-only 与
    scripts/examples/.github 等不扩大选集给空串）产出 focused 正则，非空时同一
    构建树追加 `run_test_profile.sh --profile focused --regex '<affected>'`，
-   同样走注册集=实跑集校验与 fail-closed 判定。
+   同样走注册集=实跑集校验与 fail-closed 判定（issue #427 已关闭，零重试）。
 
 全量单测/integration（含 `Test_reliability`）不在普通 PR 路径执行，由 release.yml
 全量 CTest 与本地 `run_test_profile.sh --profile full` 承担（见 §7、§9）。
 
 ### 4.1 跨 run 缓存（只影响耗时，不影响判据）
 
-`build-test` 是唯一带缓存步骤的 job，只复用两类字节，都落在 `runner.temp` 下：
+`build-test` 启用跨 run 缓存（ccache 对象与 Boost 源码归档）；`perf-regression` 与 `memcheck` 仅只读复用
+已校验的 Boost 源码归档（`actions/cache/restore`，命中后仍走锁定 SHA256 校验，不回写）。`perf-regression`
+另在同一 job 内使用局部 `ccache` 让 `head` 复用 `base` 未改动的 TU（无跨 run 对象缓存）：
 
 | 缓存 | path | key | 写入条件 |
 |---|---|---|---|
@@ -217,15 +224,15 @@ delta。三者不混算。
 ## 6. 内存检测（memcheck.yml）
 
 独立于 ci.yml：每周五 17:30（UTC+8）定时 + `workflow_dispatch`。单 job
-（build + memcheck）共享同一工作区，跑在专用 `arc-s4-memcheck`（镜像须为
-`bbtools-runner:v2-memcheck`，含 valgrind/libc6-dbg），`timeout-minutes: 120`。
+（build + memcheck）共享同一工作区，跑在 hosted `ubuntu-24.04`（原专用 `arc-s4-memcheck`
+runner 连续排队 24h 超时取消，已迁回 hosted），`timeout-minutes: 120`。
 
 步骤：
 
-0. `test "$(cat /etc/bbttools-runner/profile)" = "bbtools-runner:v2-memcheck"` —
-   校验专用 runner 镜像来源；不匹配即 FAIL；
+0. 安装 `valgrind`、`libc6-dbg`、`ccache`、`ninja-build`，并只读恢复已校验的 Boost 1.90 源码归档、
+   用 `scripts/ci/prepare_boost.sh` 构建 Boost 1.90 `context` 前缀（导出 `BBT_BOOST_INCLUDE_ROOT`）；
 1. `python3 scripts/ci/run_memcheck.py --check-env` — 环境前置校验（fail-closed；
-   缺 valgrind/loader 符号/Boost 1.90 直接失败，不临时 apt 修绿）；
+   缺 valgrind/loader 符号/Boost 1.90 直接失败）；
 2. `scripts/ci/build_memcheck_target.sh` — 只构建 `mem_check_test`
    （`NEED_VALGRIND=ON`，RelWithDebInfo）；
 3. `python3 scripts/ci/run_memcheck.py --binary … --report-dir tests/ci-reports/memcheck
@@ -371,7 +378,7 @@ python3 scripts/record_baseline.py trend
 | HTML（Doxygen Awesome 主题 + 类图） | 人 | GitHub Pages 根 |
 | 分层 Markdown：`index.md`（L0）→ `modules/<m>.md`（L1）→ `symbols/<s>.md`（L2）→ 源码 `文件:行号`（L3） | AI，渐进式披露：读到够用就停 | Pages 的 `/ai/`，同时是 artifact `ai-docs`（保留 30 天） |
 
-- **触发**：`workflow_run`（`CI` 在 main 的 push 上成功后）构建并发布；相关 PR 与 `workflow_dispatch` 只构建，不发布。`workflow_run` 用默认分支上的 `docs.yml`，所以该文件合入 main 后才生效。
+- **触发**：`workflow_run`（`CI` 在 main 的 push 上成功后）先对比 `HEAD^..HEAD` 是否涉及 `bbt/`、`scripts/docs/` 或 `docs.yml`（不可达或失败时保守构建），命中才构建并发布；相关 PR 与 `workflow_dispatch` 只构建，不发布。`workflow_run` 用默认分支上的 `docs.yml`，所以该文件合入 main 后才生效。
 - **入口**：本地与 CI 同一个 `scripts/docs/build_docs.sh`（需 `doxygen`、`dot`；输出默认在已忽略的 `build-docs/`）。`DOXYGEN_AWESOME_CSS` 指向主题 css，缺省回落到 Doxygen 默认样式。
 - **版本固定**：Doxygen 用官方预编译包并校验 sha256，主题固定到 tag 对应的 commit；不用 runner 自带版本，因为不同版本的 XML 输出不同。
 - **缺注释**：Doxygen 告警当前只报告（job 摘要含说明覆盖率与告警数），不阻断；设 `DOCS_WERROR=1` 即变为门禁。

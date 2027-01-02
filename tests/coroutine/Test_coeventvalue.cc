@@ -13,6 +13,8 @@
 #include <boost/test/included/unit_test.hpp>
 
 #include <cstdint>
+#include <cstring>
+#include <random>
 #include <type_traits>
 
 #include <bbt/coroutine/sync/CoEventValue.hpp>
@@ -392,6 +394,102 @@ BOOST_AUTO_TEST_CASE(t_pointer_depth_within_capacity)
      * 每层乘 4 → 每层比内层大至少 3 倍，末层远小于 uint32 上界
      */
     BOOST_CHECK(worst[6] < 0xFFFFFFFFu / 3u);
+}
+
+/**
+ * 轻量属性测试：固定种子 5000 次采样验证装箱/拆箱位级往返、错型拒绝不篡改 out 与拷贝保真。
+ * 使用固定种子确保确定性复现，不依赖外部 fuzz 框架。
+ */
+BOOST_AUTO_TEST_CASE(t_property_roundtrip_and_type_isolation)
+{
+    std::mt19937_64 rng(20270103ULL);
+    for (int i = 0; i < 5000; ++i) {
+        const std::uint64_t raw = rng();
+        switch (i % 6) {
+        case 0: {
+            const bool val = (raw & 1u) != 0;
+            const auto packed = CoEventValue::From(val);
+            const auto copied = packed;
+            bool out = !val;
+            BOOST_REQUIRE(copied.Get(out));
+            BOOST_REQUIRE_EQUAL(out, val);
+            int wrong = static_cast<int>(raw);
+            const int sentinel = wrong;
+            BOOST_REQUIRE(!copied.Get(wrong));
+            BOOST_REQUIRE_EQUAL(wrong, sentinel);
+            break;
+        }
+        case 1: {
+            const int val = static_cast<int>(raw);
+            const auto packed = CoEventValue::From(val);
+            int out = val ^ 0x5A5A5A5A;
+            BOOST_REQUIRE(packed.Get(out));
+            BOOST_REQUIRE_EQUAL(out, val);
+            unsigned int wrong = static_cast<unsigned int>(raw >> 32);
+            const unsigned int sentinel = wrong;
+            BOOST_REQUIRE(!packed.Get(wrong));
+            BOOST_REQUIRE_EQUAL(wrong, sentinel);
+            break;
+        }
+        case 2: {
+            const std::uint64_t val = raw;
+            const auto packed = CoEventValue::From(val);
+            std::uint64_t out = ~val;
+            BOOST_REQUIRE(packed.Get(out));
+            BOOST_REQUIRE_EQUAL(out, val);
+            double wrong = 123.5;
+            std::uint64_t before_bits = 0;
+            std::uint64_t after_bits = 0;
+            std::memcpy(&before_bits, &wrong, sizeof(before_bits));
+            BOOST_REQUIRE(!packed.Get(wrong));
+            std::memcpy(&after_bits, &wrong, sizeof(after_bits));
+            BOOST_REQUIRE_EQUAL(after_bits, before_bits);
+            break;
+        }
+        case 3: {
+            double val = 0.0;
+            std::memcpy(&val, &raw, sizeof(val));
+            const auto packed = CoEventValue::From(val);
+            double out = 0.0;
+            BOOST_REQUIRE(packed.Get(out));
+            std::uint64_t out_bits = 0;
+            std::memcpy(&out_bits, &out, sizeof(out_bits));
+            BOOST_REQUIRE_EQUAL(out_bits, raw);
+            std::uint64_t wrong = 0xDEADBEEFCAFEBABEULL;
+            BOOST_REQUIRE(!packed.Get(wrong));
+            BOOST_REQUIRE_EQUAL(wrong, 0xDEADBEEFCAFEBABEULL);
+            break;
+        }
+        case 4: {
+            int local = static_cast<int>(raw);
+            int sentinel_obj = 0;
+            void* val = (raw & 2u) != 0 ? static_cast<void*>(&local) : nullptr;
+            const auto packed = CoEventValue::From(val);
+            void* out = &sentinel_obj;
+            BOOST_REQUIRE(packed.Get(out));
+            BOOST_REQUIRE(out == val);
+            int* wrong = &local;
+            BOOST_REQUIRE(!packed.Get(wrong));
+            BOOST_REQUIRE(wrong == &local);
+            break;
+        }
+        default: {
+            Pod24 val{};
+            for (std::size_t b = 0; b < sizeof(val.bytes); ++b)
+                val.bytes[b] = static_cast<unsigned char>((raw >> ((b % 8) * 8)) ^ static_cast<std::uint64_t>(b * 17));
+            const auto packed = CoEventValue::From(val);
+            Pod24 out{};
+            BOOST_REQUIRE(packed.Get(out));
+            BOOST_REQUIRE_EQUAL(std::memcmp(out.bytes, val.bytes, sizeof(val.bytes)), 0);
+            Pod23 wrong{};
+            std::memset(wrong.bytes, 0xA5, sizeof(wrong.bytes));
+            Pod23 sentinel = wrong;
+            BOOST_REQUIRE(!packed.Get(wrong));
+            BOOST_REQUIRE_EQUAL(std::memcmp(wrong.bytes, sentinel.bytes, sizeof(wrong.bytes)), 0);
+            break;
+        }
+        }
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()

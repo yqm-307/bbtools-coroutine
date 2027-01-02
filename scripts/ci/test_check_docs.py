@@ -100,6 +100,13 @@ class TestFilenames(DocsCheckCase):
         self.write('third-party/pub/docs/a.md', '[x](missing.md)\n')
         self.assertEqual(self.check(), [])
 
+    def test_worktrees_dir_skipped(self):
+        self.write('.worktrees/topic/docs/a.md', '[x](missing.md)\n')
+        self.assertEqual(self.check(), [])
+        # 对照：主工作树同路径断链仍须检出。
+        self.write('docs/a.md', '[x](missing.md)\n')
+        self.assertTrue(has(self.check(), 'missing.md'))
+
 
 class TestReadme(DocsCheckCase):
     def test_readme_over_limit(self):

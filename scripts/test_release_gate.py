@@ -219,7 +219,7 @@ sys.exit(1 if mode == 'crash' else 0)
         self.assertIn('--strict-comparable', perf_block)
         self.assertIn('timeout-minutes: 60', perf_block)
         for banned in ('record_baseline', 'upload-artifact', 'download-artifact',
-                       'actions/cache', 'ctest --timeout', 'tests/baselines'):
+                       'actions/cache/save', 'ctest --timeout', 'tests/baselines'):
             with self.subTest(banned=banned):
                 self.assertNotIn(banned, perf_block)
         run = {'id': 1, 'head_sha': SHA, 'head_branch': 'main', 'event': 'push', 'conclusion': 'success'}

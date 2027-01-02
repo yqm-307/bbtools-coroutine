@@ -552,10 +552,14 @@ class FormalWorkflowTextContractTests(unittest.TestCase):
         self.assertEqual(self.stripped.count(f'name: "{DOCS_CHECK_NAME}"'), 1)
         self.assertIn("ci_perf_check.py", self.stripped)
         # 格式检查已转为阻断：workflow 中不允许 continue-on-error，不得伪造门禁 job 结果。
-        # 唯一例外是 build-test 的四个缓存 action（缓存故障只降级耗时，不改判据）。
+        # 唯一例外是 build-test 与 perf-regression 的缓存 action（缓存故障只降级耗时，不改判据）。
         build = _job_block(self.stripped, "build-test", "perf-regression")
-        self.assertEqual(self.stripped.replace(build, "").count("continue-on-error"), 0,
+        perf = _job_block(self.stripped, "perf-regression", "result")
+        without_caches = self.stripped.replace(build, "").replace(perf, "")
+        self.assertEqual(without_caches.count("continue-on-error"), 0,
                          "除缓存 action 外不允许 continue-on-error；格式检查必须阻断")
+        self.assertEqual(perf.count("continue-on-error"), 1,
+                         "perf-regression 仅只读 boost-src restore 允许 continue-on-error")
         self.assertIn("scripts/ci/check_format.sh", self.stripped)
 
     def test_required_and_optional_disjoint_and_build_test_optional(self):
@@ -620,14 +624,17 @@ class FormalWorkflowTextContractTests(unittest.TestCase):
         self.assertIn("prepare_boost.sh", self.stripped)
 
     def test_cache_contract_is_build_test_only_pinned_and_restricted(self):
-        # 缓存只影响耗时，不影响判据：只允许 build-test 一个 job 有缓存步骤，且只有
-        # pinned 的 actions/cache/restore|save（不引第三方 action、不用 `cache:` 简写）。
+        # 缓存只影响耗时，不影响判据：跨 run restore/save 只在 build-test 完整配置；
+        # perf-regression 仅允许只读 boost-src restore 与仅限 job 内部的局部 ccache（零 save）。
         build = _job_block(self.stripped, "build-test", "perf-regression")
-        outside = self.stripped.replace(build, "")
+        perf = _job_block(self.stripped, "perf-regression", "result")
+        outside = self.stripped.replace(build, "").replace(perf, "")
         for forbidden in ("actions/cache", "ccache"):
             with self.subTest(outside_forbidden=forbidden):
                 self.assertNotIn(forbidden, outside,
-                                 "缓存/ccache 只允许出现在 build-test（perf 路径不参与）")
+                                 "缓存/ccache 不得出现在 changes/docs-check/result")
+        self.assertNotIn("actions/cache/save", perf,
+                         "perf-regression 仅只读恢复 Boost 源码归档，不得回写缓存")
         self.assertNotIn("actions/cache@", build, "不用 actions/cache 简写/浮动 tag")
         for action in ("actions/cache/restore", "actions/cache/save"):
             with self.subTest(action=action):
@@ -919,11 +926,17 @@ class FormalRecipeGuardTests(unittest.TestCase):
         self.assertIn("FOCUSED_REGEX: ${{ needs.changes.outputs.focused }}", build)
         self.assertIn('--regex "$FOCUSED_REGEX"', build)
         self.assertNotIn("--regex '${{", build)
-        # focused 与 smoke 共用同一 BUILD_DIR（不另起构建）。
+        # focused 与 smoke 共用同一 BUILD_DIR（不另起构建），且零重试（issue #427 已关闭）。
         self.assertIn('run_test_profile.sh --build-dir "$BUILD_DIR"', build)
-        # changes job 必须把 focused 从 diff step 透传到 job outputs。
+        self.assertNotIn("--repeat until-pass", build)
+        # 协程安全插件自测由 safety_plugin_tests 门控，源码检查 target 仍每次必跑。
+        self.assertIn("needs.changes.outputs.safety_plugin_tests != 'false'", build)
+        self.assertIn("--target coroutine_safety_check all", build)
+        # changes job 必须把 focused 与 safety_plugin_tests 从 diff step 透传到 job outputs，且仅初始化一次 submodule。
         changes = _job_block(self.stripped, "changes", "docs-check")
         self.assertIn("focused: ${{ steps.diff.outputs.focused }}", changes)
+        self.assertIn("safety_plugin_tests: ${{ steps.diff.outputs.safety_plugin_tests }}", changes)
+        self.assertEqual(changes.count("git submodule update --init third-party/bbtools-pub"), 1)
 
     def test_tool_self_tests_invoke_this_discovered_file(self):
         self.assertIn("python3 scripts/test_release_gate.py", self.stripped)
@@ -990,11 +1003,14 @@ class FormalRecipeGuardTests(unittest.TestCase):
         self.assertIn("timeout-minutes: 60", perf)
         self.assertIn("--dur 45", perf)
         self.assertIn("--threads 2", perf)
-        # 不新增 artifact/cache/正式基线/变量。
-        for forbidden in ("upload-artifact", "download-artifact", "actions/cache",
+        # 不新增上传/下载 artifact、缓存写入、正式基线或仓库变量（允许只读 boost-src restore）。
+        for forbidden in ("upload-artifact", "download-artifact", "actions/cache/save",
                           "record_baseline", "tests/baselines", "vars."):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, perf)
+        self.assertIn("actions/cache/restore@" + CACHE_SHA, perf)
+        self.assertIn("BOOST_SOURCE_CACHE", perf)
+        self.assertIn("PERF_CCACHE_DIR", perf)
 
     def test_format_templates_render_to_strict_json(self):
         # 回归：result job 的 RESULTS_JSON 是 plain YAML scalar，format 模板内双引号前
@@ -1206,6 +1222,41 @@ class DocsCheckTextContractTests(unittest.TestCase):
         # 迁入的 check_docs.py（链接/文件名/README 上限）必须真的接线。
         self.assertIn("scripts/ci/check_docs.py", self.job)
         self.assertIn("--readme-max 200", self.job)
+
+
+class NeighborWorkflowContractTests(unittest.TestCase):
+    """windows-smoke.yml / docs.yml / memcheck.yml 的路径过滤、缓存与安全契约。"""
+
+    def test_windows_smoke_paths_release_boost_and_dedup(self):
+        text = body(os.path.join(WORKFLOWS, "windows-smoke.yml"))
+        self.assertIn("paths:", text)
+        self.assertIn("'!bbt/coroutine/detail/Hook.*'", text)
+        self.assertIn("'!tests/coroutine/Test_hook*'", text)
+        self.assertIn("-Variant release", text)
+        self.assertNotIn("/MDd", text)
+        self.assertNotIn("Test_countdown_latch.exe", text)
+        self.assertNotIn("fcontext_smoke", text)
+        self.assertIn("pollevent_win_smoke.exe", text)
+        self.assertIn("stack_win_smoke.exe", text)
+        self.assertIn("core_win_smoke.exe", text)
+
+    def test_docs_workflow_run_diff_guard(self):
+        text = body(os.path.join(WORKFLOWS, "docs.yml"))
+        self.assertIn("should_build", text)
+        self.assertIn("git diff --name-only HEAD^..HEAD -- bbt/ scripts/docs/ .github/workflows/docs.yml", text)
+        self.assertIn("needs.build.outputs.should_build == 'true'", text)
+
+    def test_memcheck_hosted_pinned_and_fail_closed(self):
+        text = body(os.path.join(WORKFLOWS, "memcheck.yml"))
+        self.assertIn("runs-on: ubuntu-24.04", text)
+        self.assertNotIn("arc-s4-memcheck", text)
+        self.assertIn("permissions: {}", text)
+        self.assertIn("ulimit -n 65536", text)
+        self.assertIn("set -o pipefail", text)
+        self.assertIn("BBT_BOOST_INCLUDE_ROOT=$BOOST_PREFIX/include", text)
+        for uses in re.findall(r"(?m)^\s*uses:\s*(\S+)\s*$", text):
+            with self.subTest(uses=uses):
+                self.assertRegex(uses, SHA_PIN_RE)
 
 
 # --------------------------------------------------------------------------- #

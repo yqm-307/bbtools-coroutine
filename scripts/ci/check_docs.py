@@ -44,8 +44,9 @@ NOISE_RES = [
 ]
 
 # third-party/ 是外部仓的 submodule 检出，其文档由上游自己检查；
-# 不跳过时，本地检出会让结果与不拉 submodule 的 CI 不一致。
-SKIP_DIRS = {'.git', '.svn', '.hg', 'node_modules', '__pycache__', 'third-party'}
+# .worktrees/ 是本地并发工作树目录，不代表当前分支文档状态。
+# 不跳过时，本地检出会让结果与不拉 submodule/worktree 的 CI 不一致。
+SKIP_DIRS = {'.git', '.svn', '.hg', 'node_modules', '__pycache__', 'third-party', '.worktrees'}
 
 
 def _rel(root, path):
