@@ -8,7 +8,7 @@
    ```bash
    git submodule update --init --recursive
    ```
-2. 确认 Boost 1.90 `context` 依赖已就绪（根 `CMakeLists.txt` 声明为 `REQUIRED`；若系统未安装，可用 `bash scripts/ci/prepare_boost.sh <prefix>` 按锁定 SHA256 源码构建并设置 `BOOST_ROOT`/`CMAKE_PREFIX_PATH`/`LD_LIBRARY_PATH`，详见 [CI 说明](ci.md) §4）。
+2. 确认 Boost 1.90 `context` 依赖已就绪（根 `CMakeLists.txt` 声明为 `REQUIRED`；若系统未安装，可用 `bash scripts/ci/prepare_boost.sh <不存在的新前缀>` 按锁定 SHA256 源码构建，完成后由调用方自行导出 `BOOST_ROOT`/`CMAKE_PREFIX_PATH`/`LD_LIBRARY_PATH`，详见 [CI 说明](ci.md) §4）。
 3. Linux 本地 Release + 测试构建（遵守 `AGENTS.md` 固定并发 2 与 `flock` 队列）：
    ```bash
    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \

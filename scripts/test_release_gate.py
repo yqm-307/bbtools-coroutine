@@ -222,13 +222,14 @@ sys.exit(1 if mode == 'crash' else 0)
                        'actions/cache@', 'actions/cache/save', 'ctest --timeout', 'tests/baselines'):
             with self.subTest(banned=banned):
                 self.assertNotIn(banned, perf_block)
-        steps_match = re.search(r'(?m)^(\s*)steps:\s*$', perf_block)
+        steps_match = re.search(r'(?m)^([ \t]*)steps:[ \t]*$', perf_block)
         self.assertIsNotNone(steps_match, 'perf-regression 缺少 steps 块')
         steps_body = perf_block[steps_match.end():]
-        item_match = re.search(r'(?m)^(\s*)-\s', steps_body)
+        item_match = re.search(r'(?m)^([ \t]*)-[ \t]', steps_body)
         self.assertIsNotNone(item_match, 'perf-regression steps 为空')
         step_indent = re.escape(item_match.group(1))
-        perf_steps = re.split(rf'(?m)^{step_indent}-\s', steps_body)[1:]
+        perf_steps = re.split(rf'(?m)^{step_indent}-[ \t]', steps_body)[1:]
+        self.assertGreaterEqual(len(perf_steps), 9, f'perf-regression 步骤拆分异常: {len(perf_steps)}')
         cache_steps = [s for s in perf_steps if 'actions/cache' in s]
         self.assertEqual(len(cache_steps), 1, 'perf-regression 仅允许一个只读 actions/cache/restore 步骤')
         cache_step = cache_steps[0]

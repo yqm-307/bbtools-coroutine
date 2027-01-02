@@ -44,11 +44,11 @@ workflow 文件本身是权威定义，本文不复制其步骤，只给门禁�
 
 | 路径形状 | 判定 |
 |---|---|
-| `CMakeLists.txt`（任意目录） | code |
+| `CMakeLists.txt`、`.clang-format`、`.clang-format-ignore`、`.gitattributes`、`.gitmodules`（任意目录，优先于 `docs/` 前缀） | code |
 | `*.cmake`、`*.py` | code |
 | `.github/workflows/**` | code |
 | `docs/` 前缀、`*.md`/图片/`*.txt`、`LICENSE` 等根目录文书及 `.gitignore`/`.editorconfig` | doc |
-| 其余（源码、脚本、锁文件、`.clang-format`、`.clang-format-ignore`、`.gitattributes`、`.gitmodules` 等） | code |
+| 其余（源码、脚本、锁文件等） | code |
 
 变更集判定：**全部路径为 doc → `docs-only`**；含任一 code 路径 → `code`；空集或分类器
 非 ok（diff 失败/未知 revision/超预算：>3000 文件或 >60KB JSON，整集回退不裁剪假子集）

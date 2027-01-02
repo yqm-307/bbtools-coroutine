@@ -165,15 +165,15 @@ def _job_block(stripped: str, job_id: str, following: str) -> str:
 
 def _split_steps(job_block: str) -> list[str]:
     """将去注释的 job YAML 块按 steps 列表项缩进拆分（兼容命名与未命名 step）。"""
-    match = re.search(r"(?m)^(\s*)steps:\s*$", job_block)
+    match = re.search(r"(?m)^([ \t]*)steps:[ \t]*$", job_block)
     if not match:
         return []
     steps_body = job_block[match.end():]
-    item = re.search(r"(?m)^(\s*)-\s", steps_body)
+    item = re.search(r"(?m)^([ \t]*)-[ \t]", steps_body)
     if not item:
         return []
     indent = re.escape(item.group(1))
-    return re.split(rf"(?m)^{indent}-\s", steps_body)[1:]
+    return re.split(rf"(?m)^{indent}-[ \t]", steps_body)[1:]
 
 
 def _block_containing(path: str, needle: str) -> str:
@@ -651,6 +651,8 @@ class FormalWorkflowTextContractTests(unittest.TestCase):
         self.assertNotIn("actions/cache/save", perf,
                          "perf-regression 仅只读恢复 Boost 源码归档，不得回写缓存")
         perf_steps = _split_steps(perf)
+        self.assertGreaterEqual(len(perf_steps), 9,
+                                f"perf-regression 应拆出全部独立 step，实际={len(perf_steps)}")
         cache_steps = [s for s in perf_steps if "actions/cache" in s]
         self.assertEqual(len(cache_steps), 1,
                          "perf-regression 仅允许一个 actions/cache/restore 步骤")
@@ -997,6 +999,24 @@ class FormalRecipeGuardTests(unittest.TestCase):
         self.assertEqual(self.stripped.count(f'name: "{BUILD_CHECK_NAME}"'), 1)
         self.assertEqual(self.stripped.count(f'name: "{PERF_CHECK_NAME}"'), 1)
 
+    def test_split_steps_separates_named_and_unnamed_steps(self):
+        sample = (
+            "    steps:\n"
+            "      - name: \"a\"\n"
+            "        uses: actions/cache/restore@deadbeef\n"
+            "        continue-on-error: true\n"
+            "      - run: echo unnamed\n"
+            "        continue-on-error: true\n"
+            "      - name: \"b\"\n"
+            "        run: echo b\n"
+        )
+        steps = _split_steps(sample)
+        self.assertEqual(len(steps), 3)
+        self.assertIn("actions/cache/restore", steps[0])
+        self.assertIn("echo unnamed", steps[1])
+        self.assertIn("continue-on-error: true", steps[1])
+        self.assertNotIn("continue-on-error", steps[2])
+
     def test_perf_job_is_same_runner_fail_closed(self):
         # 性能 job 的信任边界、SHA 范围与 fail-closed 不变量（stdlib 文本守卫）。
         # 只看 perf-regression job 块，避免把 build job 的构建命令误判为本 job 行为。
@@ -1038,6 +1058,8 @@ class FormalRecipeGuardTests(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, perf)
         perf_steps = _split_steps(perf)
+        self.assertGreaterEqual(len(perf_steps), 9,
+                                f"perf-regression 应拆出全部独立 step，实际={len(perf_steps)}")
         cache_steps = [s for s in perf_steps if "actions/cache" in s]
         self.assertEqual(len(cache_steps), 1)
         self.assertIn("actions/cache/restore@" + CACHE_SHA, cache_steps[0])
