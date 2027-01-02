@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -59,15 +60,14 @@ class ClassifyPathTests(unittest.TestCase):
     def test_markdown_and_docs_are_doc(self):
         for path in ("README.md", "docs/guides/ci.md", "docs/architecture/x.md",
                      "AGENTS.md", "CHANGELOG.txt", "docs/pic.png", "LICENSE",
-                     ".gitignore", ".gitattributes", ".editorconfig",
-                     ".clang-format-ignore",
+                     ".gitignore", ".editorconfig",
                      "agent-docs/any.md",  # 历史目录名，仅作 .md 判 doc 的路径形状用例
                      ):
             with self.subTest(path=path):
                 self.assertEqual(changed_files.classify_path(path), "doc")
 
     def test_format_config_and_gitmodules_stay_code(self):
-        for path in (".clang-format", ".gitmodules"):
+        for path in (".clang-format", ".clang-format-ignore", ".gitattributes", ".gitmodules"):
             with self.subTest(path=path):
                 self.assertEqual(changed_files.classify_path(path), "code")
 
@@ -322,6 +322,29 @@ class ChangedFilesRoutingTests(unittest.TestCase):
             self.assertEqual(values["classification"], "code")
             self.assertEqual(values["focused"], "")
 
+    def test_rename_from_code_to_doc_keeps_code_classification_and_triggers(self):
+        # 跨目录重命名（内容完全一致）必须同时包含旧路径与新路径，防 --name-only 漏检。
+        with tempfile.TemporaryDirectory() as repo:
+            self._init_repo(repo)
+            content = "struct Chan {};\n" * 20
+            base = self._commit(repo, "bbt/coroutine/sync/Chan.hpp", content, "base")
+            self._git(repo, "update-ref", "refs/remotes/origin/main", base)
+            self._git(repo, "checkout", "-q", "-b", "feat")
+            os.makedirs(os.path.join(repo, "docs"), exist_ok=True)
+            mv = self._git(repo, "mv", "bbt/coroutine/sync/Chan.hpp", "docs/moved_chan.md")
+            self.assertEqual(mv.returncode, 0, mv.stderr)
+            self._git(repo, "commit", "-q", "-m", "rename")
+            head = self._git(repo, "rev-parse", "HEAD").stdout.strip()
+            proc, values = self._run(
+                repo, {"EVENT_NAME": "pull_request", "BASE_REF": "main", "SHA": head})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            changed = set(json.loads(values["changed_files_json"]))
+            self.assertEqual(changed, {"bbt/coroutine/sync/Chan.hpp", "docs/moved_chan.md"})
+            self.assertEqual(values["classification"], "code")
+            self.assertEqual(values["perf"], "true")
+            self.assertEqual(values["safety_plugin_tests"], "true")
+            self.assertIn("chan", values["focused"])
+
 
 class FocusedRegexTests(unittest.TestCase):
     """focused 输出：bbt/tests 变更 → 受影响模块测试名正则；无耦合 → 空串；
@@ -537,7 +560,16 @@ class ResultContractTests(unittest.TestCase):
 
 
 class SafetyPluginTestsTriggerTests(unittest.TestCase):
-    """safety_plugin_tests 触发位：仅插件源码、检查入口、子模块指针、根 CMake、ci.yml 或未知时为真。"""
+    """safety_plugin_tests 触发位：插件源码、检查入口、plugin.json 契约头、子模块指针、根 CMake、ci.yml 或未知时为真。"""
+
+    def test_contract_headers_loaded_from_plugin_json(self):
+        plugin_json = os.path.normpath(
+            os.path.join(HERE, "..", "checks", "plugin.json")
+        )
+        with open(plugin_json, encoding="utf-8") as handle:
+            expected = frozenset(json.load(handle)["headers"].keys())
+        self.assertTrue(expected)
+        self.assertEqual(changed_files.SAFETY_PLUGIN_CONTRACT_HEADERS, expected)
 
     def test_trigger_paths(self):
         for path in (
@@ -549,6 +581,9 @@ class SafetyPluginTestsTriggerTests(unittest.TestCase):
             "third-party/bbtools-pub",
             "CMakeLists.txt",
             ".github/workflows/ci.yml",
+            "bbt/coroutine/sync/Chan.hpp",
+            "bbt/coroutine/coroutine.hpp",
+            "bbt/coroutine/sync/CoWaiter.hpp",
         ):
             with self.subTest(path=path):
                 self.assertTrue(changed_files.triggers_safety_plugin_tests(path))
@@ -557,13 +592,23 @@ class SafetyPluginTestsTriggerTests(unittest.TestCase):
         for path in (
             ".gitignore",
             "docs/guides/ci.md",
-            "bbt/coroutine/sync/Chan.hpp",
+            "bbt/coroutine/sync/CoEventValue.hpp",
+            "bbt/coroutine/sync/CoWaiter.cc",
             "tests/coroutine/Test_chan.cc",
             "scripts/ci/changed_files.py",
             ".github/workflows/docs.yml",
         ):
             with self.subTest(path=path):
                 self.assertFalse(changed_files.triggers_safety_plugin_tests(path))
+
+    def test_missing_plugin_json_falls_back_conservatively(self):
+        with mock.patch.object(changed_files, "SAFETY_PLUGIN_CONTRACT_HEADERS", None):
+            self.assertTrue(
+                changed_files.triggers_safety_plugin_tests("bbt/coroutine/sync/CoEventValue.hpp")
+            )
+            self.assertFalse(
+                changed_files.triggers_safety_plugin_tests("docs/guides/ci.md")
+            )
 
     def test_unknown_and_empty_fail_closed(self):
         for status in ("unknown", "over-budget", ""):
@@ -584,12 +629,14 @@ class ChangedFilesPropertyTests(unittest.TestCase):
         "docs/guides/ci.md",
         ".gitignore",
         ".editorconfig",
+        ".gitattributes",
         ".clang-format-ignore",
         ".clang-format",
         "CMakeLists.txt",
         "tests/CMakeLists.txt",
         "cmake/CoSafetyCheck.cmake",
         "bbt/coroutine/sync/Chan.hpp",
+        "bbt/coroutine/sync/CoEventValue.hpp",
         "bbt/core/thread/lock/Mutex.cc",
         "bbt/pollevent/EventLoop.cc",
         "benchmarks/unified_stress.cc",

@@ -824,7 +824,14 @@ jobs:
           cmake --build $buildDir --parallel ([int]$env:JOBS) -- -k 0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "=== Windows ctest 注册清单 ==="
-          ctest --test-dir $buildDir -N
+          $ctestList = ctest --test-dir $buildDir -N
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ctestList | Write-Host
+          # 核对被删重复手写步骤在阶段 4 的承接用例确已注册
+          foreach ($req in @("core.countdown_latch", "coroutine.coroutine", "coroutine.runtime_base_stats")) {
+            if (-not ($ctestList -match ("Test\s+#\d+:\s+" + [regex]::Escape($req) + "\s*$"))) {
+              throw "阶段 4 CTest 缺少必需承接用例: $req"
+            }
+          }
           ctest --test-dir $buildDir -j1 --timeout 30 --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

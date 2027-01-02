@@ -402,6 +402,7 @@ BOOST_AUTO_TEST_CASE(t_pointer_depth_within_capacity)
  */
 BOOST_AUTO_TEST_CASE(t_property_roundtrip_and_type_isolation)
 {
+    static_assert(sizeof(double) == sizeof(std::uint64_t), "double bit-pattern roundtrip expects 64-bit double");
     std::mt19937_64 rng(20270103ULL);
     for (int i = 0; i < 5000; ++i) {
         const std::uint64_t raw = rng();
@@ -450,13 +451,14 @@ BOOST_AUTO_TEST_CASE(t_property_roundtrip_and_type_isolation)
             double val = 0.0;
             std::memcpy(&val, &raw, sizeof(val));
             const auto packed = CoEventValue::From(val);
+            const auto copied = packed;
             double out = 0.0;
-            BOOST_REQUIRE(packed.Get(out));
+            BOOST_REQUIRE(copied.Get(out));
             std::uint64_t out_bits = 0;
             std::memcpy(&out_bits, &out, sizeof(out_bits));
             BOOST_REQUIRE_EQUAL(out_bits, raw);
             std::uint64_t wrong = 0xDEADBEEFCAFEBABEULL;
-            BOOST_REQUIRE(!packed.Get(wrong));
+            BOOST_REQUIRE(!copied.Get(wrong));
             BOOST_REQUIRE_EQUAL(wrong, 0xDEADBEEFCAFEBABEULL);
             break;
         }
@@ -468,9 +470,9 @@ BOOST_AUTO_TEST_CASE(t_property_roundtrip_and_type_isolation)
             void* out = &sentinel_obj;
             BOOST_REQUIRE(packed.Get(out));
             BOOST_REQUIRE(out == val);
-            int* wrong = &local;
+            int* wrong = &sentinel_obj;
             BOOST_REQUIRE(!packed.Get(wrong));
-            BOOST_REQUIRE(wrong == &local);
+            BOOST_REQUIRE(wrong == &sentinel_obj);
             break;
         }
         default: {
@@ -478,17 +480,44 @@ BOOST_AUTO_TEST_CASE(t_property_roundtrip_and_type_isolation)
             for (std::size_t b = 0; b < sizeof(val.bytes); ++b)
                 val.bytes[b] = static_cast<unsigned char>((raw >> ((b % 8) * 8)) ^ static_cast<std::uint64_t>(b * 17));
             const auto packed = CoEventValue::From(val);
+            const auto copied = packed;
             Pod24 out{};
-            BOOST_REQUIRE(packed.Get(out));
+            BOOST_REQUIRE(copied.Get(out));
             BOOST_REQUIRE_EQUAL(std::memcmp(out.bytes, val.bytes, sizeof(val.bytes)), 0);
             Pod23 wrong{};
             std::memset(wrong.bytes, 0xA5, sizeof(wrong.bytes));
             Pod23 sentinel = wrong;
-            BOOST_REQUIRE(!packed.Get(wrong));
+            BOOST_REQUIRE(!copied.Get(wrong));
             BOOST_REQUIRE_EQUAL(std::memcmp(wrong.bytes, sentinel.bytes, sizeof(wrong.bytes)), 0);
             break;
         }
         }
+    }
+
+    /**
+     * 确定性特殊浮点位型：+0.0 / -0.0 / +Inf / -Inf / quiet NaN 位级往返与拷贝保真
+     */
+    const std::uint64_t special_float_bits[] = {
+        0x0000000000000000ULL,
+        0x8000000000000000ULL,
+        0x7FF0000000000000ULL,
+        0xFFF0000000000000ULL,
+        0x7FF8000000000001ULL,
+        0xFFF8000000000002ULL,
+    };
+    for (const std::uint64_t bits : special_float_bits) {
+        double val = 0.0;
+        std::memcpy(&val, &bits, sizeof(val));
+        const auto packed = CoEventValue::From(val);
+        const auto copied = packed;
+        double out = 0.0;
+        BOOST_REQUIRE(copied.Get(out));
+        std::uint64_t out_bits = 0;
+        std::memcpy(&out_bits, &out, sizeof(out_bits));
+        BOOST_REQUIRE_EQUAL(out_bits, bits);
+        std::uint64_t wrong = 0xDEADBEEFCAFEBABEULL;
+        BOOST_REQUIRE(!copied.Get(wrong));
+        BOOST_REQUIRE_EQUAL(wrong, 0xDEADBEEFCAFEBABEULL);
     }
 }
 

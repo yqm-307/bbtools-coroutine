@@ -61,13 +61,13 @@ DOC_SUFFIXES = (".md", ".png", ".jpg", ".jpeg", ".svg", ".gif", ".txt")
 DOC_PREFIXES = ("docs/",)
 DOC_BASENAMES = {
     "LICENSE", "NOTICE", "COPYING", "CODEOWNERS", "AUTHORS",
-    # 非构建、不影响编译或测试语义的仓库卫生配置；.clang-format 与 .gitmodules 仍保持 code。
-    ".gitignore", ".gitattributes", ".editorconfig", ".clang-format-ignore",
+    # 非构建、不影响编译/检出/格式化范围的仓库卫生配置；
+    # .clang-format、.clang-format-ignore、.gitattributes 与 .gitmodules 仍保持 code。
+    ".gitignore", ".editorconfig",
 }
-# 后缀或位置像文档、但实际是构建/CI 入口：改它会改变构建或流水线行为，必须按
-# code 处理。CMakeLists.txt 判 code 是本规则存在的第一动机（改动构建入口绝不允许
-# 被打成 docs-only 放行）。
-CODE_BASENAMES = {"CMakeLists.txt"}
+# 后缀或位置像文档、但实际是构建/CI/策略入口：改它会改变构建、检出换行、格式范围或流水线行为，
+# 必须按 code 处理。CMakeLists.txt 判 code 是本规则存在的第一动机。
+CODE_BASENAMES = {"CMakeLists.txt", ".clang-format", ".clang-format-ignore", ".gitattributes", ".gitmodules"}
 CODE_SUFFIXES = (".cmake", ".py")
 CODE_PREFIXES = (".github/workflows/",)
 
@@ -104,6 +104,27 @@ SAFETY_PLUGIN_TEST_FILES = {
     "CMakeLists.txt",
     ".github/workflows/ci.yml",
 }
+
+
+def _load_plugin_contract_headers() -> frozenset[str] | None:
+    """从 scripts/checks/plugin.json 读取插件钉住的契约头集合（单一真源）；失败返回 None 以保守触发。"""
+    plugin_json = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "checks", "plugin.json"
+    )
+    try:
+        with open(plugin_json, encoding="utf-8") as handle:
+            data = json.load(handle)
+        headers = data["headers"]
+        if not isinstance(headers, dict) or not headers:
+            return None
+        if not all(isinstance(k, str) and k for k in headers):
+            return None
+        return frozenset(headers.keys())
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+SAFETY_PLUGIN_CONTRACT_HEADERS = _load_plugin_contract_headers()
 
 # ---- focused 映射表：变更路径前缀 → ctest 测试名正则 -----------------------
 # 普通 PR 的「必要 focused」入口：按受影响源码子系统选与之直接耦合的回归集。
@@ -302,7 +323,9 @@ def triggers_safety_plugin_tests(path: str) -> bool:
         return True
     if path in SAFETY_PLUGIN_TEST_FILES:
         return True
-    return False
+    if SAFETY_PLUGIN_CONTRACT_HEADERS is None:
+        return path.startswith("bbt/coroutine/")
+    return path in SAFETY_PLUGIN_CONTRACT_HEADERS
 
 
 def safety_plugin_tests_status(status: str, changed_files) -> bool:
@@ -364,10 +387,21 @@ def main() -> int:
     files: list[str] = []
     status = "unknown"
     if diff_range is not None:
-        proc = git("diff", "--name-only", diff_range)
+        proc = subprocess.run(
+            ["git", "diff", "--no-renames", "--name-only", "-z", diff_range],
+            capture_output=True, text=False, check=False,
+        )
         if proc.returncode == 0:
-            files = [line for line in proc.stdout.splitlines() if line]
-            status = "ok"
+            try:
+                files = [
+                    entry.decode("utf-8")
+                    for entry in proc.stdout.split(b"\0")
+                    if entry
+                ]
+                status = "ok"
+            except UnicodeDecodeError:
+                files = []
+                status = "unknown"
 
     payload = json.dumps(files, ensure_ascii=False)
     if len(files) > MAX_FILES or len(payload.encode("utf-8")) > MAX_JSON_BYTES:

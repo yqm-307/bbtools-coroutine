@@ -39,15 +39,16 @@ workflow 文件本身是权威定义，本文不复制其步骤，只给门禁�
 ## 2. 路径分类与 perf 触发位（changes job）
 
 `changed_files.py` 把真实仓库 diff（PR 三点 `origin/<base>...HEAD`；push
-`before..sha`，首推回退 `HEAD^..HEAD`）归一为仓库相对路径列表，并按下列规则分类：
+`before..sha`，首推回退 `HEAD^..HEAD`；使用 `git diff --no-renames --name-only -z`，
+确保重命名同时检查旧路径与新路径）归一为仓库相对路径列表，并按下列规则分类：
 
 | 路径形状 | 判定 |
 |---|---|
 | `CMakeLists.txt`（任意目录） | code |
 | `*.cmake`、`*.py` | code |
 | `.github/workflows/**` | code |
-| `docs/` 前缀、`*.md`/图片/`*.txt`、`LICENSE` 等根目录文书及 `.gitignore`/`.gitattributes`/`.editorconfig`/`.clang-format-ignore` | doc |
-| 其余（源码、脚本、锁文件、`.clang-format`、`.gitmodules` 等） | code |
+| `docs/` 前缀、`*.md`/图片/`*.txt`、`LICENSE` 等根目录文书及 `.gitignore`/`.editorconfig` | doc |
+| 其余（源码、脚本、锁文件、`.clang-format`、`.clang-format-ignore`、`.gitattributes`、`.gitmodules` 等） | code |
 
 变更集判定：**全部路径为 doc → `docs-only`**；含任一 code 路径 → `code`；空集或分类器
 非 ok（diff 失败/未知 revision/超预算：>3000 文件或 >60KB JSON，整集回退不裁剪假子集）
@@ -55,7 +56,9 @@ workflow 文件本身是权威定义，本文不复制其步骤，只给门禁�
 
 **safety_plugin_tests 触发位**：真实源码安全检查 `coroutine_safety_check` 在 `build-test` 每次必跑；
 `scripts/checks/tests`（38 项 `clangd` 插件自测）仅在触及 `scripts/checks/**`、`scripts/ci/prepare_safety_check.sh`、
-`cmake/CoSafetyCheck.cmake`、`third-party/bbtools-pub`、`CMakeLists.txt`、`.github/workflows/ci.yml` 或 `unknown`/空集时执行。
+`cmake/CoSafetyCheck.cmake`、`third-party/bbtools-pub`、`CMakeLists.txt`、`.github/workflows/ci.yml`、
+`scripts/checks/plugin.json` 中钉住的 17 个契约头文件（动态读取作为单一真源；读取失败时保守回退至全部 `bbt/coroutine/**`），
+或 `unknown`/空集时执行。
 
 **perf 触发位**（`perf` 输出，`true`/`false`）——只有会影响性能测量结论的改动才触发
 性能回归检查（方案 D4）：
@@ -296,8 +299,7 @@ stack_pool_drained=1/1
 - 普通 CI concurrency：push/main group 含 `run_id` → 逐提交独立、互不取消（保住每个
   SHA 的 main 结果供 release_gate 按 head_sha 读取）；PR group 用 `github.ref` → 只
   取消同一 PR 的旧 run。release group `release` 不取消。docs-check 取消同 PR 旧 run。
-- 全部普通 job 固定 hosted `ubuntu-24.04`（不用浮动 `ubuntu-latest`）；ARC 只留给
-  perf（`arc-s4` 发布 gate）与 memcheck（`arc-s4-memcheck`）。
+- 全部普通 job 固定 hosted `ubuntu-24.04`（不用浮动 `ubuntu-latest`）；ARC 只留给发布 Gate（`arc-s4`）；`memcheck.yml` 已迁回 hosted `ubuntu-24.04`。
 - 远程 `uses` 全部完整 40-hex SHA pin；`persist-credentials: false`；顶层
   `permissions: {}`（ci）/最小读权限（memcheck、release）。
 - 仓库公开：fork PR 执行的是 PR head 里的 workflow 文件，YAML `if`/paths 挡不住被
@@ -378,7 +380,7 @@ python3 scripts/record_baseline.py trend
 | HTML（Doxygen Awesome 主题 + 类图） | 人 | GitHub Pages 根 |
 | 分层 Markdown：`index.md`（L0）→ `modules/<m>.md`（L1）→ `symbols/<s>.md`（L2）→ 源码 `文件:行号`（L3） | AI，渐进式披露：读到够用就停 | Pages 的 `/ai/`，同时是 artifact `ai-docs`（保留 30 天） |
 
-- **触发**：`workflow_run`（`CI` 在 main 的 push 上成功后）先对比 `HEAD^..HEAD` 是否涉及 `bbt/`、`scripts/docs/` 或 `docs.yml`（不可达或失败时保守构建），命中才构建并发布；相关 PR 与 `workflow_dispatch` 只构建，不发布。`workflow_run` 用默认分支上的 `docs.yml`，所以该文件合入 main 后才生效。
+- **触发**：`workflow_run`（`CI` 在 main 的 push 上成功后）无条件构建并发布 Pages，避免多提交 push 仅查 `HEAD^..HEAD` 漏发，也保证前次发布失败后可由后续成功 CI 补发；相关 PR（顶部 `paths` 过滤：`bbt/**`、`scripts/docs/**`、`.github/workflows/docs.yml`）与 `workflow_dispatch` 只构建，不发布。`workflow_run` 用默认分支上的 `docs.yml`，所以该文件合入 main 后才生效。
 - **入口**：本地与 CI 同一个 `scripts/docs/build_docs.sh`（需 `doxygen`、`dot`；输出默认在已忽略的 `build-docs/`）。`DOXYGEN_AWESOME_CSS` 指向主题 css，缺省回落到 Doxygen 默认样式。
 - **版本固定**：Doxygen 用官方预编译包并校验 sha256，主题固定到 tag 对应的 commit；不用 runner 自带版本，因为不同版本的 XML 输出不同。
 - **缺注释**：Doxygen 告警当前只报告（job 摘要含说明覆盖率与告警数），不阻断；设 `DOCS_WERROR=1` 即变为门禁。

@@ -163,6 +163,19 @@ def _job_block(stripped: str, job_id: str, following: str) -> str:
     return stripped.split(f"  {job_id}:", 1)[1].split(f"\n  {following}:", 1)[0]
 
 
+def _split_steps(job_block: str) -> list[str]:
+    """将去注释的 job YAML 块按 steps 列表项缩进拆分（兼容命名与未命名 step）。"""
+    match = re.search(r"(?m)^(\s*)steps:\s*$", job_block)
+    if not match:
+        return []
+    steps_body = job_block[match.end():]
+    item = re.search(r"(?m)^(\s*)-\s", steps_body)
+    if not item:
+        return []
+    indent = re.escape(item.group(1))
+    return re.split(rf"(?m)^{indent}-\s", steps_body)[1:]
+
+
 def _block_containing(path: str, needle: str) -> str:
     for block in _extract_run_blocks(raw(path)):
         if needle in block:
@@ -633,8 +646,23 @@ class FormalWorkflowTextContractTests(unittest.TestCase):
             with self.subTest(outside_forbidden=forbidden):
                 self.assertNotIn(forbidden, outside,
                                  "缓存/ccache 不得出现在 changes/docs-check/result")
+        self.assertNotIn("actions/cache@", perf,
+                         "perf-regression 禁止使用带自动回写的 actions/cache@ 简写")
         self.assertNotIn("actions/cache/save", perf,
                          "perf-regression 仅只读恢复 Boost 源码归档，不得回写缓存")
+        perf_steps = _split_steps(perf)
+        cache_steps = [s for s in perf_steps if "actions/cache" in s]
+        self.assertEqual(len(cache_steps), 1,
+                         "perf-regression 仅允许一个 actions/cache/restore 步骤")
+        cache_step = cache_steps[0]
+        self.assertIn(f"uses: actions/cache/restore@{CACHE_SHA}", cache_step)
+        self.assertIn("continue-on-error: true", cache_step)
+        self.assertIn("path: ${{ runner.temp }}/src-cache", cache_step)
+        self.assertIn("key: boost-src-1.90.0-5e93d582aff2", cache_step)
+        non_cache_steps = [s for s in perf_steps if "actions/cache" not in s]
+        for step in non_cache_steps:
+            self.assertNotIn("continue-on-error", step,
+                             "perf-regression 非缓存步骤不得设置 continue-on-error")
         self.assertNotIn("actions/cache@", build, "不用 actions/cache 简写/浮动 tag")
         for action in ("actions/cache/restore", "actions/cache/save"):
             with self.subTest(action=action):
@@ -1004,11 +1032,18 @@ class FormalRecipeGuardTests(unittest.TestCase):
         self.assertIn("--dur 45", perf)
         self.assertIn("--threads 2", perf)
         # 不新增上传/下载 artifact、缓存写入、正式基线或仓库变量（允许只读 boost-src restore）。
-        for forbidden in ("upload-artifact", "download-artifact", "actions/cache/save",
+        for forbidden in ("upload-artifact", "download-artifact",
+                          "actions/cache@", "actions/cache/save",
                           "record_baseline", "tests/baselines", "vars."):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, perf)
-        self.assertIn("actions/cache/restore@" + CACHE_SHA, perf)
+        perf_steps = _split_steps(perf)
+        cache_steps = [s for s in perf_steps if "actions/cache" in s]
+        self.assertEqual(len(cache_steps), 1)
+        self.assertIn("actions/cache/restore@" + CACHE_SHA, cache_steps[0])
+        self.assertIn("continue-on-error: true", cache_steps[0])
+        self.assertIn("path: ${{ runner.temp }}/src-cache", cache_steps[0])
+        self.assertIn("key: boost-src-1.90.0-5e93d582aff2", cache_steps[0])
         self.assertIn("BOOST_SOURCE_CACHE", perf)
         self.assertIn("PERF_CCACHE_DIR", perf)
 
@@ -1236,15 +1271,25 @@ class NeighborWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("/MDd", text)
         self.assertNotIn("Test_countdown_latch.exe", text)
         self.assertNotIn("fcontext_smoke", text)
+        for req in ("core.countdown_latch", "coroutine.coroutine", "coroutine.runtime_base_stats"):
+            with self.subTest(req=req):
+                self.assertIn(f'"{req}"', text)
+        self.assertIn("阶段 4 CTest 缺少必需承接用例", text)
         self.assertIn("pollevent_win_smoke.exe", text)
         self.assertIn("stack_win_smoke.exe", text)
         self.assertIn("core_win_smoke.exe", text)
 
-    def test_docs_workflow_run_diff_guard(self):
+    def test_docs_workflow_unconditional_main_push_and_pr_paths(self):
         text = body(os.path.join(WORKFLOWS, "docs.yml"))
-        self.assertIn("should_build", text)
-        self.assertIn("git diff --name-only HEAD^..HEAD -- bbt/ scripts/docs/ .github/workflows/docs.yml", text)
-        self.assertIn("needs.build.outputs.should_build == 'true'", text)
+        self.assertIn("permissions: {}", text)
+        self.assertNotIn("should_build", text)
+        self.assertNotIn("HEAD^..HEAD", text)
+        self.assertIn("paths:", text)
+        for path_filter in ('"bbt/**"', '"scripts/docs/**"', '".github/workflows/docs.yml"'):
+            with self.subTest(path_filter=path_filter):
+                self.assertIn(path_filter, text)
+        self.assertIn("github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'", text)
+        self.assertIn("if: ${{ github.event_name == 'workflow_run' }}", text)
 
     def test_memcheck_hosted_pinned_and_fail_closed(self):
         text = body(os.path.join(WORKFLOWS, "memcheck.yml"))

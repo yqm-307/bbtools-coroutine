@@ -44,51 +44,20 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-    outputs:
-      should_build: ${{ steps.guard.outputs.should_build }}
     steps:
       - name: "拉取代码库"
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-          fetch-depth: ${{ github.event_name == 'workflow_run' && 2 || 1 }}
           persist-credentials: false
-      - name: "判断本次提交是否涉及公开头或文档导出配置"
-        id: guard
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" != "workflow_run" ]; then
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! git rev-parse --verify --quiet 'HEAD^^{commit}' >/dev/null; then
-            echo "HEAD^ 不可达，保守执行文档导出"
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          changed="$(git diff --name-only HEAD^..HEAD -- bbt/ scripts/docs/ .github/workflows/docs.yml)" || {
-            echo "diff 失败，保守执行文档导出"
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          }
-          if [ -n "$changed" ]; then
-            echo "命中文档导出相关路径："
-            printf '%s\n' "$changed"
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "未涉及 bbt/、scripts/docs/ 或 docs.yml，跳过文档导出与部署"
-            echo "should_build=false" >> "$GITHUB_OUTPUT"
-          fi
+      # main push CI 成功后无条件导出：避免多提交 push 仅查 HEAD^..HEAD 漏发，
+      # 也保证前次发布失败后可由后续成功 CI 补发（PR 仍由顶部 paths 过滤）。
       - name: "安装 graphviz（类图）"
-        if: ${{ steps.guard.outputs.should_build == 'true' }}
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends graphviz
       - name: "安装固定版本 Doxygen（校验 sha256）"
-        if: ${{ steps.guard.outputs.should_build == 'true' }}
         run: |
           set -euo pipefail
           url="https://github.com/doxygen/doxygen/releases/download/Release_${DOXYGEN_VERSION//./_}/doxygen-${DOXYGEN_VERSION}.linux.bin.tar.gz"
@@ -98,19 +67,16 @@ jobs:
           tar -xzf "$RUNNER_TEMP/doxygen.tar.gz" -C "$RUNNER_TEMP/doxygen" --strip-components=1
           echo "$RUNNER_TEMP/doxygen/bin" >> "$GITHUB_PATH"
       - name: "获取固定版本 Doxygen Awesome 主题（校验 commit）"
-        if: ${{ steps.guard.outputs.should_build == 'true' }}
         run: |
           set -euo pipefail
           git clone -q --depth 1 --branch "$DOXYGEN_AWESOME_TAG" https://github.com/jothepro/doxygen-awesome-css.git "$RUNNER_TEMP/awesome"
           test "$(git -C "$RUNNER_TEMP/awesome" rev-parse HEAD)" = "$DOXYGEN_AWESOME_SHA"
       - name: "导出人类版 HTML + AI 版 Markdown"
-        if: ${{ steps.guard.outputs.should_build == 'true' }}
         env:
           DOCS_OUT: ${{ runner.temp }}/docs
           DOXYGEN_AWESOME_CSS: ${{ runner.temp }}/awesome/doxygen-awesome.css
         run: scripts/docs/build_docs.sh
       - name: "写入摘要（说明覆盖率与告警数）"
-        if: ${{ steps.guard.outputs.should_build == 'true' }}
         env:
           DOCS_OUT: ${{ runner.temp }}/docs
         run: |
@@ -126,7 +92,6 @@ jobs:
           print("- AI 版入口：`ai/index.md`（随 Pages 发布在 `/ai/`，也可下载 artifact `ai-docs`）")
           EOF
       - name: "上传 AI 版与告警日志"
-        if: ${{ steps.guard.outputs.should_build == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ai-docs
@@ -136,7 +101,7 @@ jobs:
           retention-days: 30
           if-no-files-found: error
       - name: "上传 Pages 站点"
-        if: ${{ github.event_name == 'workflow_run' && steps.guard.outputs.should_build == 'true' }}
+        if: ${{ github.event_name == 'workflow_run' }}
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
         with:
           path: ${{ runner.temp }}/docs/site
@@ -144,7 +109,7 @@ jobs:
   deploy:
     name: "发布 Pages"
     needs: build
-    if: ${{ github.event_name == 'workflow_run' && needs.build.outputs.should_build == 'true' }}
+    if: ${{ github.event_name == 'workflow_run' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

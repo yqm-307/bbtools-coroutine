@@ -103,9 +103,12 @@ class TestFilenames(DocsCheckCase):
     def test_worktrees_dir_skipped(self):
         self.write('.worktrees/topic/docs/a.md', '[x](missing.md)\n')
         self.assertEqual(self.check(), [])
-        # 对照：主工作树同路径断链仍须检出。
+        # 对照 1：主工作树同路径断链仍须检出。
         self.write('docs/a.md', '[x](missing.md)\n')
         self.assertTrue(has(self.check(), 'missing.md'))
+        # 对照 2：非根目录下的嵌套 .worktrees/ 不得被跳过。
+        self.write('docs/.worktrees/nested.md', '[x](nested-missing.md)\n')
+        self.assertTrue(has(self.check(), 'nested-missing.md'))
 
 
 class TestReadme(DocsCheckCase):
