@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -58,10 +60,16 @@ class ClassifyPathTests(unittest.TestCase):
     def test_markdown_and_docs_are_doc(self):
         for path in ("README.md", "docs/guides/ci.md", "docs/architecture/x.md",
                      "AGENTS.md", "CHANGELOG.txt", "docs/pic.png", "LICENSE",
+                     ".gitignore", ".editorconfig",
                      "agent-docs/any.md",  # 历史目录名，仅作 .md 判 doc 的路径形状用例
                      ):
             with self.subTest(path=path):
                 self.assertEqual(changed_files.classify_path(path), "doc")
+
+    def test_format_config_and_gitmodules_stay_code(self):
+        for path in (".clang-format", ".clang-format-ignore", ".gitattributes", ".gitmodules"):
+            with self.subTest(path=path):
+                self.assertEqual(changed_files.classify_path(path), "code")
 
     def test_source_and_unknown_suffix_are_code(self):
         for path in ("bbt/coroutine/Scheduler.cc", "bbt/core/x.hpp",
@@ -314,6 +322,29 @@ class ChangedFilesRoutingTests(unittest.TestCase):
             self.assertEqual(values["classification"], "code")
             self.assertEqual(values["focused"], "")
 
+    def test_rename_from_code_to_doc_keeps_code_classification_and_triggers(self):
+        # 跨目录重命名（内容完全一致）必须同时包含旧路径与新路径，防 --name-only 漏检。
+        with tempfile.TemporaryDirectory() as repo:
+            self._init_repo(repo)
+            content = "struct Chan {};\n" * 20
+            base = self._commit(repo, "bbt/coroutine/sync/Chan.hpp", content, "base")
+            self._git(repo, "update-ref", "refs/remotes/origin/main", base)
+            self._git(repo, "checkout", "-q", "-b", "feat")
+            os.makedirs(os.path.join(repo, "docs"), exist_ok=True)
+            mv = self._git(repo, "mv", "bbt/coroutine/sync/Chan.hpp", "docs/moved_chan.md")
+            self.assertEqual(mv.returncode, 0, mv.stderr)
+            self._git(repo, "commit", "-q", "-m", "rename")
+            head = self._git(repo, "rev-parse", "HEAD").stdout.strip()
+            proc, values = self._run(
+                repo, {"EVENT_NAME": "pull_request", "BASE_REF": "main", "SHA": head})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            changed = set(json.loads(values["changed_files_json"]))
+            self.assertEqual(changed, {"bbt/coroutine/sync/Chan.hpp", "docs/moved_chan.md"})
+            self.assertEqual(values["classification"], "code")
+            self.assertEqual(values["perf"], "true")
+            self.assertEqual(values["safety_plugin_tests"], "true")
+            self.assertIn("chan", values["focused"])
+
 
 class FocusedRegexTests(unittest.TestCase):
     """focused 输出：bbt/tests 变更 → 受影响模块测试名正则；无耦合 → 空串；
@@ -526,6 +557,148 @@ class ResultContractTests(unittest.TestCase):
             {"results": {"a": "success"}, "required": ["a"],
              "expected_skips": ["a"]}))
         self.assertEqual(skip_not_optional.returncode, 3)
+
+
+class SafetyPluginTestsTriggerTests(unittest.TestCase):
+    """safety_plugin_tests 触发位：插件源码、检查入口、plugin.json 契约头、子模块指针、根 CMake、ci.yml 或未知时为真。"""
+
+    def test_contract_headers_loaded_from_plugin_json(self):
+        plugin_json = os.path.normpath(
+            os.path.join(HERE, "..", "checks", "plugin.json")
+        )
+        with open(plugin_json, encoding="utf-8") as handle:
+            expected = frozenset(json.load(handle)["headers"].keys())
+        self.assertTrue(expected)
+        self.assertEqual(changed_files.SAFETY_PLUGIN_CONTRACT_HEADERS, expected)
+
+    def test_trigger_paths(self):
+        for path in (
+            "scripts/checks/plugin.py",
+            "scripts/checks/plugin.json",
+            "scripts/checks/tests/test_safety.py",
+            "scripts/ci/prepare_safety_check.sh",
+            "cmake/CoSafetyCheck.cmake",
+            "third-party/bbtools-pub",
+            "CMakeLists.txt",
+            ".github/workflows/ci.yml",
+            "bbt/coroutine/sync/Chan.hpp",
+            "bbt/coroutine/coroutine.hpp",
+            "bbt/coroutine/sync/CoWaiter.hpp",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(changed_files.triggers_safety_plugin_tests(path))
+
+    def test_non_trigger_paths(self):
+        for path in (
+            ".gitignore",
+            "docs/guides/ci.md",
+            "bbt/coroutine/sync/CoEventValue.hpp",
+            "bbt/coroutine/sync/CoWaiter.cc",
+            "tests/coroutine/Test_chan.cc",
+            "scripts/ci/changed_files.py",
+            ".github/workflows/docs.yml",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(changed_files.triggers_safety_plugin_tests(path))
+
+    def test_missing_plugin_json_falls_back_conservatively(self):
+        with mock.patch.object(changed_files, "SAFETY_PLUGIN_CONTRACT_HEADERS", None):
+            self.assertTrue(
+                changed_files.triggers_safety_plugin_tests("bbt/coroutine/sync/CoEventValue.hpp")
+            )
+            self.assertFalse(
+                changed_files.triggers_safety_plugin_tests("docs/guides/ci.md")
+            )
+
+    def test_unknown_and_empty_fail_closed(self):
+        for status in ("unknown", "over-budget", ""):
+            with self.subTest(status=status):
+                self.assertTrue(changed_files.safety_plugin_tests_status(status, ["README.md"]))
+        self.assertTrue(changed_files.safety_plugin_tests_status("ok", []))
+        self.assertFalse(changed_files.safety_plugin_tests_status("ok", [".gitignore"]))
+        self.assertTrue(
+            changed_files.safety_plugin_tests_status("ok", [".gitignore", "scripts/checks/plugin.py"])
+        )
+
+
+class ChangedFilesPropertyTests(unittest.TestCase):
+    """轻量确定性属性测试：2000 组固定种子随机路径集合验证分类与路由不变量。"""
+
+    POOL = (
+        "README.md",
+        "docs/guides/ci.md",
+        ".gitignore",
+        ".editorconfig",
+        ".gitattributes",
+        ".clang-format-ignore",
+        ".clang-format",
+        "CMakeLists.txt",
+        "tests/CMakeLists.txt",
+        "cmake/CoSafetyCheck.cmake",
+        "bbt/coroutine/sync/Chan.hpp",
+        "bbt/coroutine/sync/CoEventValue.hpp",
+        "bbt/core/thread/lock/Mutex.cc",
+        "bbt/pollevent/EventLoop.cc",
+        "benchmarks/unified_stress.cc",
+        "tests/coroutine/Test_chan.cc",
+        "tests/core/Test_countdown_latch.cc",
+        "tests/coroutine/helper.hpp",
+        "scripts/checks/plugin.py",
+        "scripts/ci/prepare_safety_check.sh",
+        "scripts/ci/result.py",
+        "scripts/ci_perf_check.py",
+        ".github/workflows/ci.yml",
+        ".github/workflows/docs.yml",
+        "third-party/bbtools-pub",
+        "examples/echo/main.cc",
+    )
+
+    def test_routing_invariants_2000_samples(self):
+        rng = random.Random(20270103)
+        for _ in range(2000):
+            sample = rng.sample(self.POOL, k=rng.randint(1, 6))
+            cls = changed_files.classify_status("ok", sample)
+            perf = changed_files.perf_status("ok", sample)
+            safety = changed_files.safety_plugin_tests_status("ok", sample)
+            focused = changed_files.focused_regex(sample)
+
+            # 不变量 1：docs-only 与 perf/safety/focused 空集完全自洽。
+            if cls == "docs-only":
+                self.assertFalse(perf)
+                self.assertFalse(safety)
+                self.assertEqual(focused, "")
+
+            # 不变量 2：单调性（并入任意额外路径不能把 true 变成 false 或把 code 降成 docs-only）。
+            extra = rng.choice(self.POOL)
+            superset = sample + [extra]
+            if cls == "code":
+                self.assertEqual(changed_files.classify_status("ok", superset), "code")
+            if perf:
+                self.assertTrue(changed_files.perf_status("ok", superset))
+            if safety:
+                self.assertTrue(changed_files.safety_plugin_tests_status("ok", superset))
+
+            # 不变量 3：perf / safety / focused 与逐路径定义精确一致（无顺序依赖）。
+            self.assertEqual(perf, any(changed_files.triggers_perf(p) for p in sample))
+            self.assertEqual(
+                safety, any(changed_files.triggers_safety_plugin_tests(p) for p in sample)
+            )
+            rev = list(reversed(sample))
+            self.assertEqual(changed_files.classify_status("ok", rev), cls)
+            self.assertEqual(changed_files.perf_status("ok", rev), perf)
+            self.assertEqual(changed_files.safety_plugin_tests_status("ok", rev), safety)
+
+            # 不变量 4：含任一 Test_*.cc 时 focused 必须能匹配该测试名（或为 '.' 全量兜底）。
+            for path in sample:
+                parts = path.split("/")
+                if len(parts) == 3 and parts[0] == "tests" and parts[2].startswith("Test_") and parts[2].endswith(".cc"):
+                    name = f"{parts[1]}.{parts[2][5:-3]}"
+                    self.assertTrue(focused == "." or re.search(focused, name))
+
+            # 不变量 5：非 ok 状态必须全路径保守回退。
+            self.assertEqual(changed_files.classify_status("unknown", sample), "unknown")
+            self.assertTrue(changed_files.perf_status("unknown", sample))
+            self.assertTrue(changed_files.safety_plugin_tests_status("unknown", sample))
 
 
 if __name__ == "__main__":

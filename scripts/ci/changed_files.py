@@ -38,8 +38,9 @@ perf 触发位（仅以下改动为真，与「性能回归检查」测量面一
   （classification=unknown、perf=true→执行全部），**不裁剪成假子集**。
 
 输出（写入 `$GITHUB_OUTPUT`，未设置时写 stdout，便于离线冒烟）：
-  changed_files_json, classifier_status, classification, perf, focused, event_json
-  （focused = 必要 focused 测试名正则；空串 = 无直接耦合测试，workflow 不追加 focused 步）
+  changed_files_json, classifier_status, classification, perf, safety_plugin_tests, focused, event_json
+  （focused = 必要 focused 测试名正则；空串 = 无直接耦合测试，workflow 不追加 focused 步；
+    safety_plugin_tests = 是否运行 38 项 clangd 安全插件自测，仅在触及插件/检查入口/子模块/根 CMake/ci.yml 或未知时为 true）
 
 环境输入（由 workflow 注入；离线冒烟可用同名 env 覆盖）：
   EVENT_NAME, BASE_REF, SHA, BEFORE, REF_NAME, GITHUB_OUTPUT
@@ -58,11 +59,15 @@ ZERO_SHA = "0" * 40
 # ---- 路径分类（本仓内联规则；唯一真源即本文件，配套单测 test_changed_files.py）----
 DOC_SUFFIXES = (".md", ".png", ".jpg", ".jpeg", ".svg", ".gif", ".txt")
 DOC_PREFIXES = ("docs/",)
-DOC_BASENAMES = {"LICENSE", "NOTICE", "COPYING", "CODEOWNERS", "AUTHORS"}
-# 后缀或位置像文档、但实际是构建/CI 入口：改它会改变构建或流水线行为，必须按
-# code 处理。CMakeLists.txt 判 code 是本规则存在的第一动机（改动构建入口绝不允许
-# 被打成 docs-only 放行）。
-CODE_BASENAMES = {"CMakeLists.txt"}
+DOC_BASENAMES = {
+    "LICENSE", "NOTICE", "COPYING", "CODEOWNERS", "AUTHORS",
+    # 非构建、不影响编译/检出/格式化范围的仓库卫生配置；
+    # .clang-format、.clang-format-ignore、.gitattributes 与 .gitmodules 仍保持 code。
+    ".gitignore", ".editorconfig",
+}
+# 后缀或位置像文档、但实际是构建/CI/策略入口：改它会改变构建、检出换行、格式范围或流水线行为，
+# 必须按 code 处理。CMakeLists.txt 判 code 是本规则存在的第一动机。
+CODE_BASENAMES = {"CMakeLists.txt", ".clang-format", ".clang-format-ignore", ".gitattributes", ".gitmodules"}
 CODE_SUFFIXES = (".cmake", ".py")
 CODE_PREFIXES = (".github/workflows/",)
 
@@ -87,6 +92,39 @@ PERF_BASENAMES = {"CMakeLists.txt"}
 # 目录改名兼容：旧路径名 → 新名，匹配仍按新名集合执行。
 # （benchmark_test→benchmarks 是 D6 的既定改名；其余目录不涉及 perf 触发集。）
 RENAME_MAP = (("benchmark_test/", "benchmarks/"),)
+
+# ---- 安全插件自测触发位（scripts/checks/tests，38 项起 clangd，95-184s）----
+# 真实源码安全检查（coroutine_safety_check target）仍在 build-test 每次必跑；
+# 插件自身单测仅在触及插件源码、检查入口、子模块指针、根 CMake 或 ci.yml 时运行。
+SAFETY_PLUGIN_TEST_PREFIXES = ("scripts/checks/",)
+SAFETY_PLUGIN_TEST_FILES = {
+    "scripts/ci/prepare_safety_check.sh",
+    "cmake/CoSafetyCheck.cmake",
+    "third-party/bbtools-pub",
+    "CMakeLists.txt",
+    ".github/workflows/ci.yml",
+}
+
+
+def _load_plugin_contract_headers() -> frozenset[str] | None:
+    """从 scripts/checks/plugin.json 读取插件钉住的契约头集合（单一真源）；失败返回 None 以保守触发。"""
+    plugin_json = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "checks", "plugin.json"
+    )
+    try:
+        with open(plugin_json, encoding="utf-8") as handle:
+            data = json.load(handle)
+        headers = data["headers"]
+        if not isinstance(headers, dict) or not headers:
+            return None
+        if not all(isinstance(k, str) and k for k in headers):
+            return None
+        return frozenset(headers.keys())
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+SAFETY_PLUGIN_CONTRACT_HEADERS = _load_plugin_contract_headers()
 
 # ---- focused 映射表：变更路径前缀 → ctest 测试名正则 -----------------------
 # 普通 PR 的「必要 focused」入口：按受影响源码子系统选与之直接耦合的回归集。
@@ -278,6 +316,25 @@ def perf_status(status: str, changed_files) -> bool:
     return any(triggers_perf(p) for p in changed_files)
 
 
+def triggers_safety_plugin_tests(path: str) -> bool:
+    """单路径是否需要重跑 scripts/checks/tests 插件自身单测。"""
+    path = _normalize_perf_path(path)
+    if path.startswith(SAFETY_PLUGIN_TEST_PREFIXES):
+        return True
+    if path in SAFETY_PLUGIN_TEST_FILES:
+        return True
+    if SAFETY_PLUGIN_CONTRACT_HEADERS is None:
+        return path.startswith("bbt/coroutine/")
+    return path in SAFETY_PLUGIN_CONTRACT_HEADERS
+
+
+def safety_plugin_tests_status(status: str, changed_files) -> bool:
+    """安全插件自测触发位：非 ok 状态或空集恒真（保守执行）。"""
+    if status != "ok" or not changed_files:
+        return True
+    return any(triggers_safety_plugin_tests(p) for p in changed_files)
+
+
 # ---- 真实 diff 归一 ----
 def git(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
@@ -330,10 +387,21 @@ def main() -> int:
     files: list[str] = []
     status = "unknown"
     if diff_range is not None:
-        proc = git("diff", "--name-only", diff_range)
+        proc = subprocess.run(
+            ["git", "diff", "--no-renames", "--name-only", "-z", diff_range],
+            capture_output=True, text=False, check=False,
+        )
         if proc.returncode == 0:
-            files = [line for line in proc.stdout.splitlines() if line]
-            status = "ok"
+            try:
+                files = [
+                    entry.decode("utf-8")
+                    for entry in proc.stdout.split(b"\0")
+                    if entry
+                ]
+                status = "ok"
+            except UnicodeDecodeError:
+                files = []
+                status = "unknown"
 
     payload = json.dumps(files, ensure_ascii=False)
     if len(files) > MAX_FILES or len(payload.encode("utf-8")) > MAX_JSON_BYTES:
@@ -343,6 +411,7 @@ def main() -> int:
 
     classification = classify_status(status, files if status == "ok" else [])
     perf = perf_status(status, files if status == "ok" else [])
+    safety_tests = safety_plugin_tests_status(status, files if status == "ok" else [])
     # focused 选集：分类非 ok（unknown/over-budget）时按「执行全部」给 '.'，
     # 与 classification/perf 的保守回退同口径，不让未知 diff 漏掉回归。
     focused = focused_regex(files) if status == "ok" else "."
@@ -351,6 +420,7 @@ def main() -> int:
     emit("classifier_status", status if status == "ok" else "unknown")
     emit("classification", classification)
     emit("perf", "true" if perf else "false")
+    emit("safety_plugin_tests", "true" if safety_tests else "false")
     emit("focused", focused)
     emit("event_json", json.dumps(bounded_event(), ensure_ascii=False))
     return 0

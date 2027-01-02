@@ -1,22 +1,42 @@
-# Windows x64 冒烟 CI（阶段 1：独立 workflow，不修改 ci.yml 既有 ubuntu-24.04 与 result 静态契约）。
+# Windows x64 冒烟 CI（独立 workflow，不修改 ci.yml 既有 ubuntu-24.04 与 result 静态契约）。
 # 当前验证范围：
-#   1. scripts/ci/prepare_boost.ps1 构建锁定版 Boost 1.90.0（context 组件，MSVC x64 + /EHs /EHc- /GL-）
+#   1. scripts/ci/prepare_boost.ps1 -Variant release 构建锁定版 Boost 1.90.0（context 组件，MSVC x64 + /EHs /EHc- /GL-）
 #   2. cmake -G Ninja 验证 find_package(Boost 1.90 EXACT REQUIRED COMPONENTS context)
-#   3. MSVC x64 编译并运行 Test_countdown_latch + 阶段 1/2.1 core 语义冒烟
-#      （Define/Attribute 独立包含、Mutex 递归/竞争、Spinlock 多线程互斥、CountDownLatch 负计数/timeout<=0）
-#   4. 阶段 2 Stack.cc Windows 冒烟（直接编译真实 Stack.cc，覆盖 VirtualAlloc/VirtualProtect 保护页 SEH 验证、
-#      异常/移动/幂等释放与注入负例）
-#   5. 阶段 3 pollevent Windows loopback socket/timer/cancel/trigger 冒烟（验证 evutil_socket_t 为 64 位、
-#      WSADuplicateSocketW 隔离）及 RuntimeStats.cc / CoPollEvent.cc / CoPoller.cc MSVC 编译探针
-#   6. 最小 Boost.Context fcontext 切换冒烟（make_fcontext / jump_fcontext）
-# 阶段 4 完成后，将本 workflow 升级为完整 cmake + ctest Windows 核心/timer/sync/cancel/I/O-wait 矩阵。
+#   3. 阶段 1 core 语义冒烟（/MD：Define/Attribute 独立包含、Mutex 递归/竞争、Spinlock 多线程互斥、CountDownLatch 负计数/timeout<=0）
+#      （原重复的 Test_countdown_latch 手写编译运行已由阶段 4 CTest core.countdown_latch 承接）
+#   4. 阶段 2 Stack.cc Windows 冒烟（/MD：VirtualAlloc/VirtualProtect 保护页 SEH 验证、异常/移动/幂等释放与注入负例）
+#   5. 阶段 3 pollevent Windows 冒烟（/MD：loopback socket/timer/cancel/trigger 与 WSADuplicateSocketW 隔离）
+#      （原重复的 RuntimeStats/CoPollEvent/CoPoller 独立编译探针与 fcontext_smoke 已由阶段 4 CMake+CTest 承接）
+#   6. 阶段 4 Windows x64 CMake + ctest 跨平台核心/timer/sync/cancel/I/O-wait 矩阵（Release）
 # 安全模型与 ci.yml 对齐：顶层 permissions: {}；job contents: read；uses 全 40-hex SHA pin；persist-credentials: false。
 name: Windows Smoke
 on:
   pull_request:
     branches: [main]
+    paths:
+      - 'bbt/**'
+      - 'tests/**'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'scripts/ci/prepare_boost.ps1'
+      - '.github/workflows/windows-smoke.yml'
+      - '!bbt/coroutine/detail/Hook.*'
+      - '!tests/coroutine/Test_hook*'
+      - '!tests/coroutine/Test_dns_lifecycle.cc'
+      - '!tests/pollevent/**'
   push:
     branches: [main]
+    paths:
+      - 'bbt/**'
+      - 'tests/**'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'scripts/ci/prepare_boost.ps1'
+      - '.github/workflows/windows-smoke.yml'
+      - '!bbt/coroutine/detail/Hook.*'
+      - '!tests/coroutine/Test_hook*'
+      - '!tests/coroutine/Test_dns_lifecycle.cc'
+      - '!tests/pollevent/**'
   workflow_dispatch:
 
 permissions: {}
@@ -133,9 +153,9 @@ jobs:
           where.exe ml64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: "复现工具链（Boost 1.90.0 context，MSVC x64）"
+      - name: "复现工具链（Boost 1.90.0 context，MSVC x64 release）"
         run: |
-          & .\scripts\ci\prepare_boost.ps1 -Prefix $env:BOOST_PREFIX -Jobs ([int]$env:JOBS)
+          & .\scripts\ci\prepare_boost.ps1 -Prefix $env:BOOST_PREFIX -Jobs ([int]$env:JOBS) -Variant release
 
       - name: "保存 Boost 源码归档缓存（仅 push）"
         if: ${{ success() && github.event_name == 'push' }}
@@ -158,7 +178,7 @@ jobs:
           cmake -S $probe -B (Join-Path $probe "build") -G Ninja "-DCMAKE_PREFIX_PATH=$env:BOOST_PREFIX" "-DBOOST_ROOT=$env:BOOST_PREFIX"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: "编译并运行 core 基础层冒烟（Test_countdown_latch + 锁/宏语义）"
+      - name: "编译并运行 core 基础层冒烟（锁/宏语义，/MD）"
         run: |
           $out = Join-Path $env:WIN_SMOKE_DIR "core"
           New-Item -ItemType Directory -Path $out -Force | Out-Null
@@ -172,20 +192,6 @@ jobs:
             throw "Boost include 目录缺少 fcontext.hpp: $boostInclude"
           }
           $foArg = "/Fo" + ($out.Replace('\', '/').TrimEnd('/')) + "/"
-
-          & cl /nologo /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MDd /utf-8 `
-            /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_WIN32_WINNT=0x0A00 /DBOOST_ALL_NO_LIB `
-            /I. "/I$boostInclude" `
-            $foArg "/Fe$out\Test_countdown_latch.exe" `
-            bbt\core\errcode\Errcode.cc `
-            bbt\core\log\DebugPrint.cc `
-            bbt\core\thread\lock\Mutex.cc `
-            bbt\core\thread\lock\Spinlock.cc `
-            bbt\core\thread\lock\CountDownLatch.cc `
-            tests\core\Test_countdown_latch.cc
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & (Join-Path $out "Test_countdown_latch.exe") --log_level=test_suite
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $semSrc = Join-Path $out "core_win_smoke.cc"
           @'
@@ -255,7 +261,7 @@ jobs:
 
           int main() { return CheckCore(); }
           '@ | Set-Content -Path $semSrc -Encoding utf8
-          & cl /nologo /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MDd /utf-8 `
+          & cl /nologo /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MD /utf-8 `
             /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_WIN32_WINNT=0x0A00 /DBOOST_ALL_NO_LIB `
             /I. "/I$boostInclude" `
             $foArg "/Fe$out\core_win_smoke.exe" `
@@ -368,7 +374,7 @@ jobs:
               return 0;
           }
           '@ | Set-Content -Path $stackSrc -Encoding utf8
-          & cl /nologo /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MDd /utf-8 `
+          & cl /nologo /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MD /utf-8 `
             /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_WIN32_WINNT=0x0A00 /DBOOST_ALL_NO_LIB `
             /DBBT_COROUTINE_STACK_TESTING `
             /I. "/I$boostInclude" `
@@ -381,7 +387,7 @@ jobs:
           & (Join-Path $out "stack_win_smoke.exe")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: "编译并运行阶段 3 pollevent Windows 冒烟与核心 TU 编译校验"
+      - name: "编译并运行阶段 3 pollevent Windows 冒烟（/MD）"
         timeout-minutes: 5
         run: |
           $out = Join-Path $env:WIN_SMOKE_DIR "phase3"
@@ -394,17 +400,8 @@ jobs:
           $boostInclude = Split-Path -Parent (Split-Path -Parent $verHeader.FullName)
           $foArg = "/Fo" + ($out.Replace('\', '/').TrimEnd('/')) + "/"
 
-          # 1) 独立编译探针：验证阶段 2/3 核心 TU 在 MSVC 下可编译通过
-          & cl /nologo /c /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MDd /utf-8 `
-            /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_WIN32_WINNT=0x0A00 /DBOOST_ALL_NO_LIB `
-            /I. "/I$boostInclude" `
-            $foArg `
-            bbt\coroutine\stats\RuntimeStats.cc `
-            bbt\coroutine\detail\CoPollEvent.cc `
-            bbt\coroutine\detail\CoPoller.cc
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          # 2) pollevent 真实 loopback TCP/UDP socket + timer + trigger + WSADuplicateSocketW 隔离冒烟
+          # pollevent 真实 loopback TCP/UDP socket + timer + trigger + WSADuplicateSocketW 隔离冒烟
+          # （Windows 暂未注册 pollevent.* CTest，保留本步骤作为唯一覆盖）
           $peSrc = Join-Path $out "pollevent_win_smoke.cc"
           @'
           #ifndef WIN32_LEAN_AND_MEAN
@@ -774,7 +771,7 @@ jobs:
               }
           }
           '@ | Set-Content -Path $peSrc -Encoding utf8
-          & cl /nologo /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MDd /utf-8 `
+          & cl /nologo /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MD /utf-8 `
             /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_WIN32_WINNT=0x0A00 /DBOOST_ALL_NO_LIB `
             /I. "/I$boostInclude" `
             $foArg "/Fe$out\pollevent_win_smoke.exe" `
@@ -824,73 +821,17 @@ jobs:
             -DBoost_USE_MULTITHREADED=ON `
             -DBoost_USE_STATIC_RUNTIME=OFF
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build $buildDir --parallel 2 -- -k 0
+          cmake --build $buildDir --parallel ([int]$env:JOBS) -- -k 0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "=== Windows ctest 注册清单 ==="
-          ctest --test-dir $buildDir -N
+          $ctestList = ctest --test-dir $buildDir -N
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ctestList | Write-Host
+          # 核对被删重复手写步骤在阶段 4 的承接用例确已注册
+          foreach ($req in @("core.countdown_latch", "coroutine.coroutine", "coroutine.runtime_base_stats")) {
+            if (-not ($ctestList -match ("Test\s+#\d+:\s+" + [regex]::Escape($req) + "\s*$"))) {
+              throw "阶段 4 CTest 缺少必需承接用例: $req"
+            }
+          }
           ctest --test-dir $buildDir -j1 --timeout 30 --output-on-failure --no-tests=error
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: "编译并运行最小 Boost.Context fcontext 切换冒烟"
-        run: |
-          $out = Join-Path $env:WIN_SMOKE_DIR "fcontext"
-          New-Item -ItemType Directory -Path $out -Force | Out-Null
-          $verHeader = Get-ChildItem -Path (Join-Path $env:BOOST_PREFIX "include") -Filter "version.hpp" -Recurse |
-            Where-Object { $_.FullName -like "*\boost\version.hpp" } | Select-Object -First 1
-          if (-not $verHeader) {
-            throw "未找到 boost/version.hpp"
-          }
-          $boostInclude = Split-Path -Parent (Split-Path -Parent $verHeader.FullName)
-          $boostLibDir = Join-Path $env:BOOST_PREFIX "lib"
-          $ctxLibs = @(Get-ChildItem -Path $boostLibDir -Filter "libboost_context-vc*-mt-gd-x64-1_90.lib" -ErrorAction SilentlyContinue)
-          if ($ctxLibs.Count -ne 1) {
-            Write-Host "lib 目录内容:"
-            Get-ChildItem -Path $boostLibDir | Select-Object -ExpandProperty Name | Write-Host
-            throw "未找到唯一的 Debug MT 动态 CRT 静态 libboost_context 库（匹配数=$($ctxLibs.Count)）"
-          }
-          $ctxLib = $ctxLibs[0]
-          Write-Host "使用 context lib: $($ctxLib.FullName)"
-          $foArg = "/Fo" + ($out.Replace('\', '/').TrimEnd('/')) + "/"
-          $src = Join-Path $out "fcontext_smoke.cc"
-          @'
-          #include <boost/context/detail/fcontext.hpp>
-          #include <cstdint>
-          #include <iostream>
-          #include <vector>
-
-          namespace bc = boost::context::detail;
-          static int g_steps = 0;
-
-          static void CoroEntry(bc::transfer_t t) {
-              ++g_steps;
-              bc::jump_fcontext(t.fctx, nullptr);
-          }
-
-          int main() {
-              std::vector<char> stack(64 * 1024);
-              void* top = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(stack.data() + stack.size()) & ~uintptr_t(15));
-              bc::fcontext_t ctx = bc::make_fcontext(top, stack.size() - 16, &CoroEntry);
-              if (!ctx) {
-                  std::cerr << "make_fcontext failed\n";
-                  return 1;
-              }
-              bc::transfer_t ret = bc::jump_fcontext(ctx, nullptr);
-              (void)ret;
-              if (g_steps != 1) {
-                  std::cerr << "unexpected g_steps=" << g_steps << "\n";
-                  return 2;
-              }
-              std::cout << "fcontext smoke OK\n";
-              return 0;
-          }
-          '@ | Set-Content -Path $src -Encoding utf8
-          & cl /nologo /TP /std:c++17 /W3 /Zc:__cplusplus /EHs /EHc- /GL- /MDd /utf-8 `
-            /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_WIN32_WINNT=0x0A00 /DBOOST_ALL_NO_LIB `
-            "/I$boostInclude" `
-            $foArg "/Fe$out\fcontext_smoke.exe" `
-            $src `
-            /link $ctxLib.FullName
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & (Join-Path $out "fcontext_smoke.exe")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -46,6 +46,8 @@ NOISE_RES = [
 # third-party/ 是外部仓的 submodule 检出，其文档由上游自己检查；
 # 不跳过时，本地检出会让结果与不拉 submodule 的 CI 不一致。
 SKIP_DIRS = {'.git', '.svn', '.hg', 'node_modules', '__pycache__', 'third-party'}
+# 仅仓库根目录下的 .worktrees/ 是本地并发工作树容器，不排除嵌套同名子目录。
+ROOT_SKIP_DIRS = {'.worktrees'}
 
 
 def _rel(root, path):
@@ -175,8 +177,13 @@ def _check_readme(root, readme_max, violations):
 def check(root, readme_max=200):
     """对 root 执行全部检查，返回 (path, line, reason) 列表。"""
     violations = []
+    root_abs = os.path.abspath(root)
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        is_root = os.path.abspath(dirpath) == root_abs
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in SKIP_DIRS and not (is_root and d in ROOT_SKIP_DIRS)
+        )
         for name in sorted(filenames):
             if name.endswith('.md'):
                 p = os.path.join(dirpath, name)

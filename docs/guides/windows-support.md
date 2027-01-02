@@ -63,7 +63,8 @@ ctest --test-dir build-win -j1 --timeout 30 --output-on-failure --no-tests=error
 
 [`.github/workflows/windows-smoke.yml`](../../.github/workflows/windows-smoke.yml) 在 `windows-2025` 上执行以下验证（分阶段 PR、合并 SHA 与单次 CI 运行记录统一见 [Windows 平台支持计划](../plans/windows-platform-support.md) 及对应 PR）：
 
-- **基础与后端冒烟**：`Test_countdown_latch` 与 core 锁/宏语义、`Stack.cc` 保护页 SEH 冒烟、`pollevent_win_smoke.exe`（TCP/UDP loopback socket、timer、trigger、`CancelListen` 与 `WSADuplicateSocketW` 隔离）、`RuntimeStats.cc` / `CoPollEvent.cc` / `CoPoller.cc` MSVC 编译探针，以及最小 `Boost.Context` `fcontext` 切换冒烟。
+- **CI 优化与路径过滤**：[`.github/workflows/windows-smoke.yml`](../../.github/workflows/windows-smoke.yml) 在 `pull_request` / `push` 上仅对 `bbt/**`、`tests/**`、`CMakeLists.txt`、`cmake/**`、`scripts/ci/prepare_boost.ps1` 及自身触发（排除纯 Linux `Hook.*`、`Test_hook*`、`Test_dns_lifecycle.cc`、`tests/pollevent/**`），并显式传入 `-Variant release` 构建 Boost（不改变脚本本地默认 `release,debug`），各内联冒烟统一使用 `/MD`。
+- **基础与后端冒烟**：`core_win_smoke.exe`（core 锁/宏语义）、`Stack.cc` 保护页 SEH 冒烟与 `pollevent_win_smoke.exe`（TCP/UDP loopback socket、timer、trigger、`CancelListen` 与 `WSADuplicateSocketW` 隔离，Windows 暂未注册 `pollevent.*` CTest，保留为唯一覆盖）。原重复的 `Test_countdown_latch` 手写步骤、`RuntimeStats`/`CoPollEvent`/`CoPoller` 独立编译探针与 `fcontext_smoke` 已由阶段 4 CMake+CTest 矩阵承接。
 - **Windows `ctest` 跨平台矩阵**：共 88 项（`core.*` 1 项 + `coroutine.*` 87 项，不含 `pollevent.*`），覆盖调度器、work stealing、多尺寸栈、异常收口、取消、定时器、`Chan`/`CoSelect`、`CoMutex`/`CoRWMutex`/`CoCond`/`CoSignal`、`CoPool`、对象身份、运行时基础统计（`coroutine.runtime_base_stats`）、`coroutine.eventloop_backend`、`coroutine.copoller_deferred_owner`、`coroutine.io_executor`、`coroutine.reliability` 与跨平台 `processer_driver` 模式。
 
 ## 已知限制与边界

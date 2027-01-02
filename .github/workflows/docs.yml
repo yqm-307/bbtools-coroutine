@@ -50,6 +50,8 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
+      # main push CI 成功后无条件导出：避免多提交 push 仅查 HEAD^..HEAD 漏发，
+      # 也保证前次发布失败后可由后续成功 CI 补发（PR 仍由顶部 paths 过滤）。
       - name: "安装 graphviz（类图）"
         run: |
           set -euo pipefail

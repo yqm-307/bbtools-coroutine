@@ -68,23 +68,11 @@ flaky 失败保留证据修复，不用重跑掩盖。
 - 并发/生命周期用例先证明进入目标阶段再注入故障或关闭。
 - 删测试前确认其覆盖的唯一风险已被接管或明确记录。
 
-## 6. 已知 flaky 与有界重试
+## 6. 历史 flaky 与零重试门禁
 
-两项既有不稳定测试（追踪 issue #427，修好后删除余量）：
+原追踪于 issue #427 的两项不稳定测试（`coroutine.combined_wait` 位掩码编号不一致、`coroutine.poller` 线程内调用 Boost.Test 宏触发竞争）**均已修复关闭**；CI 的 `focused` 步骤已移除有界重试余量，恢复与 `smoke` 同口径的单跑零重试。
 
-- `coroutine.combined_wait`：同一 fd 同时申请 READABLE/WRITEABLE 时，唤醒掩码在两条投递
-  路径上的编号不一致（`EventOpt` 的 READABLE/WRITEABLE 与 `PollEventType` 同名位值互换），
-  约 8% 概率把可读就绪判成 `FdWriteable`。本地 120 轮 ctest 复现 8～15 次。
-- `coroutine.poller`：`t_poller_timerout_event_multi_thread` 偶发 `std::length_error`
-  崩溃（疑似未定义行为）；本地直跑 40 轮、本地 full 123/123 均未复现，只在 CI 负载下出现。
-
-处理约定：CI 的 focused 步骤只对上述两项做**有界重试**（上限 3 次，且首轮失败项必须全部
-属于它们；出现任何其它失败或没有失败清单，立即判红）。确定性失败会在 3 次重试中持续失败，
-因此不会因这条余量漏过回归。不允许把它扩大成通用重试——通用重试会掩盖新引入的 flakiness，
-正是本次收敛要去掉的东西。
-
-根治按 issue #427 单独推进：统一掩码编号、查明 `length_error` 的来源，属并发/内存安全关键
-改动，需独立审查后单独提交，不在 CI 改动里夹带。
+日常冷启动本地验证流程与前置检查见 [冷启动验证手册](verification.md)。
 
 ## 真实客户端验收
 

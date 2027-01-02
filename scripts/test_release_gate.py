@@ -219,9 +219,27 @@ sys.exit(1 if mode == 'crash' else 0)
         self.assertIn('--strict-comparable', perf_block)
         self.assertIn('timeout-minutes: 60', perf_block)
         for banned in ('record_baseline', 'upload-artifact', 'download-artifact',
-                       'actions/cache', 'ctest --timeout', 'tests/baselines'):
+                       'actions/cache@', 'actions/cache/save', 'ctest --timeout', 'tests/baselines'):
             with self.subTest(banned=banned):
                 self.assertNotIn(banned, perf_block)
+        steps_match = re.search(r'(?m)^([ \t]*)steps:[ \t]*$', perf_block)
+        self.assertIsNotNone(steps_match, 'perf-regression 缺少 steps 块')
+        steps_body = perf_block[steps_match.end():]
+        item_match = re.search(r'(?m)^([ \t]*)-[ \t]', steps_body)
+        self.assertIsNotNone(item_match, 'perf-regression steps 为空')
+        step_indent = re.escape(item_match.group(1))
+        perf_steps = re.split(rf'(?m)^{step_indent}-[ \t]', steps_body)[1:]
+        self.assertGreaterEqual(len(perf_steps), 9, f'perf-regression 步骤拆分异常: {len(perf_steps)}')
+        cache_steps = [s for s in perf_steps if 'actions/cache' in s]
+        self.assertEqual(len(cache_steps), 1, 'perf-regression 仅允许一个只读 actions/cache/restore 步骤')
+        cache_step = cache_steps[0]
+        self.assertIn('actions/cache/restore@', cache_step)
+        self.assertIn('continue-on-error: true', cache_step)
+        self.assertIn('path: ${{ runner.temp }}/src-cache', cache_step)
+        self.assertIn('key: boost-src-1.90.0-5e93d582aff2', cache_step)
+        for step in perf_steps:
+            if 'actions/cache' not in step:
+                self.assertNotIn('continue-on-error', step, 'perf-regression 非缓存步骤不得设置 continue-on-error')
         run = {'id': 1, 'head_sha': SHA, 'head_branch': 'main', 'event': 'push', 'conclusion': 'success'}
         for conclusion in (None, 'skipped', 'cancelled', 'failure'):
             jobs = [{'name': '编译 & 单元测试', 'conclusion': 'success'},
